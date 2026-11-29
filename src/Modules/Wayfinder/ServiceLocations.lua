@@ -2,6 +2,7 @@
 -- anchors before grouping temporary addon locations; proximity is not transitive.
 local _, ns = ...
 local Locations = ns:NewModule("ServiceLocations")
+local MATCH_YARDS = 60 -- the largest possible match, including screen overlap
 
 function Locations:Less(a,b)
 	local ai,bi=a.id or 0,b.id or 0
@@ -53,7 +54,35 @@ function Locations:Overlaps(a, b, pixels, cat)
 	local kind = cat or a.cat
 	if kind ~= (cat or b.cat) or pixels >= 14 then return false end
 	if not (kind == "bank" or kind == "auction" or kind == "flight" or (a.seed and b.seed)) then return false end
-	return (not a.c or not b.c or a.c == b.c) and ns.Distance(a.x,a.y,b.x,b.y) <= 60
+	return (not a.c or not b.c or a.c == b.c) and ns.Distance(a.x,a.y,b.x,b.y) <= MATCH_YARDS
+end
+
+-- Feed pins in display priority order. Only the kept pins can hide a later
+-- one, and a match must be in the same cell or one of its eight neighbors.
+function Locations:NewDuplicateCheck(matches)
+	local columns = {}
+	return function(entry, x, y)
+		local col, row = math.floor(x / MATCH_YARDS), math.floor(y / MATCH_YARDS)
+		for i = col - 1, col + 1 do
+			local column = columns[i]
+			if column then
+				for j = row - 1, row + 1 do
+					local bucket = column[j]
+					if bucket then
+						for _, prior in ipairs(bucket) do
+							if matches(entry, prior) then return true end
+						end
+					end
+				end
+			end
+		end
+		local column = columns[col]
+		if not column then column = {}; columns[col] = column end
+		local bucket = column[row]
+		if not bucket then bucket = {}; column[row] = bucket end
+		bucket[#bucket + 1] = entry
+		return false
+	end
 end
 
 function Locations:Select(entries)
@@ -65,27 +94,14 @@ function Locations:Select(entries)
 		if aq ~= bq then return aq > bq end
 		return self:Less(a,b)
 	end)
-	local kept, buckets = {}, {}
-	local function Bucket(entry, dx, dy)
-		return (entry.c or 0) .. ":" .. (math.floor(entry.x/60)+(dx or 0)) .. ":" .. (math.floor(entry.y/60)+(dy or 0))
-	end
+	local kept = {}
+	local duplicate = self:NewDuplicateCheck(function(a, b)
+		return (a.c or 0) == (b.c or 0) and (self:Same(a, b) or self:Overlaps(a, b,
+			ns.Distance(a.screenX, a.screenY, b.screenX, b.screenY)))
+	end)
 	for _, entry in ipairs(entries) do
-		local duplicate
-		if entry.cat ~= "quest" then
-			for dx=-1,1 do for dy=-1,1 do
-				for _, prior in ipairs(buckets[Bucket(entry,dx,dy)] or {}) do
-					if self:Same(entry,prior) or self:Overlaps(entry,prior,
-						ns.Distance(entry.screenX,entry.screenY,prior.screenX,prior.screenY)) then duplicate=true; break end
-				end
-			end end
-		end
-		if not duplicate then
+		if entry.cat == "quest" or not duplicate(entry, entry.x, entry.y) then
 			kept[#kept+1] = entry
-			if entry.cat ~= "quest" then
-				local key = Bucket(entry)
-				buckets[key] = buckets[key] or {}
-				buckets[key][#buckets[key]+1] = entry
-			end
 		end
 	end
 	return kept

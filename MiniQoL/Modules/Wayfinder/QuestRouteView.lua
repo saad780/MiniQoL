@@ -161,12 +161,11 @@ local function Pins(s, project, size)
         if InViewport(s, x, y, size / 2) then
             count = count + 1
             local pin = Marker(s, count)
-            local task = group.members[1].task
-            local kind = group.ordinal and task.kind or "skipped"
-            local label = group.ordinal and tostring(group.ordinal) or "×"
-            if kind == "pickup" then label = label .. "!"
-            elseif kind == "turnin" then label = label .. "?" end
             if pin.group ~= group or pin.size ~= size then
+                local kind = group.ordinal and group.members[1].task.kind or "skipped"
+                local label = group.ordinal and tostring(group.ordinal) or "×"
+                if kind == "pickup" then label = label .. "!"
+                elseif kind == "turnin" then label = label .. "?" end
                 local color = PALETTE[kind]
                 local diameter = max(size, #label * 6 + 5)
                 pin.group, pin.size = group, size
@@ -181,7 +180,7 @@ local function Pins(s, project, size)
                 if GameTooltip and GameTooltip:IsOwned(pin) then Tooltip(pin) end
             end
             pin:SetPoint("CENTER", s.frame, s.point, Round(x*scale)/scale, Round(y*scale)/scale * s.up)
-            pin:Show()
+            if count > s.pinCount then pin:Show() end
             if count >= PINS then break end
         end
     end
@@ -256,9 +255,12 @@ local function Stroke(s, part, start, finish, opacity)
     end
     line:SetStartPoint(s.point, s.frame, part.x + start*part.dx, (part.y + start*part.dy)*s.up)
     line:SetEndPoint(s.point, s.frame, part.x + finish*part.dx, (part.y + finish*part.dy)*s.up)
-    line:SetColorTexture(1, part.mode == "outline" and 0.88 or 0.69, 0.23, opacity * (part.mode == "later" and 0.72 or 1))
-    line:SetThickness(part.mode == "later" and 2 or 3)
-    line:Show()
+    if line.mode ~= part.mode or line.opacity ~= opacity then
+        line.mode, line.opacity = part.mode, opacity
+        line:SetColorTexture(1, part.mode == "outline" and 0.88 or 0.69, 0.23, opacity * (part.mode == "later" and 0.72 or 1))
+        line:SetThickness(part.mode == "later" and 2 or 3)
+    end
+    if s.used > s.lineCount then line:Show() end
 end
 
 local function Lines(s, dashed, opacity)
@@ -415,13 +417,26 @@ function View:Attach(name, trail)
     local s = {name=name, frame=frame, markerLayer=layer, point=trail.point, up=trail.up,
         parts={}, pins={}, lines={}, pinCount=0, lineCount=0, elapsed=1}
     surfaces[name] = s
+    frame:SetShown(#groups > 0 and not InCombatLockdown())
+    -- The canvas can move again after this frame's OnUpdate. Place the route
+    -- in the same callback as the pan or zoom, including its final eased step.
+    if name ~= "mini" then
+        local map = name == "map" and WorldMapFrame or BattlefieldMapFrame
+        local provider = CreateFromMixins(MapCanvasDataProviderMixin)
+        local moved = ns.Guarded(function()
+            if frame:IsVisible() then Draw(s) end
+        end, "Wayfinder quest route canvas (" .. name .. ")")
+        provider.OnCanvasPanChanged = moved
+        provider.OnCanvasScaleChanged = moved
+        map:AddDataProvider(provider)
+    end
+    -- Player movement, minimap rotation and route updates also happen on a stationary map.
     frame:SetScript("OnUpdate", ns.Guarded(function(_, elapsed)
         s.elapsed = s.elapsed + elapsed
         if s.elapsed < 0.045 then return end
         s.elapsed = 0
         Draw(s)
     end, "Wayfinder quest route (" .. name .. ")"))
-    frame:SetShown(#groups > 0 and not InCombatLockdown())
 end
 
 function View:OnLogin()

@@ -2,7 +2,7 @@
 local root = ...
 local events, listeners, frames = {}, {}, {}
 local combat, ctrl, shift, stitched, square = false, false, false, true, false
-local rotation, viewX, now = 0, 0, 0
+local rotation, viewX, zoom, now = 0, 0, 1, 0
 local wx, wy, instance = 0, 0, 1
 local live, clicked, tips = nil, {}, {}
 local settings = { zoneMap=true, questRouteOutline=true, questRouteShowSkipped=true, questRouteOpacity=0.8 }
@@ -22,6 +22,7 @@ function methods:GetLeft() return self.left end
 function methods:GetTop() return self.top end
 function methods:GetEffectiveScale() return 1 end
 function methods:IsShown() return self.shown end
+function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
 function methods:Show() self.shown=true end
 function methods:Hide() self.shown=false end
 function methods:SetShown(v) self.shown=v end
@@ -32,7 +33,10 @@ function methods:CreateFontString() return New("Font",self) end
 function methods:SetText(v) self.value=v end
 function methods:SetSize(w,h) self.width,self.height=w,h end
 function methods:SetPoint(p,relative,anchor,x,y) self.anchor,self.x,self.y=anchor,x,y end
-function methods:SetStartPoint(a,relative,x,y) self.ax,self.ay=x,y end
+function methods:SetStartPoint(a,relative,x,y)
+    self.ax,self.ay=x,y
+    self.placements=(self.placements or 0)+1
+end
 function methods:SetEndPoint(a,relative,x,y) self.bx,self.by=x,y end
 function methods:SetColorTexture(r,g,b,a) self.color={r,g,b,a} end
 function methods:SetVertexColor(r,g,b) self.color={r,g,b} end
@@ -58,7 +62,15 @@ GameTooltip={
     Show=function() end, Hide=function(self) self.owner=nil end,
 }
 Minimap, WorldMapFrame, BattlefieldMapFrame = New("Map"),New("Map"),New("Map")
-for _,map in ipairs({WorldMapFrame,BattlefieldMapFrame}) do map.ScrollContainer=New("Scroll",map) end
+MapCanvasDataProviderMixin = {}
+function CreateFromMixins(mixin) return setmetatable({}, {__index=mixin}) end
+for _,map in ipairs({WorldMapFrame,BattlefieldMapFrame}) do
+    map.ScrollContainer=New("Scroll",map)
+    function map:AddDataProvider(provider) self.provider=provider end
+end
+local function canvasChanged(map, event)
+    if map.provider and map.provider[event] then map.provider[event](map.provider) end
+end
 function WorldMapFrame:GetCanvasContainer() return self end
 local canvas=New("Canvas",BattlefieldMapFrame)
 function BattlefieldMapFrame:GetCanvas() return canvas end
@@ -75,8 +87,8 @@ function ns.GetPlayerWorld() return instance,wx,wy end
 function ns.GetMapRect() return rect end
 function ns.Guarded(fn) return fn end
 ns.Navigation={InArea=function(_,x,y) return x==0 and y==0 end}
-local world={IsStitched=function() return stitched end, ViewNow=function() return viewX,0,1 end,
-    ViewHalfExtents=function() return 0.1,0.1 end}
+local world={IsStitched=function() return stitched end, ViewNow=function() return viewX,0,zoom end,
+    ViewHalfExtents=function(z) return 0.1/z,0.1/z end}
 ns.ContinuousEngine={GetModule=function() return world end,
     MapStitch={artTop=100,FromYards=function(cont,x,y) return y/1000,x/1000 end}}
 EventUtil={ContinueOnAddOnLoaded=function(_,fn) fn() end}
@@ -151,9 +163,38 @@ update()
 assert(#lines(map)==0 and #pins(map)==1,"an unreachable leg keeps its stop without a line through a hostile town")
 live.paths=nil
 update()
--- Project on a changed viewport even while the route, player and level stay fixed.
-viewX=0.04; draw(map)
-assert(pins(map)[1].x==95)
+-- Several canvas changes can land before the route's next player-position tick.
+-- Check the numbered stop and the end of the dashed leg at each intermediate view.
+local function checkPlacement(frame, x, y, message)
+    local pin, line = pins(frame)[1], lines(frame)[1]
+    assert(pin.x==x and pin.y==y and math.abs(line.bx-x)<0.001 and math.abs(line.by-y)<0.001, message)
+end
+for i=1,4 do
+    viewX=i/100
+    canvasChanged(WorldMapFrame,"OnCanvasPanChanged")
+    checkPlacement(map,135-i*10,-140,"world route must follow each pan immediately")
+end
+zoom=2
+canvasChanged(WorldMapFrame,"OnCanvasScaleChanged")
+checkPlacement(map,90,-180,"world route must follow wheel zoom immediately")
+local line=lines(map)[1]
+local placements=line.placements
+canvasChanged(WorldMapFrame,"OnCanvasPanChanged")
+assert(line.placements==placements,"duplicate canvas notifications must reuse the drawing")
+WorldMapFrame:Hide()
+viewX=0
+canvasChanged(WorldMapFrame,"OnCanvasPanChanged")
+assert(line.placements==placements,"a hidden map should do no route layout")
+WorldMapFrame:Show()
+draw(map)
+checkPlacement(map,170,-180,"reopening must pick up a pan made while hidden")
+canvas.left=-7
+canvasChanged(BattlefieldMapFrame,"OnCanvasPanChanged")
+checkPlacement(zone,58,-60,"zone route must pan with its canvas")
+canvas.width=400
+canvasChanged(BattlefieldMapFrame,"OnCanvasScaleChanged")
+checkPlacement(zone,123,-60,"zone route must follow wheel zoom immediately")
+canvas.left,canvas.width,zoom=0,200,1
 rotation=math.pi/2; draw(mini)
 assert(pins(mini)[1].x==40 and pins(mini)[1].y==35)
 stitched=false; draw(map)

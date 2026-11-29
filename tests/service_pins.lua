@@ -117,4 +117,12 @@ equal(kept(
     BuiltIn("bank", 0, 0, "Banker"),
     BuiltIn("bank", 400, 0, "Banker")), 2, "two banks are two icons")
 
+-- A match can cross either edge of a search cell, including at negative
+-- coordinates. A suppressed pin must never suppress a third one in turn.
+pixelsPerYard = 0.1
+equal(kept(BuiltIn("bank", -1, -1, "A"), BuiltIn("bank", 35, 35, "B")), 1,
+    "diagonally adjacent cells can depict the same counter")
+equal(kept(BuiltIn("bank", -61, 0, "A"), BuiltIn("bank", -1, 0, "B"), BuiltIn("bank", 59, 0, "C")), 2,
+    "match at exactly sixty yards, without chaining through a hidden icon")
+
 print("Service icons: each built-in location is its own, merged only where they would overlap")

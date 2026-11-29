@@ -467,6 +467,13 @@ local function search(st, k, swim, mult, source, tree, goal, targets, left, back
 		return best
 	end
 	local function relax(v, length)
+		local j = v % PAGE
+		local key = (v - j) / PAGE + 1
+		local page = tree[key]
+		local mk = page and page[j + 1] or 0
+		-- Every step has nonnegative cost. Even a free step from u cannot
+		-- improve this label, regardless of its floor, terrain or hazards.
+		if mk >= open and gu >= page[j + PAGE + 1] then return end
 		local i = v + 1
 		local kb = byte(kind, i)
 		local gv
@@ -480,10 +487,6 @@ local function search(st, k, swim, mult, source, tree, goal, targets, left, back
 		else
 			gv = gu + length * cs * WM[kb] * WS[kb]
 		end
-		local j = v % PAGE
-		local key = (v - j) / PAGE + 1
-		local page = tree[key]
-		local mk = page and page[j + 1] or 0
 		if mk < open or gv < page[j + PAGE + 1] then
 			if gate and gate(ux * C + uy, cell) then return end
 			if not page then page = addPage(tree, key) end

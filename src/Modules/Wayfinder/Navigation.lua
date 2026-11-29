@@ -747,6 +747,7 @@ local function ClearWalk()
 	bearingLeg = nil
 	local old = walk
 	walk = nil
+	if old and old.rushing then old.engine.Rush(false) end
 	if old and old.job then old.engine.Cancel(old.job) end
 	if old and old.engine.ReleaseSurfaces then old.engine.ReleaseSurfaces() end
 end
@@ -798,6 +799,7 @@ local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, styl
 	end
 	local function Finished(points, reason, result)
 		if walk ~= route then return end
+		if route.rushing then engine.Rush(false); route.rushing = nil end
 		route.job, route.pending, route.previous = nil, false, nil
 		if not points or #points == 0 then
 			if reason ~= "nodata" and reason ~= "outside" then
@@ -834,7 +836,17 @@ local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, styl
 	local ok, job = pcall(engine.Find, cont, { x = wx, y = wy, z = PlayerHeight(compat, cont) },
 		{ x = rec.x, y = rec.y, z = rec.z }, Finished, options)
 	if route.pending then
-		if ok and job then route.job = job else Finished(nil, "nodata") end
+		if ok and job then
+			-- The arrow's next turn is due before any speculative quest leg.
+			job.urgent = true
+			route.job = job
+			if not route.previous and engine.Rush then
+				route.rushing = true
+				engine.Rush(true)
+			end
+		else
+			Finished(nil, "nodata")
+		end
 	end
 end
 

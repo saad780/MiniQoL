@@ -654,21 +654,13 @@ local function ResolvePins()
 		end
 		return x.index < y.index
 	end)
-	local kept = {}
+	local duplicate = ns.ServiceLocations:NewDuplicateCheck(SameMarker)
 	for _, pin in ipairs(ordered) do
-		local duplicate
-		for _, prior in ipairs(kept) do
-			if pin.marker.rank ~= 4 and prior.marker.rank ~= 4 and SameMarker(pin, prior) then
-				duplicate = true
-				break
-			end
-		end
-		if duplicate then
+		if pin.marker.rank ~= 4 and duplicate(pin, pin.px, pin.py) then
 			pin.duplicate = true
 			pin:Hide()
 		else
 			pin:SetFrameLevel(pinLayer:GetFrameLevel() + pin.marker.rank)
-			kept[#kept + 1] = pin
 		end
 	end
 end

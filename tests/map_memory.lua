@@ -271,6 +271,10 @@ map:Close() -- close before the queued view update has painted
 assert(not painter:IsShown(), "a hidden repaint could erase the remembered view")
 map:Open(1001); draw()
 expect(0.66, 0.57, 24)
+ticker.scripts.OnUpdate(ticker, 0.1)
+assert(map:GetMapID() == 1002, "a restored view gets its host's icons on the first settled tick")
+draw()
+expect(0.66, 0.57, 24)
 
 -- The view is session state: remembered across a close, never written out, and
 -- with no logout handler left to write it.

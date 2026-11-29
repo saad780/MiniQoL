@@ -266,7 +266,7 @@ print("Arrow placement: drag without a jump, snap to the middle from either side
 ---------------------------------------------------------------------------
 -- Follow a route using the bundled follower and switch bearings in place.
 ---------------------------------------------------------------------------
-local requests = {}
+local requests, rushing = {}, false
 local covered = true
 local indoors, clearGround, floorCount = true, false, 1
 local floorReads, sightReads = 0, 0
@@ -275,6 +275,7 @@ ns.Walking = { Nav = {}, Compat = { GetPlayerFaction = function() return "Allian
     IsOnTaxi = function() return false end, IsIndoors = function() return indoors end } }
 assert(loadfile(root .. "/Modules/Wayfinder/Vendor/PolestarWalking/Follow.lua"))("Wayfinder", ns)
 ns.Walking.Nav.Path = {
+    Rush = function(on) rushing = on end,
     SurfacesAt = function(_, _, _, out)
         floorReads = floorReads + 1
         out[1], out[2] = 10, 54
@@ -309,6 +310,7 @@ inCombat = false
 Navigation:UpdateArrow()
 equal(#requests, 1, "starts the walking search after combat")
 local balanced = requests[1]
+assert(balanced.urgent and rushing, "the arrow's first exact walk has priority over speculative route legs")
 equal(balanced.options.style, "balanced", "older profiles default to Balanced")
 equal(balanced.options.profile, "Alliance", "routes with the player's faction")
 assert(arrow.head.shown and arrow.bearingFrame == 32, "the objective is due west while the trail is being found")
@@ -323,6 +325,7 @@ local direct = requests[2]
 assert(balanced.cancelled, "changing styles cancels the previous search")
 equal(direct.options.style, "fastest", "Direct uses Polestar's Fastest style")
 balanced.done({ balanced.from, balanced.to })
+assert(rushing, "a superseded search cannot end the new arrow's burst")
 Navigation:UpdateArrow()
 assert(arrow.head.shown and arrow.bearingFrame == 32 and not Navigation:GetTrail(), "a stale result changes neither bearing nor trail")
 
@@ -331,6 +334,7 @@ local roads = requests[3]
 assert(direct.cancelled, "Direct is retired on switching to Roads Always")
 equal(roads.options.style, "roads", "Roads Always uses Polestar's Roads style")
 roads.done({ roads.from, { x = 430, y = 600 }, roads.to })
+assert(not rushing, "completing the first path restores the regular budget")
 Navigation:UpdateArrow()
 assert(arrow.head.shown, "the completed route shows a bearing")
 advance(3, 1/60)
@@ -482,6 +486,7 @@ clearGround, px, py, now = false, 470, 485, 24
 Navigation:UpdateArrow()
 assert(#requests == requestCount + 1 and Navigation:GetTrail(), "a substantial deviation starts a replacement without dropping the trail")
 local pending = requests[#requests]
+assert(pending.urgent and not rushing, "a reroute keeps priority but the existing trail needs no burst")
 floorCount, clearGround = 2, true
 roadRoute("Other side of the ridge")
 assert(pending.cancelled and not select(7, Navigation:GetTrail()), "overlapping floors cannot authorize an outdoor shortcut")

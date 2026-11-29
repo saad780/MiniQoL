@@ -724,6 +724,9 @@ local function ResetView(self)
 	end
 	-- Wayfinder: the view an opening puts up is where the map starts, not a move of the
 	-- user's. (The game resets the zoom after the map's OnShow, so this comes after it)
+	-- A restored view is already at rest. Let the first settled tick load its
+	-- host's native and addon pins even if Blizzard opened on the player's zone.
+	if opening then stillFor = u and SWITCH_AFTER or 0 end
 	if opening and mod.OnOpenedView then mod.OnOpenedView() end
 end
 
