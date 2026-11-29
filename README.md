@@ -199,7 +199,7 @@ one, and the **Mini QoL** page turns them off.
 
 ## Download and install
 
-Download **MiniQoL-1.1.0.zip** from the [latest release](https://github.com/saad780/MiniQoL/releases/latest).
+Download **MiniQoL-1.2.0.zip** from the [latest release](https://github.com/saad780/MiniQoL/releases/latest).
 
 1. Exit WoW and back up your addon settings.
 2. Extract the `MiniQoL` folder into your game's `Interface/AddOns` directory.

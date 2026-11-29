@@ -400,7 +400,10 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
             tree = ET.fromstring(rewrite_paths(binding_file.read_bytes(), modules))
             bindings.extend(list(tree))
         meta = modules[name]["metadata"]
-        licence_files = [str(p.relative_to(target)) for p in target.rglob("*") if p.is_file() and re.search(r"licen[sc]e|copying", p.name, re.I)]
+        licence_files = sorted(
+            str(p.relative_to(target)).replace("/", "\\") for p in target.rglob("*")
+            if p.is_file() and re.search(r"licen[sc]e|copying", p.name, re.I)
+        )
         credits.append(f"\n## {name}\n\nAuthor: {meta.get('Author', 'See retained source headers')}\n\nVersion: {meta.get('Version', 'unknown')}\n\nManifest: Modules/{name}/{toc.name}\n\nLicences: {', '.join(licence_files) or 'See retained source headers; no root licence supplied'}\n")
     entries += ["Fishing\\Core.lua", "Fishing\\Catches.lua", "Fishing\\Sound.lua", "Fishing\\Character.lua", "Fishing\\Lures.lua", "Fishing\\Stats.lua", "Fishing\\EasyCast.lua", "Fishing\\Gear.lua", "Fishing\\Outfit.lua", "Fishing\\Page.lua", "Fishing\\Bar.lua"]
     entries += ["Explorer\\Core.lua", "Explorer\\Search.lua", "Explorer\\Upgrades.lua", "Explorer\\Page.lua"]
