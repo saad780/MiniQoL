@@ -1,11 +1,12 @@
 local _, ns = ...
+if not ns.Explorer.loaded then return end
 local E, T = ns.Explorer, ns.Theme
 local QUERY_LIMIT = 40
 local slots = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16, 17, 18 }
 local query, kind, gearSlot = "", "all", nil
 
 local function Visible(page)
-    return ns.panel and ns.panel:IsShown() and ns.db.page == page and ns.search:GetText() == ""
+    return ns:Showing(page)
 end
 
 local function PlaceText(result)
@@ -251,7 +252,7 @@ end
 
 function E:RenderNearby(y)
     if not (Gearwise and Gearwise.Compare and Gearwise.profile) then
-        return ns:Note("nearby.status", "Enable Gearwise in Mini QoL to compare gear.", y)
+        return ns:Note("nearby.status", "Switch Gear on in Mini QoL to compare gear.", y)
     end
     if not (self.gear or self.loaders.gear) then
         return ns:Note("nearby.status", "Gear source data is missing from this Mini QoL build.", y)
@@ -268,7 +269,7 @@ function E:RenderNearby(y)
     end
     row.slot:SetText(gearSlot and Gearwise.slotNames[gearSlot] or "All slots")
     local profile = Gearwise.profile
-    row.build:SetText(profile.label and ("Score gain for " .. profile.label .. " " .. (profile.className or "")) or "Gearwise score gain")
+    row.build:SetText(profile.label and ("Score gain for " .. profile.label .. " " .. (profile.className or "")) or "Gear score gain")
     y = y + 33
     if InCombatLockdown() then return ns:Note("nearby.status", "Gear comparisons resume after combat.", y) end
 

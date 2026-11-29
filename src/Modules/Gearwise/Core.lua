@@ -18,7 +18,7 @@ function ns.Text(value)
 end
 
 function ns.Print(text)
-	print("|cff8bc5e8Gearwise|r: " .. text)
+	print("|cff8bc5e8Gear|r: " .. text)
 end
 
 ns.slotNames = {

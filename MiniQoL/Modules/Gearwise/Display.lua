@@ -86,7 +86,7 @@ function Display:Tooltip(tooltip, data)
 		elseif result.empty then verdict = verdict .. "  Empty slot" end
 	elseif result.status == "pending" then verdict = "Loading item data..."
 	elseif result.status == "unusable" or result.status == "unsupported" then verdict = result.reason or "Cannot compare" end
-	tooltip:AddDoubleLine("|cff8bc5e8Gearwise|r", color .. verdict .. "|r")
+	tooltip:AddDoubleLine("|cff8bc5e8Gear|r", color .. verdict .. "|r")
 	tooltip:AddLine(ns.profile.label .. " " .. ns.profile.className .. (ns.profile.leveling and "  /  Leveling" or "")
 		.. (ns.profile.custom and "  /  Your values" or ""), 0.65, 0.69, 0.74)
 	if verdict ~= "Equipped" then

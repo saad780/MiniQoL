@@ -7,7 +7,7 @@ local _, Peddler = ...
 -- change them instead of two that can disagree.
 SLASH_PEDDLER_COMMAND1 = '/peddler'
 SlashCmdList['PEDDLER_COMMAND'] = function()
-	if MiniQoL and MiniQoL.ShowPage then MiniQoL:ShowPage("selling") end
+	if MiniQoL and MiniQoL.ShowPage then MiniQoL:ShowPage("vendor") end
 end
 
 end)

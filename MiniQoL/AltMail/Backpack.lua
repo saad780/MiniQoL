@@ -1,5 +1,6 @@
 local _, ns = ...
 local addon = ns.AltMail
+if not addon.loaded then return end
 local owner = CreateFrame("Frame")
 local backpackFrames = {}
 local externalBadges = setmetatable({}, { __mode = "k" })

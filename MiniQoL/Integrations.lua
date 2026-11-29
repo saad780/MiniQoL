@@ -1,15 +1,9 @@
 local _, ns = ...
--- Every bundled module's settings are declared here and rendered by the Mini
--- QoL panel. The modules register no settings category of their own, so the
--- game's AddOns list holds a single Mini QoL entry and nothing is stranded in
--- a second window.
-local function provider(name, page)
-    ns.providers[name] = { addon = name, page = page }
-end
-provider("Wayfinder", "maps")
-provider("Gearwise", "bags")
-provider("Peddler", "selling")
-provider("XPCounter", "quests")
+-- Settings for the bundled modules (Maps, Gear, Vendor, Experience), Dialogue,
+-- Alt Mail and the panel itself, rendered by the Mini QoL panel. Each feature's
+-- page is its module's id. The modules register no settings category of their
+-- own, so the game's AddOns list holds a single Mini QoL entry and nothing is
+-- stranded in a second window.
 
 local function feature(spec)
     ns:RegisterFeature(spec)
@@ -21,6 +15,13 @@ local function checkbox(id, page, group, label, addon, get, set, tooltip, reload
         reload = reload, available = available })
 end
 
+-- A button that opens a window of its own closes this panel first. Both open
+-- in the middle of the screen, so leaving the panel up would cover the other.
+local function handOff(open)
+    if ns.panel then ns.panel:Hide() end
+    open()
+end
+
 -- Slider values arrive as floats, so round before formatting rather than
 -- handing a fractional number to "%d".
 local function Percent(value) return ("%d%%"):format(math.floor(value * 100 + 0.5)) end
@@ -29,7 +30,7 @@ local function Yards(value)
 end
 
 ---------------------------------------------------------------------------
--- Mini QoL: NPC dialogue
+-- Dialogue
 ---------------------------------------------------------------------------
 for _, item in ipairs({
     { "enabled", "NPC dialogue hotkeys", "Use 1-9 and 0, including numpad digits, for visible NPC options and reward choices. Existing buttons, icons and confirmations are preserved. Hotkeys yield to typing, combat, popups, settings and gamepad mode." },
@@ -37,14 +38,17 @@ for _, item in ipairs({
     { "advance", "Space advances quests", "Space uses the enabled Accept, Continue or Complete Quest button. Choosing a reward and handing in the quest remain separate actions." },
 }) do
     local key, label, tooltip = item[1], item[2], item[3]
-    checkbox("dialogue." .. key, "sound", "Hotkeys", label, nil,
-        function() return ns.db.dialogue[key] end,
-        function(value) ns.db.dialogue[key] = value; if ns.Dialogue then ns.Dialogue:Refresh() end end,
-        tooltip)
+    -- The first is the module's own switch; the others wait for it.
+    feature({ id = "dialogue." .. key, page = "dialogue", group = "Hotkeys", label = label, kind = "check",
+        get = function() return ns.db.dialogue[key] end,
+        set = function(value) ns.db.dialogue[key] = value; if ns.Dialogue then ns.Dialogue:Refresh() end end,
+        tooltip = tooltip,
+        available = key ~= "enabled" and function() return ns.db.dialogue.enabled == true end or nil,
+        unavailable = key ~= "enabled" and "Switch Dialogue on first." or nil })
 end
 
 ---------------------------------------------------------------------------
--- Wayfinder
+-- Maps (Wayfinder)
 ---------------------------------------------------------------------------
 local function mapReady() return Wayfinder and Wayfinder.db and true or false end
 
@@ -63,33 +67,33 @@ local function wayfinderSlider(key, group, label, tooltip, minValue, maxValue, s
         tooltip = tooltip or label, available = mapReady })
 end
 
-wayfinder("continuousMap", "Detail view", "Continuous world map",
+wayfinder("continuousMap", "Map view", "Continuous world map",
     "Pan and zoom smoothly across continents, zones and cities, down to minimap terrain.", true)
-wayfinder("detailEnabled", "Detail view", "Zoom past the map into minimap detail",
+wayfinder("detailEnabled", "Map view", "Zoom past the map into minimap detail",
     "Blend into the minimap's own terrain as you zoom closer. With the continuous map off, scrolling past the normal map's limit opens the separate detail view.")
-feature({ id = "wayfinder.fog", page = "maps", group = "Detail view", label = "Unexplored terrain",
+feature({ id = "wayfinder.fog", page = "maps", group = "Map view", label = "Unexplored terrain",
     addon = "Wayfinder", kind = "select",
     choices = { { 1, "Hidden" }, { 2, "Darkened" }, { 3, "Shown" } },
     get = function() return Wayfinder:GetSetting("unexploredTerrain") end,
     set = function(value) Wayfinder:SetSetting("unexploredTerrain", value) end,
     available = mapReady,
     tooltip = "How unexplored areas appear.\n\nHidden: detailed terrain shows only explored areas.\nDarkened: unexplored areas are dimmed.\nShown: map art and terrain at full brightness." })
-wayfinderSlider("unexploredBrightness", "Detail view", "Darkened terrain brightness",
+wayfinderSlider("unexploredBrightness", "Map view", "Darkened terrain brightness",
     "How bright unexplored terrain is when it is darkened.", 0.15, 0.8, 0.05, Percent)
-wayfinder("shareExploration", "Detail view", "Share exploration between characters",
+wayfinder("shareExploration", "Map view", "Share exploration between characters",
     "Show terrain explored by any of your characters, not only this one.")
-wayfinder("showLiveQuests", "Detail view", "Show quest markers",
+wayfinder("showLiveQuests", "Map view", "Show quest markers",
     "Mark available quests and completed quests ready to turn in, using the game's map locations.")
-wayfinderSlider("detailIconScale", "Detail view", "Detail view icon size", nil, 0.6, 2, 0.1, Percent)
-wayfinder("indoorView", "Detail view", "Indoor view",
+wayfinderSlider("detailIconScale", "Map view", "Detail view icon size", nil, 0.6, 2, 0.1, Percent)
+wayfinder("indoorView", "Map view", "Indoor view",
     "Inside a building, cave or tunnel, show the rooms around you in the bottom right corner of the world map and the zone map (Shift+M), drawn from the game's own room maps. The floor shown is worked out from the stairs and doorways you take; pick another with the buttons on its left. Scroll over it to zoom.")
-wayfinderSlider("revealRadius", "Detail view", "Reveal radius",
+wayfinderSlider("revealRadius", "Map view", "Reveal radius",
     "How far around you counts as explored. Minimap uses whatever your minimap currently shows.",
     0, 300, 10, Yards)
 
-wayfinder("showMinimapServices", "Live minimap", "Use Wayfinder service markers",
-    "Keep Blizzard's native service blips and tracking checkboxes synchronized with Wayfinder. Wayfinder supplies additional service types without duplicating native blips.")
-wayfinder("nativeMinimapTurnIns", "Live minimap", "Prefer Blizzard's turn-in markers",
+wayfinder("showMinimapServices", "Minimap", "Add service markers to the minimap",
+    "Keeps the game's own service blips and tracking checkboxes in step with the map, and adds the service types the game has no blip for, without doubling any up.")
+wayfinder("nativeMinimapTurnIns", "Minimap", "Prefer Blizzard's turn-in markers",
     "Keep the game's quest turn-in tracking on the corner minimap and hide duplicate fixed turn-in pins.")
 
 wayfinder("showArrow", "Waypoints", "Show the waypoint arrow",
@@ -135,7 +139,7 @@ wayfinder("questAreas", "Waypoints", "Outline a quest's area once you're in it",
     "A quest you follow by middle-click leads to the camp where its creatures or objects stand thickest, not the nearest stray one. Once you're among them, the arrow rests and the area they're spread over is outlined with the ant trail's dots on the world map and minimap: what you're after is somewhere inside it.")
 feature({ id = "wayfinder.targetFinder", page = "maps", group = "Waypoints", addon = "Wayfinder",
     kind = "action", label = "Target Finder", button = "Open", available = mapReady,
-    run = function() Wayfinder.TargetFinder:Open() end,
+    run = function() handOff(function() Wayfinder.TargetFinder:Open() end) end,
     tooltip = "Search for nearby mobs and objects with all or part of a name. Shift + middle-click a mob in the world or on its nameplate to track it, or a tracker quest to watch its targets. Ctrl-drag its list of names to show more or fewer at once." })
 -- Only listed with Polestar installed: there is nothing to follow without it.
 local function polestar()
@@ -188,27 +192,27 @@ wayfinder("reportGroupWaypoint", "Group waypoint", "Tell me who got it",
 wayfinder("followGroupWaypoint", "Group waypoint", "Take the group leader's waypoint",
     "Your arrow takes the waypoint your group leader shares and follows it as theirs moves on. It goes when they have none left, stop sharing or hand on the lead, or when you leave the group. Remove it yourself and it stays gone until they pick another.")
 
-wayfinder("showOnWorldMap", "World map", "Show icons on the world map")
-wayfinder("showOnContinent", "World map", "Also show icons on continent maps")
-wayfinderSlider("iconScale", "World map", "World map icon size", nil, 0.6, 2, 0.1, Percent)
-wayfinder("tooltipDistance", "World map", "Distance in icon tooltips",
+wayfinder("showOnWorldMap", "Where icons show", "Show icons on the world map")
+wayfinder("showOnContinent", "Where icons show", "Also show icons on continent maps")
+wayfinderSlider("iconScale", "Where icons show", "World map icon size", nil, 0.6, 2, 0.1, Percent)
+wayfinder("tooltipDistance", "Where icons show", "Distance in icon tooltips",
     "Adds how far away an icon or waypoint is, and in which direction, to its tooltip on the maps: \"240 yd northeast\".")
-wayfinder("zoneMap", "Zone map (Shift+M)", "Wayfinder on the zone map",
-    "The small zone map (Shift+M) shows Wayfinder's icons, your waypoints, the ant trail to the one the arrow is on and the area of a followed quest, as the world map does. The icons you've switched on are the same on both.")
+wayfinder("zoneMap", "Zone map (Shift+M)", "Maps on the zone map",
+    "The small zone map (Shift+M) shows the map's icons, your waypoints, the ant trail to the one the arrow is on and the area of a followed quest, as the world map does. The icons you've switched on are the same on both.")
 wayfinder("zoneMapQuests", "Zone map (Shift+M)", "Quest objectives on the zone map",
     "Mark where the quests you're on take you, from the game's own quest markers, which the zone map otherwise leaves out. Hover one for its objectives; middle-click it to follow the quest with the arrow.")
-feature({ id = "wayfinder.mapButton", page = "maps", group = "World map", label = "Map menu button",
+feature({ id = "wayfinder.mapButton", page = "maps", group = "Where icons show", label = "Map menu button",
     addon = "Wayfinder", kind = "action", button = "Reset",
     run = function() Wayfinder.Options:ResetMapButtonPosition() end, available = mapReady,
-    tooltip = "Hold Shift and drag the Wayfinder button on the world map to move it. Reset places it beside the top-right buttons." })
+    tooltip = "Hold Shift and drag the Maps button on the world map to move it. Reset places it beside the top-right buttons." })
 
 -- Every service category Wayfinder knows about, in its own order.
-feature({ id = "wayfinder.cats.all", page = "maps", group = "Icons", label = "Every service icon",
+feature({ id = "wayfinder.cats.all", page = "maps", group = "Service icons", label = "Every service icon",
     addon = "Wayfinder", kind = "action", button = "Show all",
     run = function()
         for _, cat in ipairs(Wayfinder.CategoryList) do Wayfinder:SetCategoryEnabled(cat.id, true) end
     end, available = mapReady, tooltip = "Turns on every category below." })
-feature({ id = "wayfinder.cats.none", page = "maps", group = "Icons", label = "No service icons",
+feature({ id = "wayfinder.cats.none", page = "maps", group = "Service icons", label = "No service icons",
     addon = "Wayfinder", kind = "action", button = "Hide all",
     run = function()
         for _, cat in ipairs(Wayfinder.CategoryList) do Wayfinder:SetCategoryEnabled(cat.id, false) end
@@ -217,7 +221,7 @@ if Wayfinder and Wayfinder.CategoryList then
     for _, cat in ipairs(Wayfinder.CategoryList) do
         local id = cat.id
         -- A category only one race can use is listed for that race alone.
-        feature({ id = "wayfinder.cat." .. id, page = "maps", group = "Icons", label = cat.label,
+        feature({ id = "wayfinder.cat." .. id, page = "maps", group = "Service icons", label = cat.label,
             addon = "Wayfinder", kind = "check",
             get = function() return Wayfinder:IsCategoryEnabled(id) end,
             set = function(value) Wayfinder:SetCategoryEnabled(id, value) end,
@@ -234,7 +238,7 @@ wayfinder("showApproximate", "Discovery", "Show approximate locations",
 wayfinder("useSeedData", "Discovery", "Built-in town services",
     "Mailboxes, bankers, innkeepers, trainers and flight masters known in advance. Each one only appears once you have explored the spot.")
 wayfinder("importExploration", "Discovery", "Import explored areas from the world map",
-    "Count every area the world map shows as discovered as explored terrain, so characters who explored before installing Wayfinder start with their map filled in.")
+    "Count every area the world map shows as discovered as explored terrain, so characters who explored before installing Mini QoL start with their map filled in.")
 wayfinder("showOtherFaction", "Discovery", "Show the other faction's NPCs")
 wayfinder("showAllClassTrainers", "Discovery", "Show trainers for every class")
 
@@ -254,16 +258,16 @@ feature({ id = "wayfinder.eraseExploration", page = "maps", group = "Map data", 
     tooltip = "Forget this character's explored terrain." })
 
 ---------------------------------------------------------------------------
--- Gearwise
+-- Gear (Gearwise)
 ---------------------------------------------------------------------------
 local function gearReady() return Gearwise and Gearwise.db and true or false end
 
-feature({ id = "gearwise.nearby", page = "bags", group = "Find gear", label = "Nearby upgrades",
+feature({ id = "gearwise.nearby", page = "gear", group = "Find gear", label = "Nearby upgrades",
     addon = "Gearwise", kind = "action", button = "Open", available = gearReady,
     run = function() ns:ShowPage("nearby") end,
     tooltip = "Find upgrades from local quests, vendors and drops." })
 
-feature({ id = "gearwise.status", page = "bags", group = "Build", label = "Reading your talents...",
+feature({ id = "gearwise.status", page = "gear", group = "Build", label = "Reading your talents...",
     addon = "Gearwise", kind = "info", available = gearReady,
     get = function()
         local p = Gearwise.profile
@@ -272,7 +276,7 @@ feature({ id = "gearwise.status", page = "bags", group = "Build", label = "Readi
             :format(p.label, p.className, p.source, p.leveling and "Leveling" or "Standard", p.level,
                 p.custom and "  \194\183  your values" or "")
     end })
-feature({ id = "gearwise.spec", page = "bags", group = "Build", label = "Build", addon = "Gearwise",
+feature({ id = "gearwise.spec", page = "gear", group = "Build", label = "Build", addon = "Gearwise",
     kind = "select", available = gearReady,
     options = function()
         local _, class = UnitClass("player")
@@ -285,7 +289,7 @@ feature({ id = "gearwise.spec", page = "bags", group = "Build", label = "Build",
     get = function() return Gearwise.db.spec end,
     set = function(value) Gearwise:SetOption("spec", value) end,
     tooltip = "Which build the scores are for. Automatic follows where your talent points went." })
-feature({ id = "gearwise.mode", page = "bags", group = "Build", label = "Stat priorities", addon = "Gearwise",
+feature({ id = "gearwise.mode", page = "gear", group = "Build", label = "Stat priorities", addon = "Gearwise",
     kind = "select", available = gearReady,
     choices = { { "auto", "Automatic" }, { "leveling", "Leveling" }, { "standard", "Standard" } },
     get = function() return Gearwise.db.mode end,
@@ -302,7 +306,7 @@ for _, item in ipairs({
     { "tooltips", "Item comparison tooltips", "Adds the score difference and stat changes to item tooltips." },
 }) do
     local key, label, tooltip = item[1], item[2], item[3]
-    checkbox("gearwise." .. key, "bags", "Advice", label, "Gearwise",
+    checkbox("gearwise." .. key, "gear", "Advice", label, "Gearwise",
         function() return Gearwise.db[key] end,
         function(value)
             Gearwise:SetOption(key, value)
@@ -312,17 +316,17 @@ for _, item in ipairs({
         end, tooltip, false, gearReady)
 end
 
-feature({ id = "gearwise.reviewUpgrades", page = "bags", group = "Bag review", label = "Upgrades in your bags",
+feature({ id = "gearwise.reviewUpgrades", page = "gear", group = "Bag review", label = "Upgrades in your bags",
     addon = "Gearwise", kind = "action", button = "Review", available = gearReady,
     run = function()
         if Gearwise.db.popups then Gearwise.Upgrades:Review()
         else Gearwise.Print("Turn on upgrade notifications first.") end
     end, tooltip = "Compares everything in your bags and prompts for each upgrade." })
-feature({ id = "gearwise.reviewStyles", page = "bags", group = "Bag review", label = "Equal-value looks",
+feature({ id = "gearwise.reviewStyles", page = "gear", group = "Bag review", label = "Equal-value looks",
     addon = "Gearwise", kind = "action", button = "Review", available = gearReady,
     run = function() Gearwise.Sidegrades:Review() end,
     tooltip = "Offers every bag item worth exactly what you are wearing, so you can choose on looks." })
-feature({ id = "gearwise.forgetStyles", page = "bags", group = "Bag review", label = "Declined looks",
+feature({ id = "gearwise.forgetStyles", page = "gear", group = "Bag review", label = "Declined looks",
     addon = "Gearwise", kind = "action", button = "Forget", available = gearReady,
     run = function()
         local count = Gearwise.Sidegrades:ClearDeclined()
@@ -352,7 +356,7 @@ if Gearwise and Gearwise.Profiles and Gearwise.Profiles.STATS then
         return (Places(step):format(value):gsub("(%..-)0+$", "%1"):gsub("%.$", ""))
     end
 
-    feature({ id = "gearwise.values.about", page = "bags", group = "Stat values", label = "Stat values",
+    feature({ id = "gearwise.values.about", page = "gear", group = "Stat values", label = "Stat values",
         addon = "Gearwise", kind = "info", available = gearReady,
         hidden = function() return Build() == nil end,
         get = function()
@@ -361,7 +365,7 @@ if Gearwise and Gearwise.Profiles and Gearwise.Profiles.STATS then
                 :format(p.label, p.className)
         end })
     for _, stat in ipairs(Profiles.STATS) do
-        feature({ id = "gearwise.value." .. stat.key, page = "bags", group = "Stat values", label = stat.label,
+        feature({ id = "gearwise.value." .. stat.key, page = "gear", group = "Stat values", label = stat.label,
             addon = "Gearwise", kind = "slider", min = 0, max = stat.max, step = stat.step, available = gearReady,
             -- Only what the build weighs is listed.
             hidden = function()
@@ -385,10 +389,10 @@ if Gearwise and Gearwise.Profiles and Gearwise.Profiles.STATS then
                 Profiles:SetValue(class, key, stat.key, value)
                 Gearwise:Invalidate(false)
             end,
-            tooltip = stat.hint .. "\n\nGearwise adds these up to compare two items, so a higher number makes this stat count for more. "
+            tooltip = stat.hint .. "\n\nGear adds these up to compare two items, so a higher number makes this stat count for more. "
                 .. "It applies to this build on this character; the build's own value comes back when you set it back or reset." })
     end
-    feature({ id = "gearwise.values.reset", page = "bags", group = "Stat values", label = "Reset stat values",
+    feature({ id = "gearwise.values.reset", page = "gear", group = "Stat values", label = "Reset stat values",
         addon = "Gearwise", kind = "action", button = "Reset", wide = true,
         hidden = function() return Build() == nil end,
         available = function()
@@ -407,11 +411,11 @@ if Gearwise and Gearwise.Profiles and Gearwise.Profiles.STATS then
             Gearwise:Invalidate(false)
             Gearwise.Print(p.label .. " is back on its own values.")
         end,
-        tooltip = "Puts every value for this build back to Gearwise's own. Other builds keep what you set for them." })
+        tooltip = "Puts every value for this build back to the build's defaults. Other builds keep what you set for them." })
 end
 
 ---------------------------------------------------------------------------
--- Peddler
+-- Vendor (Peddler)
 ---------------------------------------------------------------------------
 local function sellReady() return ns:Loaded("Peddler") end
 
@@ -421,7 +425,7 @@ local function remark()
 end
 
 local function peddler(key, group, label, tooltip, reload)
-    checkbox("peddler." .. key, "selling", group, label, "Peddler",
+    checkbox("peddler." .. key, "vendor", group, label, "Peddler",
         function() return not not _G[key] end,
         function(value) _G[key] = value; remark() end,
         tooltip, reload, sellReady)
@@ -445,27 +449,27 @@ peddler("Silent", "At the vendor", "Quiet sale messages",
 peddler("SilenceSaleSummary", "At the vendor", "Hide sale summaries",
     "Stops the total earned line after a sale.")
 
-feature({ id = "peddler.modifier", page = "selling", group = "Marking by hand", label = "Marking modifier",
+feature({ id = "peddler.modifier", page = "vendor", group = "Marking by hand", label = "Marking modifier",
     addon = "Peddler", kind = "select", available = sellReady,
     choices = { { "CTRL", "Ctrl" }, { "ALT", "Alt" }, { "SHIFT", "Shift" },
         { "CTRL-SHIFT", "Ctrl-Shift" }, { "CTRL-ALT", "Ctrl-Alt" }, { "ALT-SHIFT", "Alt-Shift" } },
     get = function() return ModifierKey or "CTRL" end,
     set = function(value) ModifierKey = value end,
     tooltip = "Hold this and right-click an item in your bags to mark or unmark it for sale." })
-feature({ id = "peddler.icon", page = "selling", group = "Marking by hand", label = "Coin icon corner",
+feature({ id = "peddler.icon", page = "vendor", group = "Marking by hand", label = "Coin icon corner",
     addon = "Peddler", kind = "select", available = sellReady, reload = true,
     choices = { { "TOPLEFT", "Top left" }, { "TOPRIGHT", "Top right" },
         { "BOTTOMLEFT", "Bottom left" }, { "BOTTOMRIGHT", "Bottom right" } },
     get = function() return IconPlacement or "BOTTOMLEFT" end,
     set = function(value) IconPlacement = value end,
     tooltip = "Which corner of a bag slot shows the coin on items marked for sale." })
-feature({ id = "peddler.clear", page = "selling", group = "Marking by hand", label = "Items you marked",
+feature({ id = "peddler.clear", page = "vendor", group = "Marking by hand", label = "Items you marked",
     addon = "Peddler", kind = "action", button = "Clear", available = sellReady,
     run = function() ItemsToSell = {}; remark() end,
     tooltip = "Forgets every item you marked by hand on this character. Automatic marking rules are untouched." })
 
 ---------------------------------------------------------------------------
--- XP Counter
+-- Experience (XP Counter)
 ---------------------------------------------------------------------------
 local function xp()
     return MiniQoLRuntime and MiniQoLRuntime.namespaces.XPCounter
@@ -475,12 +479,12 @@ local function xpReady()
     return module ~= nil and module.MiniQoLSetPopups ~= nil
 end
 
-checkbox("xp.popups", "quests", "Floating text", "Floating XP and reputation text", "XPCounter",
+checkbox("xp.popups", "experience", "Floating text", "Floating XP and reputation text", "XPCounter",
     function() return XPCounterDB and XPCounterDB.popupsEnabled end,
     function(value) xp().MiniQoLSetPopups(value) end,
     "Shows each gain on screen as well as in chat. Chat reports stay on either way.",
     false, xpReady)
-feature({ id = "xp.move", page = "quests", group = "Floating text", label = "On-screen position",
+feature({ id = "xp.move", page = "experience", group = "Floating text", label = "On-screen position",
     addon = "XPCounter", kind = "action", button = "Move", available = xpReady,
     run = function()
         if not (XPCounterDB and XPCounterDB.popupsEnabled) then
@@ -491,27 +495,54 @@ feature({ id = "xp.move", page = "quests", group = "Floating text", label = "On-
         xp().MiniQoLStartMoving()
     end,
     tooltip = "Closes this panel and lets you drag the floating text. Right-click it when you are done." })
-feature({ id = "xp.test", page = "quests", group = "Floating text", label = "Sample message",
+feature({ id = "xp.test", page = "experience", group = "Floating text", label = "Sample message",
     addon = "XPCounter", kind = "action", button = "Show", available = xpReady,
     run = function() xp().MiniQoLPreview() end,
     tooltip = "Shows one example message where the floating text will appear." })
-feature({ id = "xp.reset", page = "quests", group = "Floating text", label = "Text position",
+feature({ id = "xp.reset", page = "experience", group = "Floating text", label = "Text position",
     addon = "XPCounter", kind = "action", button = "Reset", available = xpReady,
     run = function() xp().MiniQoLResetPosition() end,
     tooltip = "Puts the floating text back above the centre of the screen." })
 
 ---------------------------------------------------------------------------
+-- Alt Mail. Its files only load while it is switched on, so its page is
+-- declared here, where it exists either way.
+---------------------------------------------------------------------------
+local function altMailReady() return ns.AltMail ~= nil and ns.AltMail.loaded == true end
+
+-- Both buttons span the page so they line up on the right, one above the other.
+feature({ id = "mail.altMail", page = "altmail", group = "Mail groups", label = "Recipients and marked stacks",
+    kind = "action", button = "Open", primary = true, wide = true, available = altMailReady,
+    run = function() handOff(ns.AltMail.OpenPanel) end,
+    tooltip = "Set the alt each mail group goes to, choose whether it sends by itself at a mailbox, and review or remove the stacks marked for it. The envelope beside your bags and /altmail open it too." })
+feature({ id = "altmail.keys", page = "altmail", group = "Mail groups", label = "Marking keys", kind = "action",
+    button = "Key bindings", wide = true,
+    available = function() return altMailReady() and Settings ~= nil and Settings.OpenToCategory ~= nil end,
+    -- The game's own Key Bindings page, where Mini QoL Alt Mail has its keys.
+    run = function() handOff(function() Settings.OpenToCategory(Settings.KEYBINDINGS_CATEGORY_ID) end) end,
+    tooltip = "Opens the game's key bindings, where Mark for Mail Group 1 and 2 are under Mini QoL Alt Mail. Ctrl+Shift+1 and Ctrl+Shift+2 work until you bind your own." })
+feature({ id = "altmail.howto", page = "altmail", group = "Mail groups", kind = "info", available = altMailReady,
+    label = "Hover a stack in your bags and press a group's key to mark it.",
+    get = function()
+        local keys = {}
+        for slot = 1, 2 do
+            keys[slot] = ns.AltMail.GetMarkShortcut and ns.AltMail.GetMarkShortcut(slot) or "no key"
+        end
+        return ("Hover a stack in your bags and press %s (group 1) or %s (group 2) to mark it."):format(keys[1], keys[2])
+    end })
+
+---------------------------------------------------------------------------
 -- Mini QoL itself
 ---------------------------------------------------------------------------
-checkbox("miniqol.icon", "miniqol", "Panel", "Show minimap button", nil,
+checkbox("miniqol.icon", "settings", "Panel", "Show minimap button", nil,
     function() return not ns.db.minimap.hide end,
     function(value) ns.db.minimap.hide = not value; ns:UpdateMinimapButton() end,
     "The gear button beside the minimap opens this panel. Use /mqol icon to bring it back.")
-checkbox("miniqol.tips", "miniqol", "Panel", "A tip in chat when you log in", nil,
+checkbox("miniqol.tips", "settings", "Panel", "A tip in chat when you log in", nil,
     function() return ns.db.tips ~= false end,
     function(value) ns.db.tips = value and true or false end,
     "One line in chat at login about a click or command that's easy to miss. Each tip shows once, and they stop when you've seen them all. /mqol tip shows the next one now.")
-feature({ id = "miniqol.resetpos", page = "miniqol", group = "Panel", label = "Panel and button position",
+feature({ id = "miniqol.resetpos", page = "settings", group = "Panel", label = "Panel and button position",
     kind = "action", button = "Reset",
     run = function()
         ns.db.position, ns.db.minimap.angle = nil, 220

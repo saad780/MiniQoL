@@ -1,8 +1,12 @@
 local _, ns = ...
 local addon = ns.AltMail
-local groupPanelHeight, categoryPanelHeight = 433, 351
+if not addon.loaded then return end
+local T = ns.Theme
+-- Everything below the header sits this much lower than the y it is given.
+local TOP, HEADER = -8, 32
+local groupPanelHeight, categoryPanelHeight = 441, 359
 
-local panel = CreateFrame("Frame", "MiniQoLAltMailPanel", UIParent, "BasicFrameTemplateWithInset")
+local panel = CreateFrame("Frame", "MiniQoLAltMailPanel", UIParent, "BackdropTemplate")
 panel:SetSize(425, groupPanelHeight)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
@@ -12,46 +16,42 @@ panel:SetMovable(true)
 panel:RegisterForDrag("LeftButton")
 panel:SetScript("OnDragStart", panel.StartMoving)
 panel:SetScript("OnDragStop", panel.StopMovingOrSizing)
-panel.TitleText:SetText("Mini QoL Alt Mail")
+T:Window(panel, HEADER)
+local title = T:Text(panel, "Alt Mail", "GameFontNormal", nil, T.GOLD)
+title:SetPoint("TOPLEFT", 16, -10)
+T:CloseButton(panel):SetPoint("TOPRIGHT", -6, -5)
 panel:Hide()
 tinsert(UISpecialFrames, panel:GetName())
 
-local function Label(text, x, y, template)
-  local label = panel:CreateFontString(nil, "ARTWORK", template or "GameFontNormal")
-  label:SetPoint("TOPLEFT", x, y)
-  label:SetJustifyH("LEFT")
-  label:SetText(text)
+local function Label(text, x, y, template, color)
+  local label = T:Text(panel, text, template or "GameFontHighlight", nil, color or T.TEXT)
+  label:SetPoint("TOPLEFT", x, y + TOP)
   return label
 end
 
 local function Button(text, x, y, width)
-  local button = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-  button:SetSize(width, 24)
-  button:SetPoint("TOPLEFT", x, y)
-  button:SetText(text)
+  local button = T:Button(panel, text, width, 24)
+  button:SetPoint("TOPLEFT", x, y + TOP)
   return button
 end
 
 Label("Mail group", 17, -39)
 local dropdown = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
 dropdown:SetSize(310, 24)
-dropdown:SetPoint("TOPLEFT", 93, -34)
+dropdown:SetPoint("TOPLEFT", 93, -34 + TOP)
 dropdown:SetDefaultText("Choose a mail group")
 
 local function EditBox(y, width, maxBytes)
-  local box = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
-  box:SetSize(width, 23)
-  box:SetPoint("TOPLEFT", 98, y)
-  box:SetAutoFocus(false)
+  local box = T:Input(panel, width, 24)
+  box:SetPoint("TOPLEFT", 93, y + TOP)
   box:SetMaxBytes(maxBytes)
-  box:SetScript("OnEscapePressed", box.ClearFocus)
   return box
 end
 
 Label("Recipient", 17, -75)
-local recipient = EditBox(-69, 183, 96)
+local recipient = EditBox(-69, 193, 96)
 local altPicker = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
-altPicker:SetPoint("TOPLEFT", 294, -69)
+altPicker:SetPoint("TOPLEFT", 294, -69 + TOP)
 altPicker:SetSize(109, 24)
 altPicker:SetDefaultText("Choose alt")
 ns.SetupDropdown(altPicker, function(_, root)
@@ -70,12 +70,15 @@ ns.SetupDropdown(altPicker, function(_, root)
   if #alts > 12 and root.SetScrollMode then root:SetScrollMode(320) end
 end)
 
-local nameLabel = Label("Optional label", 17, -110, "GameFontNormalSmall")
-local groupName = EditBox(-104, 298, 48)
+local nameLabel = Label("Optional label", 17, -110, "GameFontHighlightSmall", T.MUTED)
+local groupName = EditBox(-104, 310, 48)
 
-local automatic = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-automatic:SetPoint("TOPLEFT", 12, -138)
-automatic.Text:SetText("Send automatically when I open a mailbox")
+-- The box toggles itself; the label beside it is part of what can be clicked.
+local automatic = T:Check(panel, function() end)
+automatic:SetPoint("TOPLEFT", 17, -144 + TOP)
+automatic.Text = T:Text(panel, "Send automatically when I open a mailbox", "GameFontHighlight", 360)
+automatic.Text:SetPoint("LEFT", automatic, "RIGHT", 8, 0)
+automatic:SetHitRectInsets(0, -300, -4, -4)
 
 local save = Button("Save", 17, -180, 80)
 local unlink = Button("Unlink", 103, -180, 80)
@@ -83,16 +86,16 @@ local send = Button("Send Now", 294, -180, 109)
 
 local marks = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
 marks:SetSize(268, 24)
-marks:SetPoint("TOPLEFT", 17, -224)
+marks:SetPoint("TOPLEFT", 17, -224 + TOP)
 local clearMark = Button("Remove Mark", 294, -224, 109)
 
-local status = Label("", 17, -269, "GameFontHighlightSmall")
+local status = Label("", 17, -269, "GameFontHighlightSmall", T.MUTED)
 status:SetWidth(386)
 status:SetJustifyV("TOP")
 status:SetMaxLines(4)
 
-local helpHeading = Label("How marking works", 17, -310, "GameFontNormalSmall")
-local help = Label("", 17, -328, "GameFontHighlightSmall")
+local helpHeading = Label("How marking works", 17, -310, "GameFontNormalSmall", T.GOLD_SOFT)
+local help = Label("", 17, -328, "GameFontHighlightSmall", T.MUTED)
 help:SetWidth(386)
 help:SetJustifyV("TOP")
 help:SetSpacing(3)
@@ -304,11 +307,13 @@ function addon.TogglePanel()
   panel:SetShown(not panel:IsShown())
 end
 
+-- From Mini QoL's own page, which closes as this opens: always bring it up,
+-- never toggle it shut and leave nothing on screen.
+function addon.OpenPanel()
+  panel:Show()
+  panel:Raise()
+end
+
 SLASH_MINIQOLALTMAIL1 = "/altmail"
 SlashCmdList.MINIQOLALTMAIL = addon.TogglePanel
 
-ns:RegisterFeature({
-  id = "mail.altMail", page = "mail", group = "Sending mail", label = "Alt Mail",
-  kind = "action", button = "Open", run = addon.TogglePanel,
-  tooltip = "Set recipients and review the individual bag stacks marked for each alt.",
-})

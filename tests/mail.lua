@@ -814,20 +814,28 @@ end
 
 local ns = { Mail = M, RegisterFeature = noop,
     SetupDropdown = function(dropdown, generator) dropdown:SetupMenu(generator) end }
+-- The window is drawn in Mini QoL's own theme.
+assert(loadfile(root .. "/Theme.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/AltMail/Categories.lua"))("MiniQoL", ns)
 local altMail = ns.AltMail
 altMail.GetMarkedItems = function() return {} end
 altMail.GetMarkShortcut, altMail.IsSending, altMail.IsMailboxOpen = noop, noop, noop
 assert(loadfile(root .. "/AltMail/Panel.lua"))("MiniQoL", ns)
 altMail.TogglePanel()
+-- Mini QoL's Open button closes its own panel as this opens, so it must never
+-- toggle an open window shut and leave nothing on screen.
+altMail.OpenPanel()
+equal(MiniQoLAltMailPanel:IsShown(), true, "Open from Mini QoL keeps the window up")
 local picker, input, labelInput, saveButton, unlinkButton
 for _, widget in ipairs(MiniQoLAltMailPanel.children) do
     if widget.defaultText == "Choose alt" then picker = widget end
     if widget.kind == "EditBox" then
         if widget.scripts.OnEnterPressed then input = widget else labelInput = widget end
     end
-    if widget.text == "Save" then saveButton = widget end
-    if widget.text == "Unlink" then unlinkButton = widget end
+    -- A themed button keeps its text on its label.
+    local text = widget.text or (widget.label and widget.label.text)
+    if text == "Save" then saveButton = widget end
+    if text == "Unlink" then unlinkButton = widget end
 end
 local function openPicker()
     local menu = { names = {}, actions = {} }

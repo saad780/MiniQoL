@@ -182,7 +182,7 @@ local function peddleGoods()
           price = price * amount
 
           if total == 0 and (not Silent or not SilenceSaleSummary) then
-            print("Peddler sold:")
+            print("|cffe9c46aVendor|r sold:")
           end
 
           total = total + price

@@ -584,7 +584,7 @@ end
 -- Where the button is, for the settings page, with the key that opens the
 -- character sheet as the player has it bound.
 function AltGear:Where()
-    if not self:Enabled() then return "Turn this on for an Alts button on your character sheet." end
+    if not self:Enabled() then return "Switch Alt Gear on for an Alts button on your character sheet." end
     local key = GetBindingKey and GetBindingKey("TOGGLECHARACTER0")
     local text = key and GetBindingText and GetBindingText(key) or key
     return ("Open your character sheet%s and click Alts, at the bottom right of your character by the lower trinket.")
@@ -593,18 +593,18 @@ end
 
 function AltGear:RegisterPage()
     local function ready() return self.db ~= nil end
-    ns:RegisterFeature({ id = "altGear.enabled", page = "alts", group = "Character sheet", kind = "check",
+    ns:RegisterFeature({ id = "altGear.enabled", page = "altgear", group = "Character sheet", kind = "check",
         label = "Remember every character's gear", available = ready,
         get = function() return self:Enabled() end,
         set = function(value) self:SetEnabled(value) end,
         tooltip = "Writes down what each character wears whenever it changes, and puts an Alts button on the character sheet for looking at the others: at the bottom right of your character, beside the lower trinket slot. Click it, with either button, and pick a character. Each one is added the first time it logs in with Mini QoL on." })
-    ns:RegisterFeature({ id = "altGear.where", page = "alts", group = "Character sheet", kind = "info",
+    ns:RegisterFeature({ id = "altGear.where", page = "altgear", group = "Character sheet", kind = "info",
         label = "Open your character sheet and click Alts.", available = ready,
         get = function() return self:Where() end })
-    ns:RegisterFeature({ id = "altGear.known", page = "alts", group = "Remembered characters", kind = "info",
+    ns:RegisterFeature({ id = "altGear.known", page = "altgear", group = "Remembered characters", kind = "info",
         label = "No characters remembered yet.", available = ready,
         get = function() return self:Summary() end })
-    ns:RegisterFeature({ id = "altGear.forget", page = "alts", group = "Remembered characters", kind = "action",
+    ns:RegisterFeature({ id = "altGear.forget", page = "altgear", group = "Remembered characters", kind = "action",
         label = "Other characters", button = "Forget...",
         available = function() return ready() and #self:Others() > 0 end,
         unavailable = "No other characters are remembered yet.",

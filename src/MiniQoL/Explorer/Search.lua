@@ -1,4 +1,5 @@
 local _, ns = ...
+if not ns.Explorer.loaded then return end
 local E = ns.Explorer
 
 E.searchKinds = {

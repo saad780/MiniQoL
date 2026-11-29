@@ -58,7 +58,9 @@ local noops = { "SetJustifyH", "SetJustifyV", "SetWordWrap", "SetTextColor", "Se
     -- Widgets the themed panel adds: sliders, drawn carets and the plain edit box.
     "SetFontObject", "SetTextInsets", "SetOrientation", "SetObeyStepOnDrag", "SetThumbTexture",
     "SetMinMaxValues", "SetValueStep", "SetThickness", "SetStartPoint", "SetEndPoint",
-    "SetVertexColor", "SetRotation", "EnableMouseWheel", "SetClipsChildren", "SetPassThroughButtons" }
+    "SetVertexColor", "SetRotation", "EnableMouseWheel", "SetClipsChildren", "SetPassThroughButtons",
+    -- Module icons, the page head and the pins.
+    "SetDesaturated", "SetAtlas", "SetMaxLines", "SetSpacing", "SetHitRectInsets" }
 for _, name in ipairs(noops) do methods[name] = function() end end
 local function object(kind, name, parent)
     local obj = setmetatable({ kind = kind, name = name, parent = parent, shown = true, scripts = {} }, { __index = methods })
@@ -115,18 +117,40 @@ ns:CreateMinimapButton()
 assert(ns.minimapButton:IsShown(), "minimap button visible by default")
 ns:Toggle()
 assert(ns.panel:IsShown(), "panel opens")
-assert(ns.panel:GetWidth() == 880 and ns.panel:GetHeight() == 520, "panel dimensions")
+local L = ns.layout
+assert(ns.panel:GetWidth() == L.WIDTH and ns.panel:GetHeight() == L.HEIGHT, "panel dimensions")
 for _, page in ipairs(ns.pages) do ns:ShowPage(page.id); assert(ns.db.page == page.id) end
+
+-- Every module has a page, a sidebar entry and a card on the Overview.
+assert(#ns.modules == 11, "eleven modules")
+ns:ShowPage("home")
+for _, module in ipairs(ns.modules) do
+    assert(ns:Page(module.id) == module, module.id .. " has a page")
+    assert(ns.tabs[module.id], module.id .. " is in the sidebar")
+    assert(ns.rows["card." .. module.id]:IsShown(), module.id .. " has a card on the Overview")
+end
+assert(ns.rows["section.group.World"].label:GetText() == "WORLD", "the Overview groups its modules")
+
+-- Search spans every page, grouped by module, and knows the old names.
 ns.search:SetText("bank")
-assert(ns.rows["section.controls"].label:GetText() == "SEARCH RESULTS", "global search view")
+assert(ns.rows["section.search.maps"]:IsShown() and ns.rows["section.search.maps"].label:GetText() == "MAPS",
+    "results are grouped under their module")
 assert(ns.rows["feature.wayfinder.cat.bank"]:IsShown(), "search includes settings outside current page")
+assert(ns.headTitle:GetText() == "Search", "the head says it is a search")
+ns.search:SetText("wayfinder")
+assert(ns.rows["card.maps"]:IsShown(), "a module is found by its old name")
 ns.search:SetText("zzzz-no-match")
 assert(ns.rows["note.empty"]:IsShown(), "empty search state")
+
+-- Pins
 ns:ShowPage("home")
 local row = ns.rows["feature.wayfinder.showMinimapServices"]
-row.favorite.scripts.OnClick()
+assert(row:IsShown(), "a default pin is on the Overview")
+row.pin.scripts.OnClick()
 assert(ns.db.favorites["wayfinder.showMinimapServices"], "favorites persist")
-ns:ShowPage("miniqol")
+
+-- The panel's own page
+ns:ShowPage("settings")
 -- The themed tick box owns its own state, so a click toggles it and then
 -- writes: start from "shown" and one click must hide the button.
 local icon = ns.rows["feature.miniqol.icon"].check
@@ -138,32 +162,103 @@ assert(ns.minimapButton:IsShown(), "slash command restores hidden icon")
 ns.reload.scripts.OnClick()
 assert(reloaded, "reload button")
 
+-- /mqol <module> goes straight to its page, by id or by name.
+SlashCmdList.MINIQOL("maps"); assert(ns.db.page == "maps", "/mqol maps")
+SlashCmdList.MINIQOL("alt mail"); assert(ns.db.page == "altmail", "/mqol alt mail")
+-- Alt Mail's two buttons line up on the right, Key bindings straight under
+-- Open, and the window Open brings up takes over from this panel rather than
+-- landing on top of it.
+local openRow, keysRow = ns.rows["feature.mail.altMail"], ns.rows["feature.altmail.keys"]
+assert(openRow.width == L.CONTENT_W and keysRow.width == L.CONTENT_W, "both buttons sit at the page's right edge")
+assert(openRow.point[2] == 0 and keysRow.point[2] == 0 and keysRow.point[3] == openRow.point[3] - L.ROW_H,
+    "Key bindings is straight under Open")
+local altMailBefore, opened = ns.AltMail, false
+ns.AltMail = { loaded = true, OpenPanel = function() opened = true end }
+ns:Render()
+openRow.control.scripts.OnClick(openRow.control)
+assert(opened and not ns.panel:IsShown(), "opening Alt Mail closes this panel")
+ns.AltMail = altMailBefore
+SlashCmdList.MINIQOL("Settings"); assert(ns.db.page == "settings", "/mqol settings")
+-- A page remembered from before the modules were named still opens, and the
+-- old names still work for the modules' own commands.
+ns.db.page = "bags"; ns:Initialize(); assert(ns.db.page == "gear", "old page ids carry over")
+ns:ShowPage("selling"); assert(ns.db.page == "vendor", "an old page id opens its module")
+-- Explore's tools are tabs, opened by their old page ids too.
+ns:ShowPage("worldsearch")
+assert(ns.db.page == "explore" and ns.db.tabs.explore == 2 and ns:Showing("worldsearch"), "World search is Explore's second tab")
+assert(not ns:Showing("nearby"), "and only that tab shows")
+
+-- Tabs: a long module shows one tab of sections at a time.
+ns:ShowPage("maps")
+assert(ns.tabBar:IsShown() and ns.tabButtons[1].line:IsShown(), "Maps opens on its first tab")
+assert(ns.rows["feature.wayfinder.continuousMap"]:IsShown(), "with the map's own settings")
+assert(not (ns.rows["feature.wayfinder.cat.bank"] and ns.rows["feature.wayfinder.cat.bank"]:IsShown()), "and not the icons")
+ns.tabButtons[4].scripts.OnClick(ns.tabButtons[4])
+assert(ns.db.tabs.maps == 4, "the chosen tab is remembered")
+assert(ns.rows["feature.wayfinder.cat.bank"]:IsShown() and not ns.rows["feature.wayfinder.continuousMap"]:IsShown(),
+    "the Icons tab lists the service icons")
+ns:ShowPage("dialogue")
+assert(not ns.tabBar:IsShown(), "a short module has no tabs")
+
+-- Module switches. A live built-in (Dialogue) applies at once, and its own
+-- switch sits in the head instead of the list.
+assert(not (ns.rows["feature.dialogue.enabled"] and ns.rows["feature.dialogue.enabled"]:IsShown()),
+    "the switch is not listed as a setting")
+assert(ns.rows["feature.dialogue.hints"]:IsShown() and ns.headSwitch:IsShown() and ns.headSwitch:GetChecked(),
+    "the head shows Dialogue switched on")
+ns.headSwitch.scripts.OnClick(ns.headSwitch)
+assert(ns.db.dialogue.enabled == false and ns.headState:GetText() == "Off", "switching it off applies straight away")
+assert(ns.rows["feature.dialogue.hints"].check.enabled == false, "and greys out its settings")
+assert(ns.rows["notice.state"]:IsShown(), "with a note that says why")
+ns.headSwitch.scripts.OnClick(ns.headSwitch)
+assert(ns.db.dialogue.enabled == true and not ns.rows["notice.state"]:IsShown(), "and back on")
+-- A built-in started at login (Mail) waits for a reload either way.
+local mail = ns:Module("mail")
+mail.started = true
+ns:ShowPage("home")
+local card = ns.rows["card.mail"]
+assert(card.switch:GetChecked(), "Mail starts switched on")
+card.switch.scripts.OnClick(card.switch)
+assert(ns.db.modules.Mail == false, "its switch is saved")
+assert(ns:ModuleState(mail) == "stopping" and card.detail:GetText() == "Off after reload", "and waits for a reload")
+assert(ns:WaitingText():find("Mail off", 1, true) and ns.reload.primary, "the footer asks for one")
+card.switch.scripts.OnClick(card.switch)
+local waiting = false
+for _, module in ipairs(ns:PendingModules()) do waiting = waiting or module == mail end
+assert(ns.db.modules.Mail == true and ns:ModuleState(mail) == "on" and not waiting, "turning it back needs none")
+-- Explore loads with its files, so it is on already.
+assert(ns:ModuleState(ns:Module("explore")) == "on", "Explore runs once its files load")
+-- A bundled module missing from this build cannot be switched.
+assert(ns.rows["card.maps"].switch.enabled == false, "no switch for a module that is not there")
+
 -- A summary row spans the page with its label worked out at repaint, and
 -- labels stop short of their buttons instead of running underneath.
-ns:RegisterFeature({ id = "test.summary", page = "fishing", group = "Layout", label = "Summary", kind = "action",
+ns:RegisterFeature({ id = "test.summary", page = "mail", group = "Layout", label = "Summary", kind = "action",
     wide = true, primary = true, button = "Edit", text = function() return "3 pieces, 1 slot taken off" end,
     run = function() ranSummary = true end })
-ns:RegisterFeature({ id = "test.choice", page = "fishing", group = "Layout", label = "Choice", kind = "select",
+ns:RegisterFeature({ id = "test.choice", page = "mail", group = "Layout", label = "Choice", kind = "select",
     controlWidth = 132, choices = { { "a", "A rather long option name" } },
     get = function() return "a" end, set = function() end,
     available = function() return false end, unavailable = "Turn the other setting on first." })
-ns:RegisterFeature({ id = "test.plain", page = "fishing", group = "Layout", label = "Plain", kind = "action",
+ns:RegisterFeature({ id = "test.plain", page = "mail", group = "Layout", label = "Plain", kind = "action",
     button = "Run", run = function() end })
-ns:ShowPage("fishing")
+-- Mail is running, so a greyed row's reason is its own, not the module's.
+ns:ShowPage("mail")
 local summary = ns.rows["feature.test.summary"]
 assert(summary.label:GetText() == "3 pieces, 1 slot taken off", "a row's label can be worked out at repaint")
-assert(summary.width == 620, "a wide action spans the page")
-assert(summary.label.width == 620 - 25 - 18 - 100 - 6, "its label stops short of the button")
+assert(summary.width == L.CONTENT_W, "a wide action spans the page")
+assert(summary.label.width == L.CONTENT_W - L.LABEL_X - L.CONTROL_INSET - L.ACTION_W - 6, "its label stops short of the button")
 assert(summary.control.primary, "and its button can lead")
 summary.control.scripts.OnClick()
 assert(ranSummary, "the wide button runs")
 local choice = ns.rows["feature.test.choice"]
-assert(choice.control.width == 132 and choice.label.width == 307 - 25 - 18 - 132 - 6, "selects can be wider")
+assert(choice.control.width == 132 and choice.label.width == L.COL_W - L.LABEL_X - L.CONTROL_INSET - 132 - 6, "selects can be wider")
 assert(choice.control.label.width == 132 - 26, "and the value stays inside the button")
 assert(choice.label:GetText() == "Choice", "an unavailable row shows its plain label")
 choice.scripts.OnEnter(choice)
 assert(tip and tip:find("Turn the other setting on first"), "an unavailable setting says why")
-assert(ns.rows["feature.test.plain"].label.width == 307 - 25 - 18 - 100 - 6, "plain actions keep clear of their button")
+assert(ns.rows["feature.test.plain"].label.width == L.COL_W - L.LABEL_X - L.CONTROL_INSET - L.ACTION_W - 6, "plain actions keep clear of their button")
+mail.started = nil
 local count = #objects
 for i = 1, 20 do ns:Render() end
 assert(#objects == count, "refresh reuses UI widgets")
@@ -175,7 +270,8 @@ if gearwise then
     LOADED.Gearwise = true
     gear.db = { spec = "auto", mode = "standard" }
     gear.profile = gear.Profiles:Detect()
-    ns:ShowPage("bags")
+    ns.db.tabs.gear = 2
+    ns:ShowPage("gear")
     local function Row(id) local row = ns.rows["feature.gearwise." .. id]; return row and row:IsShown() and row or nil end
     local agi = Row("value.agi")
     assert(agi, "a rogue can set what Agility is worth")
@@ -193,7 +289,10 @@ if gearwise then
     assert(gear.profile.weights.agi == 3 and gear.profile.custom, "and scores with at once")
     assert(agi.label:GetText():find("(default 2.3)", 1, true), "the row shows what it replaced: " .. agi.label:GetText())
     assert(agi.value:GetText() == "3.00", "beside the new value")
+    ns.db.tabs.gear = 1; ns:Render()
     assert(ns.rows["feature.gearwise.status"].label:GetText():find("your values", 1, true), "the build line says the values are yours")
+    assert(not agi:IsShown(), "the stat values are on their own tab")
+    ns.db.tabs.gear = 2; ns:Render()
     assert(reset.control.enabled == true and reset.label:GetText() == "1 of Combat's values is yours", "and reset counts them")
     reset.control.scripts.OnClick()
     assert(gear.db.custom.combat == nil and gear.profile.weights.agi == 2.3, "reset puts the build's own back")
@@ -237,7 +336,7 @@ end
 
 ns:Toggle()
 assert(not ns.panel:IsShown(), "panel closes")
-print("Panel navigation, search, favorites, minimap controls and stat values passed")
+print("Panel navigation, modules, tabs, search, favorites, minimap controls and stat values passed")
 
 -- Exercise both new pages through their slash commands using two zones and
 -- multiple sources for the same item and NPC.
@@ -484,7 +583,7 @@ do
             {kind=3, quest="Incoming quest", label="Turn in", place=place, phase="In the zone"} }, {}, {}
     end
     SlashCmdList.MINIQOL("prep deSti")
-    assert(ns.db.page == "prep" and ns.rows["note.prep.progress"]:IsShown())
+    assert(ns:Showing("prep") and ns.rows["note.prep.progress"]:IsShown())
     drain()
     assert(scanCount == 1 and ns.rows["prep.step.1"].title:GetText():find("Pick up"))
     local waypoint = ns.rows["prep.step.1"].pin

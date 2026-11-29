@@ -3,7 +3,7 @@ MiniQoLRuntime:Execute("XPCounter", function(...)
 local addonName, addon = ...
 addon = addon or {}
 local frame = CreateFrame("Frame")
-local prefix = "|cff55ccffXP Counter|r: "
+local prefix = "|cff55ccffExperience|r: "
 
 local previousXP, previousXPMax, previousLevel
 local reputation = {}
@@ -316,7 +316,7 @@ SLASH_XPCOUNTER2 = "/xpc"
 SlashCmdList.XPCOUNTER = function()
     -- Every XP Counter setting lives on the Mini QoL panel's own page.
     if MiniQoL and MiniQoL.ShowPage then
-        MiniQoL:ShowPage("quests")
+        MiniQoL:ShowPage("experience")
     else
         say("Tracking XP and reputation. Kill estimates use the XP from your most recent kill.")
     end

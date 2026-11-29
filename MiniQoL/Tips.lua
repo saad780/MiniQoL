@@ -45,7 +45,7 @@ Tips.LIST = {
         .. " a tracked quest to watch for its targets." },
     { id = "antTrails", when = WayfinderSetting("antTrails"), text = "The dots marching across the world map"
         .. " and minimap are the walking route to your waypoint. Their color, and where they show, are under"
-        .. " Maps & travel in " .. KEY .. "/mqol" .. OFF .. "." },
+        .. " the Maps page's Waypoints tab in " .. KEY .. "/mqol" .. OFF .. "." },
     { id = "mapButton", when = Wayfinder, text = "The map button in the world map's corner switches each kind"
         .. " of icon on or off. " .. KEY .. "Shift-drag" .. OFF .. " it to move it." },
     { id = "find", text = KEY .. "/mqol find" .. OFF .. " searches NPCs, creatures, quests, items and"

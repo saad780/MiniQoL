@@ -1,6 +1,11 @@
 local _, ns = ...
 local Explorer = { loaders = {} }
 ns.Explorer = Explorer
+-- Explore is a module of its own. Switched off, none of its files go past this
+-- point; the data loaders a build may add still find this table. It loads after
+-- the saved variables, so the switch can be read here.
+if ns.ModuleOn and not ns:ModuleOn("Explorer") then return end
+Explorer.loaded = true
 
 function Explorer:Data(key)
     local load = self.loaders[key]
@@ -98,6 +103,6 @@ Explorer.sourceLabels = {
 function Explorer.Waypoint(result)
     if InCombatLockdown() then ns:Print("Set this waypoint after combat."); return end
     local navigation = Wayfinder and Wayfinder.db and Wayfinder.Navigation
-    if not navigation then ns:Print("Enable Wayfinder to set a waypoint."); return end
+    if not navigation then ns:Print("Switch Maps on to set a waypoint."); return end
     navigation:SetWaypointOnMap(result.mapID, result.x, result.y, result.name)
 end

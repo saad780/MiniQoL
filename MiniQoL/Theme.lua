@@ -204,6 +204,87 @@ function T:Check(parent, onClick)
     return check
 end
 
+-- A sliding switch for things that are on or off as a whole (a module), so it
+-- reads differently from the tick boxes beside single settings.
+function T:Switch(parent, onClick)
+    local switch = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    switch:SetSize(34, 18)
+    self:Chrome(switch, { 0.03, 0.028, 0.024, 0.95 }, self.BORDER)
+    switch.knob = switch:CreateTexture(nil, "OVERLAY")
+    switch.knob:SetSize(12, 12)
+
+    function switch:Paint()
+        local on, hot = self.checked and true or false, self:IsMouseOver()
+        self.knob:ClearAllPoints()
+        self.knob:SetPoint(on and "RIGHT" or "LEFT", on and -3 or 3, 0)
+        if not self:IsEnabled() then
+            self:SetBackdropColor(0.05, 0.045, 0.04, 0.6)
+            self:SetBackdropBorderColor(0.26, 0.23, 0.17, 1)
+            self.knob:SetColorTexture(Color(T.FAINT))
+        elseif on then
+            self:SetBackdropColor(0.30, 0.23, 0.09, 1)
+            self:SetBackdropBorderColor(Color(hot and T.BORDER_HI or T.GOLD_SOFT))
+            self.knob:SetColorTexture(Color(T.GOLD))
+        else
+            self:SetBackdropColor(0.03, 0.028, 0.024, 0.95)
+            self:SetBackdropBorderColor(Color(hot and T.BORDER_HI or T.BORDER))
+            self.knob:SetColorTexture(Color(hot and T.MUTED or T.FAINT))
+        end
+    end
+    function switch:SetChecked(value) self.checked = value and true or false; self:Paint() end
+    function switch:GetChecked() return self.checked and true or false end
+
+    switch:SetScript("OnEnter", function(self) self:Paint() end)
+    switch:SetScript("OnLeave", function(self) self:Paint() end)
+    switch:SetScript("OnDisable", function(self) self:Paint() end)
+    switch:SetScript("OnEnable", function(self) self:Paint() end)
+    if onClick then
+        switch:SetScript("OnClick", function(self)
+            self:SetChecked(not self.checked)
+            onClick(self)
+        end)
+    end
+    switch:Paint()
+    return switch
+end
+
+-- A square game icon in a hairline frame, trimmed of the icon's own border.
+-- Dimmed icons mark something switched off.
+function T:Icon(parent, size, texture)
+    local holder = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    holder:SetSize(size, size)
+    self:Chrome(holder, { 0, 0, 0, 0.6 }, self.BORDER)
+    local icon = holder:CreateTexture(nil, "ARTWORK")
+    icon:SetPoint("TOPLEFT", 1, -1)
+    icon:SetPoint("BOTTOMRIGHT", -1, 1)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    holder.texture = icon
+    function holder:SetIcon(path) icon:SetTexture(path) end
+    function holder:SetDimmed(dimmed)
+        icon:SetDesaturated(dimmed and true or false)
+        icon:SetAlpha(dimmed and 0.5 or 1)
+        self:SetBackdropBorderColor(Color(dimmed and T.FAINT or T.BORDER))
+    end
+    if texture then icon:SetTexture(texture) end
+    return holder
+end
+
+-- A plain text box in the same chrome as the buttons, so it never brings
+-- Blizzard's stone artwork into a themed window.
+function T:Input(parent, width, height)
+    local box = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
+    box:SetSize(width, height or 22)
+    self:Chrome(box, { 0.028, 0.026, 0.022, 0.9 }, self.BORDER)
+    box:SetFontObject("ChatFontNormal")
+    box:SetTextInsets(7, 7, 0, 0)
+    box:SetTextColor(Color(self.TEXT))
+    box:SetAutoFocus(false)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    box:HookScript("OnEditFocusGained", function(self) self:SetBackdropBorderColor(Color(T.BORDER_HI)) end)
+    box:HookScript("OnEditFocusLost", function(self) self:SetBackdropBorderColor(Color(T.BORDER)) end)
+    return box
+end
+
 -- A small chevron drawn from two lines, so a button reads as "opens a list"
 -- without depending on any artwork file.
 function T:Caret(button, inset)

@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Mini QoL
 ## Author: saad780 and credited module authors
-## Version: 1.2.0
+## Version: 1.3.0
 ## X-License: GPL-3.0-only
 ## Notes: Standalone consolidation for WoW Forever.
 ## LoadSavedVariablesFirst: 1

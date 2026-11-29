@@ -508,7 +508,7 @@ equal(#Radios(), 2, "the menu is down to you and Thrall")
 C:View("thrall@Realm")
 features["altGear.enabled"].set(false)
 equal(features["altGear.enabled"].get(), false, "turned off")
-assert(features["altGear.where"].get():find("^Turn this on"), "the page says how to get the button back")
+assert(features["altGear.where"].get():find("^Switch Alt Gear on"), "the page says how to get the button back")
 assert(not button.shown, "the button goes")
 assert(not overlay.shown, "and your own gear is back")
 local before = Record("jaina@Realm").saved

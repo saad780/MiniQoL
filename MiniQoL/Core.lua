@@ -2,44 +2,114 @@ local ADDON_NAME, ns = ...
 MiniQoL = ns
 ns.name = ADDON_NAME
 ns.version = C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version") or "dev"
-ns.features, ns.providers = {}, {}
--- One description of the panel's shape: sidebar grouping, page blurb, and which
--- bundled module (if any) a page belongs to.
-ns.pages = {
-    { id = "home", label = "Overview",
-      description = "Pinned settings and the state of every module." },
-    { id = "nearby", label = "Nearby upgrades", group = "Explore",
-      description = "Gear upgrades from vendors, quests, drops and dungeons in your area." },
-    { id = "worldsearch", label = "World search", group = "Explore",
-      description = "Find NPCs, creatures, quests, items, gathering spots and places." },
-    { id = "prep", label = "Location Prep", group = "Explore",
-      description = "Plan pickups before traveling and follow quest chains through your destination." },
-    { id = "maps", label = "Maps & travel", group = "Modules", module = "Wayfinder",
-      description = "Exploration, service icons, navigation and travel." },
-    { id = "bags", label = "Gear advice", group = "Modules", module = "Gearwise",
-      description = "Item comparisons, upgrade arrows and quest reward advice." },
-    { id = "selling", label = "Selling", group = "Modules", module = "Peddler",
-      description = "Item marking and automatic selling at vendors." },
-    { id = "quests", label = "XP & reputation", group = "Modules", module = "XPCounter",
-      description = "Chat reports, kill estimates and floating text." },
-    { id = "sound", label = "NPC dialogue", group = "Mini QoL",
-      description = "Keyboard shortcuts for Blizzard's gossip and quest windows." },
-    { id = "fishing", label = "Fishing", group = "Mini QoL",
-      description = "A louder splash, one-key casting, lures, an outfit swap and a record of your catch." },
-    { id = "alts", label = "Alt gear", group = "Mini QoL",
-      description = "Every character's gear, written down so the others can look at it on the character sheet." },
-    { id = "mail", label = "Mail", group = "Mini QoL",
-      description = "New mail alerts, contacts beside Send Mail, and marked stacks for your alts." },
-    { id = "regen", label = "Regen ticks", group = "Mini QoL",
-      description = "A slim bar under your player frame that times the five-second rule and every health and power tick." },
-    { id = "miniqol", label = "Mini QoL", group = "Mini QoL",
-      description = "Panel preferences, module switches and source credits." },
+ns.features = {}
+
+---------------------------------------------------------------------------
+-- Modules
+---------------------------------------------------------------------------
+-- Every feature set is a module with one switch and one page. A module comes
+-- in one of three kinds, which only decides how its switch takes effect:
+--   runtime  a bundled addon the runtime loads at startup (switch: reload)
+--   switch   a built-in whose own setting turns it on and off live
+--   key      a built-in started at login only while switched on (reload)
+-- Internal names (Wayfinder, Gearwise...) stay as they were, so saved
+-- settings and module switches carry over untouched.
+ns.groups = { "World", "Character", "Bags & mail" }
+ns.modules = {
+    { id = "maps", label = "Maps", group = "World", runtime = "Wayfinder",
+      icon = "Interface\\Icons\\INV_Misc_Map_01",
+      summary = "World map, minimap icons, waypoints and routes",
+      description = "A world map that zooms into minimap detail, service icons on the map and minimap, and a waypoint arrow that walks you there.",
+      tabs = {
+          { label = "Map", groups = { "Map view", "Minimap", "Zone map (Shift+M)" } },
+          { label = "Waypoints", groups = { "Waypoints", "Group waypoint" } },
+          { label = "Quest route", groups = { "Zone quest route" } },
+          { label = "Icons", groups = { "Where icons show", "Service icons" } },
+          { label = "Discovery", groups = { "Discovery", "Map data" } },
+      } },
+    { id = "explore", label = "Explore", group = "World", key = "Explorer",
+      icon = "Interface\\Icons\\INV_Misc_Spyglass_03",
+      summary = "Nearby upgrades, world search, trip planning",
+      description = "Gear upgrades from vendors, quests and drops around you, a search of the world's NPCs, quests, items and places, and quest planning for a trip.",
+      -- Its files load straight away when switched on, rather than at login.
+      running = function() return ns.Explorer ~= nil and ns.Explorer.loaded == true end,
+      -- Tools rather than settings: each tab draws itself.
+      tabs = {
+          { id = "nearby", label = "Nearby upgrades", render = function(y) return ns.Explorer:RenderNearby(y) end },
+          { id = "worldsearch", label = "World search", render = function(y) return ns.Explorer:RenderSearch(y) end },
+          { id = "prep", label = "Location Prep", render = function(y) return ns.Explorer.Prep:Render(y) end },
+      } },
+    { id = "dialogue", label = "Dialogue", group = "World", switch = "dialogue.enabled",
+      icon = "Interface\\Icons\\INV_Scroll_03",
+      summary = "Number keys for NPC chat and quest rewards",
+      description = "Press 1-9 and 0 to pick NPC options and quest rewards, and Space to accept, continue or complete a quest.",
+      start = function() if ns.Dialogue then ns.Dialogue:Initialize() end end },
+    { id = "experience", label = "Experience", group = "World", runtime = "XPCounter",
+      icon = "Interface\\Icons\\XP_Icon",
+      summary = "XP and reputation gains, kills to level",
+      description = "Reports each XP and reputation gain in chat with kill and time estimates to the next level, with optional floating text." },
+    { id = "fishing", label = "Fishing", group = "World", key = "Fishing",
+      icon = "Interface\\Icons\\Trade_Fishing",
+      summary = "Louder splash, one-key casting, catch log",
+      description = "A louder splash, one-key casting, lures, an outfit swap and a record of everything you catch.",
+      start = function() if ns.Fishing then ns.Fishing:Start() end end,
+      register = function() if ns.Fishing and ns.Fishing.RegisterPage then ns.Fishing:RegisterPage() end end,
+      tabs = {
+          { label = "Casting", groups = { "Casting", "Splash" } },
+          { label = "Outfit", groups = { "Fishing outfit", "Swapping" } },
+          { label = "Record", groups = { "Fishing window", "Catch record" } },
+      } },
+    { id = "gear", label = "Gear", group = "Character", runtime = "Gearwise",
+      icon = "Interface\\Icons\\INV_Chest_Chain_04",
+      summary = "Upgrade arrows, loot prompts, item scores",
+      description = "Scores every item for your build: arrows on upgrades in your bags, quest reward advice, a prompt when you loot something better.",
+      tabs = {
+          { label = "Advice", groups = { "Find gear", "Build", "Advice", "Bag review" } },
+          { label = "Stat values", groups = { "Stat values" } },
+      } },
+    { id = "altgear", label = "Alt Gear", group = "Character", switch = "altGear.enabled",
+      icon = "Interface\\Icons\\INV_Misc_GroupNeedMore",
+      summary = "Your alts' gear on the character sheet",
+      description = "Writes down what each of your characters wears, so you can look at any of them from the Alts button on the character sheet.",
+      start = function() if ns.AltGear then ns.AltGear:Start() end end },
+    { id = "regen", label = "Regen", group = "Character", switch = "regen.enabled",
+      icon = "Interface\\Icons\\INV_Misc_PocketWatch_01",
+      summary = "Times every health and power tick",
+      description = "A slim bar under your player frame that times the five-second rule and every health and power tick.",
+      start = function() if ns.Regen then ns.Regen:Start() end end,
+      tabs = {
+          { label = "Bar", groups = { "Regen bar" } },
+          { label = "Look and size", groups = { "Look", "Size and position" } },
+      } },
+    { id = "vendor", label = "Vendor", group = "Bags & mail", runtime = "Peddler",
+      icon = "Interface\\Icons\\INV_Misc_Coin_01",
+      summary = "Sells junk and marked items at vendors",
+      description = "Marks junk and unwanted gear for sale, then sells it all when you talk to a vendor. Mark anything else by hand." },
+    { id = "mail", label = "Mail", group = "Bags & mail", key = "Mail",
+      icon = "Interface\\Icons\\INV_Letter_15",
+      summary = "New mail alerts and a send-to list",
+      description = "Says who new mail is from, marks each auction that sells, and lists your alts and recent contacts beside Send Mail.",
+      start = function() if ns.Mail then ns.Mail:Start() end end,
+      register = function() if ns.Mail and ns.Mail.RegisterPage then ns.Mail:RegisterPage() end end },
+    { id = "altmail", label = "Alt Mail", group = "Bags & mail", key = "AltMail",
+      icon = "Interface\\Icons\\INV_Misc_Bag_08",
+      summary = "Mark bag stacks and mail them to alts",
+      description = "Mark stacks in your bags for one of two alts with a key press, then send them at the next mailbox, by hand or automatically.",
+      -- Its files load straight away when switched on, rather than at login.
+      running = function() return ns.AltMail ~= nil and ns.AltMail.loaded == true end },
 }
 
-function ns:Page(id)
-    for _, page in ipairs(self.pages) do if page.id == id then return page end end
-end
+-- The panel's pages: the overview, one per module, and the panel's own.
+ns.pages = { { id = "home", label = "Overview", icon = "Interface\\Icons\\INV_Misc_Gear_01",
+    description = "Every module at a glance. Switch any of them on or off, or click one for its settings." } }
+for _, module in ipairs(ns.modules) do ns.pages[#ns.pages + 1] = module end
+ns.pages[#ns.pages + 1] = { id = "settings", label = "Settings", icon = "Interface\\Icons\\INV_Misc_Wrench_01",
+    description = "The panel and its minimap button, plus credits for everything bundled." }
 
+-- Page ids before modules had their own names, for the page a profile remembers.
+local RENAMED = { bags = "gear", selling = "vendor", quests = "experience", sound = "dialogue",
+    alts = "altgear", miniqol = "settings" }
+ns.renamedPages = RENAMED
 function ns:Print(message)
     print("|cffe9c46aMini QoL|r: " .. tostring(message))
 end
@@ -50,13 +120,15 @@ function ns:Initialize()
     if type(self.db.minimap) ~= "table" then self.db.minimap = {} end
     if type(self.db.minimap.angle) ~= "number" then self.db.minimap.angle = 220 end
     if type(self.db.favorites) ~= "table" then self.db.favorites = {} end
-    self.db.page = self.db.page or "home"
+    self.db.page = RENAMED[self.db.page] or self.db.page or "home"
+    if type(self.db.modules) ~= "table" then self.db.modules = {} end
+    if type(self.db.tabs) ~= "table" then self.db.tabs = {} end
     if type(self.db.dialogue) ~= "table" then self.db.dialogue = {} end
     for key, default in pairs({ enabled = true, hints = true, advance = true }) do
         if self.db.dialogue[key] == nil then self.db.dialogue[key] = default end
     end
     -- A reload already applied changes requested in the previous session.
-    self.reloadPending = false
+    self.reloadPending, self.settingWaits = false, false
 end
 
 function ns:Loaded(name)
@@ -99,7 +171,8 @@ function ns:Write(feature, value, later)
         self:Print("Could not change " .. feature.label .. ". " .. self.lastError)
         return false
     end
-    if feature.reload then self.reloadPending = true end
+    -- A setting that applies after a reload keeps the panel asking for one.
+    if feature.reload then self.reloadPending, self.settingWaits = true, true end
     if not later then self:Refresh() end
     return true
 end
@@ -117,7 +190,8 @@ function ns:Run(feature)
         self:Print("Could not run " .. feature.label .. ". " .. self.lastError)
         return false
     end
-    if feature.reload then self.reloadPending = true end
+    -- A setting that applies after a reload keeps the panel asking for one.
+    if feature.reload then self.reloadPending, self.settingWaits = true, true end
     self:Refresh()
     return true
 end
@@ -140,33 +214,152 @@ function ns:Command(command, argument)
     return false
 end
 
-function ns:Provider(name)
-    return self.providers[name]
+function ns:Page(id)
+    for _, page in ipairs(self.pages) do if page.id == id then return page end end
 end
 
--- The bundled modules, in load order. They are not separate addons to the
--- client, so read them from the runtime manifest rather than scanning every
--- installed addon on every repaint.
-function ns:Addons()
-    local runtime = MiniQoLRuntime
-    local result = {}
-    if not runtime then return result end
-    for _, name in ipairs(runtime.order) do
-        local module = runtime.modules[name]
-        local provider = self:Provider(name)
-        result[#result + 1] = {
-            name = name,
-            title = module.metadata.Title or name,
-            notes = module.metadata.Notes or "",
-            author = module.metadata.Author or "See source credits",
-            version = module.metadata.Version or "",
-            loaded = self:Loaded(name),
-            enabled = runtime:Enabled(name) and true or false,
-            provider = provider,
-            page = provider and provider.page or "miniqol",
-        }
+-- By page id, saved key or runtime name.
+function ns:Module(id)
+    for _, module in ipairs(self.modules) do
+        if module.id == id or module.key == id or module.runtime == id then return module end
     end
-    return result
+end
+
+-- The saved switch of a built-in started at login. Safe to ask while files
+-- are still loading, which is when Alt Mail asks.
+function ns:ModuleOn(key)
+    local saved = self.db and self.db.modules
+    return not (saved and saved[key] == false)
+end
+
+function ns:SwitchFeature(module)
+    if not module.switch then return nil end
+    if not module.switchFeature then
+        for _, feature in ipairs(self.features) do
+            if feature.id == module.switch then module.switchFeature = feature; break end
+        end
+    end
+    return module.switchFeature
+end
+
+-- Whether the player wants the module on.
+function ns:ModuleWanted(module)
+    if module.runtime then
+        local runtime = MiniQoLRuntime
+        return runtime ~= nil and runtime.modules[module.runtime] ~= nil
+            and runtime:Enabled(module.runtime) and true or false
+    elseif module.switch then
+        local feature = self:SwitchFeature(module)
+        return feature ~= nil and self:Read(feature) == true
+    end
+    return self:ModuleOn(module.key)
+end
+
+-- Whether it is running in this session.
+function ns:ModuleRunning(module)
+    if module.runtime then return self:Loaded(module.runtime) end
+    if module.switch then return self:ModuleWanted(module) end
+    if module.running then return module.running() and true or false end
+    return module.started == true
+end
+
+-- Whether its switch can be used at all: a module missing from the build, or
+-- a built-in that has not started yet, cannot be switched.
+function ns:ModuleAvailable(module)
+    if module.runtime then
+        local runtime = MiniQoLRuntime
+        return runtime ~= nil and runtime.modules[module.runtime] ~= nil
+    elseif module.switch then
+        local feature = self:SwitchFeature(module)
+        return feature ~= nil and self:Available(feature)
+    end
+    return self.db ~= nil
+end
+
+-- "on", "off", or on its way to either at the next reload.
+function ns:ModuleState(module)
+    local wanted, running = self:ModuleWanted(module), self:ModuleRunning(module)
+    if wanted == running then return wanted and "on" or "off" end
+    return wanted and "starting" or "stopping"
+end
+
+function ns:PendingModules()
+    local list = {}
+    for _, module in ipairs(self.modules) do
+        local state = self:ModuleState(module)
+        if state == "starting" or state == "stopping" then list[#list + 1] = module end
+    end
+    return list
+end
+
+-- Runtime modules that need each other are switched together.
+function ns:SetModuleEnabled(name, enabled)
+    if InCombatLockdown() then self:Print("Change modules after combat."); return end
+    local runtime = MiniQoLRuntime
+    if not runtime then return end
+    local visited = {}
+    local function change(id, value)
+        if visited[id] then return end
+        visited[id] = true
+        if value then
+            for _, dependency in ipairs(runtime.modules[id].dependencies) do
+                if runtime.modules[dependency] then change(dependency, true) end
+            end
+            runtime.api.EnableAddOn(id)
+        else
+            for other, module in pairs(runtime.modules) do
+                for _, dependency in ipairs(module.dependencies) do
+                    if dependency == id then change(other, false); break end
+                end
+            end
+            runtime.api.DisableAddOn(id)
+        end
+    end
+    change(name, enabled)
+    self:Refresh()
+end
+
+function ns:SetModule(module, value)
+    value = value and true or false
+    if not self:ModuleAvailable(module) then return false end
+    if InCombatLockdown and InCombatLockdown() then
+        self:Print("Change modules after combat.")
+        return false
+    end
+    if module.runtime then
+        self:SetModuleEnabled(module.runtime, value)
+        return true
+    elseif module.switch then
+        return self:Write(self:SwitchFeature(module), value)
+    end
+    self.db.modules[module.key] = value
+    self:Refresh()
+    return true
+end
+
+-- Built-ins start once the saved variables exist. A module switched off
+-- still lists its settings, greyed out, so its page shows what it offers.
+function ns:StartModules()
+    for _, module in ipairs(self.modules) do
+        if module.start then
+            if module.key and not self:ModuleOn(module.key) then
+                if module.register then module.register() end
+            else
+                module.start()
+                module.started = true
+            end
+        end
+    end
+end
+
+-- A module's own credits, for the page footer.
+function ns:ModuleSource(module)
+    local runtime = MiniQoLRuntime
+    local info = module.runtime and runtime and runtime.modules[module.runtime]
+    if not info then return nil end
+    local meta = info.metadata or {}
+    local title = (meta.Title or module.runtime):gsub("%s*%-%s*WoW Forever$", "")
+    return title, meta.Version, meta.Author
 end
 
 function ns:Matches(query, ...)
@@ -189,12 +382,10 @@ events:SetScript("OnEvent", function(_, event, name)
         if not ns.db then ns:Initialize() end
         ns:CreateMinimapButton()
         ns:RegisterSettings()
-        if ns.Dialogue then ns.Dialogue:Initialize() end
-        if ns.Fishing then ns.Fishing:Start() end
+        -- The character registry is shared (Alt Gear, Mail, Explore), so it
+        -- starts first, whichever modules are on.
         if ns.Characters then ns.Characters:Start() end
-        if ns.AltGear then ns.AltGear:Start() end
-        if ns.Mail then ns.Mail:Start() end
-        if ns.Regen then ns.Regen:Start() end
+        ns:StartModules()
         if ns.Tips then ns.Tips.OnLogin() end
     end
 end)
@@ -224,14 +415,17 @@ SlashCmdList.MINIQOL = function(input)
         if Wayfinder and Wayfinder.TargetFinder and Wayfinder.db then
             Wayfinder.TargetFinder:Open(rest)
         else
-            ns:Print("Enable Wayfinder to use Target Finder.")
+            ns:Print("Switch Maps on to use Target Finder.")
         end
     elseif command == "route" then
         if Wayfinder and Wayfinder.db and Wayfinder.QuestRoute then
             Wayfinder.QuestRoute:Command(rest:lower())
         else
-            ns:Print("Enable Wayfinder to use the zone quest route.")
+            ns:Print("Switch Maps on to use the zone quest route.")
         end
+    elseif (command == "prep" or command == "find" or command == "nearby")
+        and not (ns.Explorer and ns.Explorer.loaded) then
+        ns:Print("Switch Explore on to use that. /mqol explore opens its page.")
     elseif command == "prep" then
         ns.Explorer.Prep:Open(rest)
     elseif command == "find" then
@@ -245,7 +439,17 @@ SlashCmdList.MINIQOL = function(input)
         ns.db.position, ns.db.minimap.angle = nil, 220
         if ns.panel then ns.panel:ClearAllPoints(); ns.panel:SetPoint("CENTER") end
         ns:UpdateMinimapButton()
+    elseif input == "" then
+        ns:Toggle()
     else
+        -- /mqol maps, /mqol alt mail, /mqol settings: straight to that page.
+        local wanted = input:lower():gsub("%s+", "")
+        for _, page in ipairs(ns.pages) do
+            if page.id == wanted or page.label:lower():gsub("%s+", "") == wanted then
+                ns:ShowPage(page.id)
+                return
+            end
+        end
         ns:Toggle()
     end
 end

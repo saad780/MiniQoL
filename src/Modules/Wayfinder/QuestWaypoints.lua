@@ -437,7 +437,7 @@ function QuestWaypoints:Follow(questID, again)
 	local cont, wx, wy, mapID, name, area = Locate(questID)
 	if not cont then
 		if not again then
-			ns.Print(("Wayfinder doesn't know where %s leads%s."):format(Title(questID),
+			ns.Print(("Mini QoL doesn't know where %s leads%s."):format(Title(questID),
 				QuestieModule("DistanceUtils") and "" or "; Questie's quest data would show it"))
 		end
 		return false

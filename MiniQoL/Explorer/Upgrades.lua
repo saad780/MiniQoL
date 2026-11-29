@@ -1,4 +1,5 @@
 local _, ns = ...
+if not ns.Explorer.loaded then return end
 local E = ns.Explorer
 local sourceOrder = { vendor = 1, quest = 2, drop = 3, rare = 4, chest = 5, dungeon = 6 }
 

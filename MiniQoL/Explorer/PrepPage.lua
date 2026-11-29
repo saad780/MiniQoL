@@ -1,11 +1,12 @@
 local _, ns = ...
+if not ns.Explorer.loaded then return end
 local E, T = ns.Explorer, ns.Theme
 local Prep = E.Prep
 local selected, message, job
 local page, perPage = 1, 12
 
 local function visible()
-    return ns.panel and ns.panel:IsShown() and ns.db.page == "prep" and ns.search:GetText() == ""
+    return ns:Showing("prep")
 end
 
 local function currentZone()

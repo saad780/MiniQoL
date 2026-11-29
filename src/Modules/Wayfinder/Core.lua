@@ -9,7 +9,7 @@ ns.version = C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version") or "dev"
 ---------------------------------------------------------------------------
 -- Printing
 ---------------------------------------------------------------------------
-local PREFIX = "|cff4fc3f7Wayfinder|r:"
+local PREFIX = "|cff4fc3f7Maps|r:"
 
 function ns.Print(...)
 	print(PREFIX, ...)
@@ -17,7 +17,7 @@ end
 
 function ns.Debug(...)
 	if ns.db and ns.db.settings.debug then
-		print("|cff888888Wayfinder debug:|r", ...)
+		print("|cff888888Maps debug:|r", ...)
 	end
 end
 
@@ -613,7 +613,7 @@ function ns:ConfirmReset(what)
 end
 
 StaticPopupDialogs.WAYFINDER_RESET = {
-	text = "Wayfinder: erase %s? This cannot be undone.",
+	text = "Maps: erase %s? This cannot be undone.",
 	button1 = YES,
 	button2 = NO,
 	OnAccept = function(_, what)

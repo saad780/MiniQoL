@@ -1,4 +1,5 @@
 local _, ns = ...
+if not ns.Explorer.loaded then return end
 local Prep = ns.Explorer.Prep
 
 -- Build a forecast in private tables. Only actual character state can remove a

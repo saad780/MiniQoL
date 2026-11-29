@@ -1,5 +1,6 @@
 local addonName, ns = ...
 local addon = ns.AltMail
+if not addon.loaded then return end
 local mailboxOpen = false
 local visit = 0
 local active

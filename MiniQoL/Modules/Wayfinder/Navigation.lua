@@ -427,7 +427,7 @@ function Navigation:CheckCorpse(attempt)
 			end
 		end)
 	elseif ghost then
-		ns.Print("Your corpse isn't on a map Wayfinder can read, so the arrow can't point to it.")
+		ns.Print("Your corpse isn't on a map Mini QoL can read, so the arrow can't point to it.")
 	end
 end
 
@@ -552,7 +552,7 @@ end
 
 -- Last resort, so a link is never simply swallowed: show it ready to copy.
 StaticPopupDialogs.WAYFINDER_SHARE = {
-	text = "Wayfinder: copy this waypoint, then paste it wherever you like.",
+	text = "Maps: copy this waypoint, then paste it wherever you like.",
 	button1 = CLOSE or "Close",
 	hasEditBox = true,
 	editBoxWidth = 350,
@@ -1141,7 +1141,7 @@ local function CreateArrow()
 	end)
 	f:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-		GameTooltip:SetText(current and current.n or "Wayfinder", 1, 0.82, 0)
+		GameTooltip:SetText(current and current.n or "Waypoint", 1, 0.82, 0)
 		if current and current.where and current.where ~= current.n then
 			GameTooltip:AddLine(current.where, 0.8, 0.8, 0.8)
 		end

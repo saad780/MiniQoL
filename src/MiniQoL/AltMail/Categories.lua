@@ -1,6 +1,14 @@
 local _, ns = ...
 local addon = {}
 ns.AltMail = addon
+-- Alt Mail is a module of its own. Switched off, none of its files go past
+-- this point and its mark keys do nothing. It loads with the rest of Mini QoL,
+-- after the saved variables, so the switch can be read here.
+if ns.ModuleOn and not ns:ModuleOn("AltMail") then
+  addon.MarkHovered = function() end
+  return
+end
+addon.loaded = true
 local stackLocation = ItemLocation:CreateEmpty()
 
 function addon.Print(message)

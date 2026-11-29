@@ -34,7 +34,7 @@ function ns:CreateMinimapButton()
     border:SetSize(53, 53)
     border:SetPoint("TOPLEFT", 0, 0)
     button:SetScript("OnClick", function(_, mouse)
-        if mouse == "RightButton" then ns:ShowPage("miniqol") else ns:Toggle() end
+        if mouse == "RightButton" then ns:ShowPage("settings") else ns:Toggle() end
     end)
     local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
     button:SetScript("OnDragStart", function(self)
@@ -52,10 +52,14 @@ function ns:CreateMinimapButton()
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetText("Mini QoL", 0.93, 0.78, 0.43)
-        GameTooltip:AddLine("Peddler, Gearwise, Wayfinder and XP Counter.", 0.82, 0.80, 0.76, true)
+        local on = 0
+        for _, module in ipairs(ns.modules) do
+            if ns:ModuleRunning(module) then on = on + 1 end
+        end
+        GameTooltip:AddLine(("%d of %d modules on"):format(on, #ns.modules), 0.82, 0.80, 0.76, true)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Left-click   Open the settings panel", 1, 1, 1)
-        GameTooltip:AddLine("Right-click   Modules, credits and panel options", 1, 1, 1)
+        GameTooltip:AddLine("Left-click   Open Mini QoL", 1, 1, 1)
+        GameTooltip:AddLine("Right-click   Panel settings and credits", 1, 1, 1)
         GameTooltip:AddLine("Drag   Move around the minimap", 0.6, 0.58, 0.55)
         GameTooltip:Show()
     end)

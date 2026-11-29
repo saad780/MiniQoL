@@ -319,7 +319,7 @@ function Upgrades:CreateFrame()
 	frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
 	T:Window(frame, HEADER)
 
-	local title = T:Text(frame, "Gearwise", "GameFontNormal", nil, T.GOLD)
+	local title = T:Text(frame, "Gear", "GameFontNormal", nil, T.GOLD)
 	title:SetPoint("TOPLEFT", PAD, -11)
 	frame.subtitle = T:Text(frame, "", "GameFontDisableSmall", 190, T.MUTED)
 	frame.subtitle:SetJustifyH("RIGHT")

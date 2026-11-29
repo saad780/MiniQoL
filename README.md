@@ -1,14 +1,35 @@
 # Mini QoL
 
-Mini QoL brings **Peddler, Gearwise, Wayfinder and XP Counter** together in one
-addon for WoW Forever (interface `16001`), with a compact settings panel and
-keyboard shortcuts for the game's NPC dialogue windows.
+Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
+`16001`), in one addon with one settings panel.
 
-Open `/mqol` or click the minimap gear. Maps, gear advice, selling, XP/reputation
-and NPC shortcuts have their own settings pages. Every setting for every bundled
-module lives there, so the game's AddOns list holds a single **Mini QoL** entry
-whose only job is to open the panel. Other addons keep their own settings and
-minimap icons.
+| Group | Module | What it does |
+| --- | --- | --- |
+| World | **Maps** | World map that zooms into minimap detail, service icons, waypoints, walking and zone quest routes |
+| World | **Explore** | Nearby gear upgrades, a search of the world's NPCs, quests and places, and Location Prep trip planning |
+| World | **Dialogue** | Number keys for NPC options and quest rewards, Space to accept or complete |
+| World | **Experience** | XP and reputation gains in chat, kills and time to level, floating text |
+| World | **Fishing** | Louder splash, one-key casting, lures, an outfit swap and a catch log |
+| Character | **Gear** | Upgrade arrows, loot prompts, quest reward advice and item scores for your build |
+| Character | **Alt Gear** | Every character's gear, viewable from the character sheet |
+| Character | **Regen** | A bar under the player frame that times every health and power tick |
+| Bags & mail | **Vendor** | Sells junk and marked items at any vendor |
+| Bags & mail | **Mail** | Says who new mail is from, and lists your alts and contacts beside Send Mail |
+| Bags & mail | **Alt Mail** | Mark bag stacks for an alt with a key press, then mail them in one go |
+
+Maps, Gear, Vendor and Experience were the standalone addons Wayfinder, Gearwise,
+Peddler and XP Counter. Their saved settings carry over unchanged.
+
+Open `/mqol` or click the minimap gear. The **Overview** lists every module with
+an on/off switch; click one for its settings. Each module page has its switch at
+the top right, and the bigger ones (Maps, Explore, Gear, Fishing, Regen) split
+into tabs. Search, at the top, finds any setting or module from anywhere, even
+by a module's old name. `/mqol maps`, `/mqol alt mail` and so on open a module's
+page directly; `/mqol nearby`, `/mqol find` and `/mqol prep` open Explore's tools.
+Dialogue, Alt Gear and Regen switch on and off at once; the other
+modules start or stop when you reload, and the panel says when one is waiting.
+The game's AddOns list holds a single **Mini QoL** entry whose only job is to
+open the panel. Other addons keep their own settings and minimap icons.
 
 Open **Explore → Location Prep** or enter `/mqol prep Stonetalon Mountains`
 to plan a zone with Questie and QuestieDB for Forever enabled. The first
@@ -31,7 +52,7 @@ Click a stop to follow its quest with MiniQoL's arrow. Click a shared marker
 again to cycle quests. **Ctrl-click** skips or restores a stop for this
 character. **Shift-click** makes it next, following any prerequisites first.
 `/mqol route why` explains omissions, `/mqol route reset` restores skips,
-and `/mqol route off` stops routing. **Maps & travel → Zone quest route**
+and `/mqol route off` stops routing. **Maps → Quest route**
 controls the pickup level window, walking preferences and map appearance.
 
 The continuous map keeps where you panned and zoomed for as long as it is open,
@@ -50,7 +71,7 @@ other addons. With the game's Gamepad UI on, the continuous map leaves the
 world map to the game (closing it with the controller would be blocked) and
 comes back when you switch to mouse and keyboard.
 
-Under **Maps & travel → Waypoints → Route style**, choose **Direct** for the
+Under **Maps → Waypoints → Route style**, choose **Direct** for the
 shortest walkable route, **Balanced** (the default) to favor roads with short
 detours, or **Roads Always** to follow roads even on longer detours. Mini QoL
 includes the router and walking maps for Eastern Kingdoms, Kalimdor, and Zephras
@@ -59,7 +80,7 @@ or objective. The label and distance refer to that stop or objective: the
 distance is the walk left along the route, not the straight line, and beside it
 is how long that takes at the speed you're moving (or would run or ride at,
 standing still). **Show the time to get there** turns the time off. Turn off
-**Follow walking turns with the arrow** under **Maps & travel → Waypoints** to
+**Follow walking turns with the arrow** under **Maps → Waypoints** to
 use the direct bearing again. You can switch while a route is active.
 
 **Show ant trails** (under Waypoints, on by default) draws the walking route
@@ -69,7 +90,7 @@ coverage, the dots lead straight to the next stop or waypoint. **Ant trails on**
 chooses which maps show the dots, and **Ant trail color** sets their color.
 
 Inside a building, cave or tunnel the world map only shows the roof or the hill
-above you. **Indoor view** (under **Maps & travel → Detail view**, on by default)
+above you. **Indoor view** (under **Maps → Map**, on by default)
 draws the rooms around you in the map's bottom right corner instead, from the
 game's own room maps (the ones the minimap shows indoors), north up, with you in
 the middle. The game doesn't tell addons how high you are, so the floor shown is
@@ -87,7 +108,7 @@ pin. Flights use this character's discoveries. A new departure can be learned
 on the way. The arrow also calls out an undiscovered flight master you pass on foot.
 A ready Hearthstone is suggested whenever the cast and the remaining trip
 from your bound inn beat the quickest route from here. Hearthstones, flights and transports each
-have a default-on switch under **Maps & travel → Waypoints**.
+have a default-on switch under **Maps → Waypoints**.
 
 When you release your spirit, the waypoint arrow points at your corpse. Coming
 back to life completes that waypoint, wherever it happens, and the arrow returns
@@ -107,10 +128,10 @@ quest data picks the spot; otherwise the game's quest markers do. **Middle-click
 a quest to follow it** and **Outline a quest's area once you're in it** under
 Waypoints turn these off.
 
-The small zone map (Shift+M) shows Wayfinder's icons, your waypoints, the ant
+The small zone map (Shift+M) shows the map's icons, your waypoints, the ant
 trail and the game's quest objectives, which it otherwise leaves out. Hover an
 objective for its progress and middle-click it to follow the quest. **Zone map
-(Shift+M)** on the Maps & travel page turns either part off. Icon tooltips on
+(Shift+M)** on the Maps page's Map tab turns either part off. Icon tooltips on
 both maps say how far away the icon is and which way ("240 yd northeast").
 
 When you lead a group, the waypoint your arrow is on goes to the members who
@@ -118,11 +139,11 @@ have Mini QoL and lands on their arrow; remove yours and theirs goes too, and
 chat says who got it. A waypoint on your corpse is never shared. Each side has
 its own switch under **Group waypoint**.
 
-On a Skyborne character, Wayfinder puts each Elemental Convergence on the map
+On a Skyborne character, Maps puts each Elemental Convergence on the map
 and minimap as you come across it, so you can find your way back to cast
 Skysight there and be Charged for the hour. Nothing has to be cast: a
 convergence is added, where it actually is, once the game shows its marker on
-your minimap. Wayfinder reads that marker itself; if one shows and isn't added,
+your minimap. Maps reads that marker itself; if one shows and isn't added,
 hold the mouse over it on the minimap. Casting Skysight within reach of one (25
 yards) adds it too, marked as approximate until its marker places it. Seeing
 one in the distance adds nothing, because that doesn't say where it is.
@@ -144,7 +165,7 @@ character beside the lower trinket slot (left- or right-click), lists
 your other characters: pick one and their gear takes the place of yours on the
 sheet, with the usual item tooltips, until you pick yourself again or close the
 sheet. A character is added the first time it logs in with Mini QoL on. The
-**Alt gear** page turns this off or forgets characters you no longer play.
+**Alt Gear** page turns this off or forgets characters you no longer play.
 
 Mini QoL says when mail arrives: who it is from, in chat and on screen with a
 sound, and what is waiting when you log in. Each auction that sells is marked on
@@ -167,14 +188,14 @@ is under way and each row fills toward the next tick, flashing as it lands.
 The number on a row is what the last tick gave (for rage, what it loses each
 tick out of combat). When the game keeps your health or power secret from
 addons, the number is the last tick measured or what your regen rate gives;
-`/mqol regen` says which. The **Regen ticks** page turns either row or the
+`/mqol regen` says which. The **Regen** page turns either row or the
 numbers off, and sets the look (unit frame art or the classic flat texture;
 cast bar frame, thin line or no border; where the number sits, its size and
 color) and the size and place (the player frame's width or your own, row
 height, the space between rows, the gap below the player frame and a sideways
 nudge). **Reset** puts the look and size back.
 
-**Alt Mail** opens from the envelope by the bags, the Mini QoL **Mail** page, or
+**Alt Mail** opens from the envelope by the bags, its page in Mini QoL, or
 `/altmail`. For each group, pick a character from **Choose alt** or type a custom
 recipient name, then click **Save**. The group displays the recipient’s name
 unless you enter an optional label. Hover over a stack and press
@@ -182,7 +203,7 @@ unless you enter an optional label. Hover over a stack and press
 that stack in stock bags, Bagnon, or Baganator. Enable automatic sending per
 group, or use **Send Now** at a mailbox.
 
-Gearwise prompts when you loot an upgrade, and **Space** equips it while that
+Gear prompts when you loot an upgrade, and **Space** equips it while that
 prompt is open. When a looted item scores exactly what you are wearing, a small
 badge waits at the edge of the screen instead: hover it to see your character
 side by side in both versions and keep whichever you prefer. Items you turn down

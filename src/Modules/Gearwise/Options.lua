@@ -9,7 +9,7 @@ function Options:Refresh()
 end
 
 function Options:Open()
-	if MiniQoL and MiniQoL.ShowPage then MiniQoL:ShowPage("bags") end
+	if MiniQoL and MiniQoL.ShowPage then MiniQoL:ShowPage("gear") end
 end
 
 function Options:Init()

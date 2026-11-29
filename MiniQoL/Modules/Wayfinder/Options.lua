@@ -29,7 +29,7 @@ local function SetEverything(enabled)
 end
 
 local function BuildMenu(_, root)
-	root:CreateTitle("Wayfinder")
+	root:CreateTitle("Maps")
 	for _, cat in ipairs(ns.CategoryList) do
 		root:CreateCheckbox(cat.label, function()
 			return ns:IsCategoryEnabled(cat.id)
@@ -171,7 +171,7 @@ function Options:CreateMapButton()
 	end)
 	button:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-		GameTooltip:SetText("Wayfinder")
+		GameTooltip:SetText("Maps")
 		GameTooltip:AddLine("Choose which icons to show.", 1, 1, 1)
 		GameTooltip:AddLine("Shift-drag to move this button. Position is saved.", 1, 1, 1)
 		GameTooltip:AddLine("Zoom all the way in, then keep scrolling to see minimap detail.", 0.7, 0.7, 0.7, true)

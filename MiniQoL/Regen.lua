@@ -736,7 +736,7 @@ function Regen:Report()
 end
 
 function Regen:RegisterPage()
-    local WAIT = "Turn on Show the regen bar first."
+    local WAIT = "Switch Regen on first."
     local function ready() return self.db ~= nil end
     local function on() return ready() and self:Get("enabled") end
     local function feature(spec)
