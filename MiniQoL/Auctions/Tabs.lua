@@ -8,33 +8,21 @@ local function money(value)
     return value and GetMoneyString(value, true) or "-"
 end
 
-local function label(parent, text, x, y, width, color, font)
-    local f = T:Text(parent, text, font or "GameFontHighlightSmall", width, color)
-    f:SetPoint("TOPLEFT", x, -y)
-    f:SetWordWrap(false)
-    return f
-end
-
-local function button(parent, text, x, y, width, click)
-    local b = T:Button(parent, text, width, 23, click)
-    b:SetPoint("TOPLEFT", x, -y)
-    return b
-end
-
-local function input(parent, x, y, width, digits)
-    local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
-    box:SetPoint("TOPLEFT", x + 5, -y)
-    box:SetSize(width - 5, 24)
-    box:SetAutoFocus(false)
-    box:SetMaxLetters(digits or 63)
-    box:SetNumeric(digits ~= nil)
-    box:SetScript("OnEscapePressed", box.ClearFocus)
-    box:SetScript("OnEnterPressed", box.ClearFocus)
-    return box
-end
+local label, button, input = A.UI.label, A.UI.button, A.UI.input
 
 local function term(view)
     return view.search:GetText():match("^%s*(.-)%s*$")
+end
+
+function View:SearchText()
+    local text = term(self)
+    return text:match("|Hitem:[^|]+|h%[(.-)%]|h") or text
+end
+
+function View:Draft()
+    local s = A:SearchSpec(self.filters)
+    s.text = self:SearchText()
+    return s
 end
 
 -- Fixed row pools keep search results and large inventories cheap to scroll.
@@ -43,6 +31,7 @@ local function list(parent, x, y, width, size, onClick)
     f:SetPoint("TOPLEFT", x, -y)
     f:SetSize(width, size * 26 + 28)
     f.page, f.data, f.rows = 1, {}, {}
+    function f:PageAfterLoad() return math.floor(#self.data / size) + 1 end
     function f:Paint()
         local pages = math.max(1, math.ceil(#self.data / size))
         self.page = math.max(1, math.min(self.page, pages))
@@ -113,7 +102,10 @@ function View:ResetOrder()
     self.item, self.commodity, self.choice, self.live = nil, nil, nil, false
     self.market.data, self.market.page, self.market.more = {}, 1, nil
     self.qty:SetText("1")
-    if self.sell then self:SetPrice(0) end
+    if self.sell then
+        self.suggested, self.priceEdited, self.competitor, self.owned = nil, false, nil, nil
+        self:SetPrice(0)
+    end
     self.title:SetText(self.sell and "Choose an item from your bags" or "Choose a search result")
     self.market:Paint()
     self:Order()
@@ -127,12 +119,20 @@ function View:PaintLeft()
             r.value, r.active = "x" .. r.count, self.item and r.guid == self.item.guid
         end
     elseif self.showSaved then
-        for _, name in ipairs(A:Saved()) do rows[#rows + 1] = { name = name, saved = true } end
+        if AH.HasFavorites() then rows[1] = {name = "Auction house favorites", favorites = true} end
+        for _, value in ipairs(A:Saved()) do
+            local s = A:SearchSpec(value)
+            rows[#rows + 1] = { name = A:DescribeSearch(s), saved = s }
+        end
     else
-        rows = self.browse or {}
-        for _, r in ipairs(rows) do
-            r.value = "x" .. r.count .. "   " .. money(r.price)
-            r.active = self.item and A:Matches(self.item, false, r.key)
+        for _, r in ipairs(self.browse or {}) do
+            local passesName = not self.exactName or (strcmputf8i and strcmputf8i(r.name, self.exactName) == 0)
+                or r.name:lower() == self.exactName:lower()
+            if passesName and (not self.maxPrice or r.price <= self.maxPrice) then
+                r.value = "x" .. r.count .. "   " .. money(r.price)
+                r.active = self.item and A:Matches(self.item, false, r.key)
+                rows[#rows + 1] = r
+            end
         end
     end
     self.left.data = rows
@@ -146,7 +146,7 @@ function View:PaintLeft()
     elseif self.showSaved then
         self.leftHeading:SetText(#rows == 0 and "Save an item search to use it again." or "Saved searches")
     else
-        self.leftHeading:SetText(self.browse and (self.query .. "  (" .. #rows .. ")     Qty / Starting price") or "Search the auction house by item name.")
+        self.leftHeading:SetText(self.browse and (self.query .. "  (" .. #rows .. ")") or "Search by name or browse using filters.")
     end
 end
 
@@ -162,10 +162,18 @@ end
 
 function View:Controls()
     if not self.sell then
-        local text = term(self)
-        self.save:SetText(A:SavedIndex(text) and "Unsave" or "Save")
-        self.save:SetEnabled(text ~= "")
-        self.go:SetEnabled(text ~= "" and not self.request)
+        local spec = self:Draft()
+        local count = A:FilterCount(spec)
+        self.filterButton:SetText(count == 0 and "Filters" or ("Filters (" .. count .. ")"))
+        self.save:SetText(A:SavedIndex(spec) and "Unsave" or "Save")
+        self.save:SetEnabled(spec.text ~= "" or count > 0)
+        self.go:SetEnabled(not self.request)
+        self.favorite:SetShown(self.item ~= nil)
+        if self.item then
+            local favorite = AH.IsFavoriteItem(self.item.key)
+            self.favorite:SetText(favorite and "Unfavorite" or "Favorite")
+            self.favorite:SetEnabled(AH.FavoritesAreAvailable() and (favorite or not AH.HasMaxFavorites()))
+        end
     end
     self.refresh:SetEnabled(self.item ~= nil and not self.request)
 end
@@ -186,6 +194,8 @@ function View:Order()
         self.total:SetText(deposit and ("Total " .. money(qty * price) .. "     Deposit " .. money(deposit)) or "")
         enabled = deposit ~= nil and deposit ~= false and deposit <= GetMoney()
         self.match:SetEnabled(self.live and self.lowest ~= nil)
+        self.useSuggested:SetEnabled(self.live and self.suggested ~= nil)
+        enabled = enabled and (self.live or self.priceEdited)
     elseif self.commodity then
         self.quote = self.live and A:Quote(self.market.data, q) or nil
         self.total:SetText(self.quote and ("Total " .. money(self.quote)) or (self.live and "Choose an available quantity." or ""))
@@ -202,14 +212,24 @@ function View:Order()
     self.action:SetEnabled(enabled and AH.IsThrottledMessageSystemReady() or false)
 end
 
+function View:UpdateSuggestion()
+    local price, reason = A:SuggestedPrice(self.item, self.competitor, self.owned, self.market.more == nil)
+    self.suggested = price
+    if not self.priceEdited and self:Price() ~= (price or 0) then self:SetPrice(price or 0) end
+    self.note:SetText(price and (reason .. "   " .. money(price)) or reason)
+    self:Order()
+end
+
 function View:ReadMarket()
-    local rows = A:Listings(self.item.key, self.commodity)
-    self.lowest, self.choice = nil, nil
+    local rows = A:Listings(self.item.key, self.commodity, self.maxPrice)
+    self.lowest, self.choice, self.owned, self.competitor = nil, nil, nil, nil
     for _, r in ipairs(rows) do
         r.caption = r.price and money(r.price) or ("Bid " .. money(r.bid))
         local seller = r.own and "Yours" or r.seller
         r.value = (seller ~= "" and seller .. "   " or "") .. "x" .. r.count
         if not self.lowest and r.price then self.lowest = r.price end
+        if r.price and r.own and not self.owned then self.owned = r.price end
+        if r.price and not r.own and not self.competitor then self.competitor = r.price end
         if self.selectedID and r.id == self.selectedID then self.choice, r.active = r, true end
     end
     self.market.data, self.market.more, self.live = rows, nil, true
@@ -218,15 +238,16 @@ function View:ReadMarket()
     else full = AH.HasFullItemSearchResults(self.item.key) end
     if not full then self.market.more = function() self:Request("moreListings") end end
     self.market:Paint()
-    self.note:SetText(#rows == 0 and "No listings found." or (self.sell and "Click a price to use it." or
-        (self.commodity and "Enter a quantity or click a price tier." or "Choose a listing to buy or bid.")))
+    if self.sell then self:UpdateSuggestion(); return end
+    self.note:SetText(#rows == 0 and (self.maxPrice and "No loaded buyouts within your limit." or "No listings found.") or
+        (self.commodity and "Enter a quantity or click a price tier." or "Choose a listing to buy or bid."))
     self:Order()
 end
 
 function View:PickListing(row)
     if not self.live then return end
     if self.sell then
-        if row.price then self:SetPrice(row.price) end
+        if row.price then self.priceEdited = true; self:SetPrice(row.price) end
     elseif self.commodity then
         local n = 0
         for _, r in ipairs(self.market.data) do
@@ -243,8 +264,14 @@ function View:PickListing(row)
 end
 
 function View:Select(row)
-    if row.saved then self.search:SetText(row.name); self:Search(); return end
+    if row.saved or row.favorites then
+        self.filters = A:SearchSpec(row.saved)
+        self.search:SetText(self.filters.text)
+        self:Search(self.filters, row.favorites)
+        return
+    end
     if self.sell and not A:StillInBag(row) then self:PaintLeft(); return end
+    self.nextSearch = nil
     self:ResetOrder()
     self.item, self.selectedID = row, nil
     self.title:SetText(row.name)
@@ -265,16 +292,20 @@ function View:SendRequest()
     end
     r.sent = true
     if r.kind == "browse" then
-        AH.SendBrowseQuery({ searchString = self.query, sorts = {{sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false}} })
+        if self.favorites then AH.SearchForFavorites(self.browseQuery.sorts)
+        else AH.SendBrowseQuery(self.browseQuery) end
     elseif r.kind == "moreBrowse" then AH.RequestMoreBrowseResults()
     elseif r.kind == "listings" then
         local sort = self.commodity and Enum.AuctionHouseSortOrder.Price or Enum.AuctionHouseSortOrder.Buyout
-        AH.SendSearchQuery(self.item.key, {{sortOrder = sort, reverseSort = false}}, not self.commodity)
+        local levels = not self.sell and not self.commodity and self.browseQuery
+        AH.SendSearchQuery(self.item.key, {{sortOrder = sort, reverseSort = false}}, self.sell or not self.commodity,
+            levels and levels.minLevel or 0, levels and levels.maxLevel or 0)
     elseif self.commodity then AH.RequestMoreCommoditySearchResults(self.item.key.itemID)
     else AH.RequestMoreItemSearchResults(self.item.key) end
 end
 
 function View:Request(kind)
+    if self.request and (kind == "moreBrowse" or kind == "moreListings") then return end
     local r = { kind = kind }
     self.request = r
     if kind == "listings" then
@@ -288,6 +319,7 @@ function View:Request(kind)
     C_Timer.After(12, function()
         if self.request == r then
             self.request = nil
+            if self:RunQueuedSearch() then return end
             self.note:SetText("The auction house did not respond. Try again.")
             self:PaintLeft()
             self:Order()
@@ -295,12 +327,34 @@ function View:Request(kind)
     end)
 end
 
-function View:Search()
-    if self.request and (self.request.kind == "browse" or self.request.kind == "moreBrowse") then return end
-    local text = term(self)
-    if text == "" then return end
+function View:RunQueuedSearch()
+    local nextSearch = self.nextSearch
+    if not nextSearch then return false end
+    self.nextSearch = nil
+    self:Search(nextSearch.spec, nextSearch.favorites)
+    return true
+end
+
+function View:Search(spec, favorites)
+    spec = spec or self:Draft()
+    local query, err = A:BrowseQuery(spec)
+    if not query then self.note:SetText(err); return end
+    local category = AuctionCategories and AuctionCategories[spec.path[1]]
+    if category and category:HasFlag("WOW_TOKEN_FLAG") then
+        if C_WowTokenUI.ShouldDisplayInAuctionHouse() then
+            AuctionHouseFrame:GetCategoriesList():SetSelectedCategory(spec.path[1])
+        else self.note:SetText("The WoW Token is unavailable.") end
+        return
+    end
+    if self.request and (self.request.kind == "browse" or self.request.kind == "moreBrowse") and self.request.sent then
+        self.nextSearch = { spec = A:SearchSpec(spec), favorites = favorites }
+        self.note:SetText("Waiting to run the new search...")
+        return
+    end
+    self.browseQuery, self.favorites, self.maxPrice = query, favorites, spec.maxPrice
+    self.exactName = spec.flags[Enum.AuctionHouseFilter.ExactMatch] and spec.text or nil
     self:ResetOrder()
-    self.query, self.browse, self.showSaved = text, nil, false
+    self.query, self.browse, self.showSaved = favorites and "Auction house favorites" or A:DescribeSearch(spec), nil, false
     self.left.page = 1
     self.search:ClearFocus()
     self:PaintLeft()
@@ -320,7 +374,7 @@ function View:Submit()
             self:PaintLeft()
             self.note:SetText("The item or deposit changed. Select the item again.")
         end
-    elseif not A:Buy(self.item, self.commodity, self.choice, self.qty:GetNumber(), self.quote) then
+    elseif not A:Buy(self.item, self.commodity, self.choice, self.qty:GetNumber(), self.quote, self.maxPrice) then
         self:ReadMarket()
         self.note:SetText("The listing or price changed. Review the current listings.")
     end
@@ -331,7 +385,7 @@ local events = {
     "ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
     "COMMODITY_SEARCH_RESULTS_ADDED", "ITEM_KEY_ITEM_INFO_RECEIVED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
     "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_PURCHASE_COMPLETED",
-    "BAG_UPDATE_DELAYED", "PLAYER_MONEY", "GET_ITEM_INFO_RECEIVED",
+    "BAG_UPDATE_DELAYED", "PLAYER_MONEY", "GET_ITEM_INFO_RECEIVED", "AUCTION_HOUSE_FAVORITES_UPDATED",
 }
 function View:Event(event, arg)
     local r = self.request
@@ -349,19 +403,24 @@ function View:Event(event, arg)
     elseif event:find("AUCTION_HOUSE_BROWSE", 1, true) then
         if not r or not r.sent or (r.kind ~= "browse" and r.kind ~= "moreBrowse") then return end
         self.request = nil
+        if self:RunQueuedSearch() then return end
         if event == "AUCTION_HOUSE_BROWSE_FAILURE" then self.note:SetText("Search failed. Try again.")
         else
             self.browse = A:BrowseRows()
-            if r.kind == "moreBrowse" then self.left.page = self.left.page + 1 end
+            if r.kind == "moreBrowse" then self.left.page = self.left:PageAfterLoad() end
             self.note:SetText(#self.browse == 0 and "No matching auctions." or "")
         end
         self:PaintLeft()
+        if self.browse and self.maxPrice and #self.left.data == 0 then
+            self.note:SetText(self.left.more and "No matches on this page. Load more with >." or "No matches within your price limit.")
+        end
     elseif event:find("SEARCH_RESULTS", 1, true) then
-        if not A:Matches(self.item, self.commodity, arg) or (r and not r.sent) then return end
-        if r and r.kind == "moreListings" then self.market.page = self.market.page + 1 end
+        if not A:Matches(self.item, self.commodity, arg) or (r and (not r.sent or r.kind == "moreBrowse")) then return end
+        if r and r.kind == "moreListings" then self.market.page = self.market:PageAfterLoad() end
         self.request = nil
         self:ReadMarket()
     elseif event == "GET_ITEM_INFO_RECEIVED" and self.sell then
+        if self.live and self.item and self.item.key.itemID == arg and not self.lowest then self:UpdateSuggestion() end
         if not self.bagRefresh then
             self.bagRefresh = true
             C_Timer.After(0, function()
@@ -380,7 +439,10 @@ function View:Event(event, arg)
         self:Request("listings")
     elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
         self.request = nil
+        if self:RunQueuedSearch() then return end
         self.note:SetText(AuctionHouseUtil.GetErrorText(arg))
+    elseif event == "AUCTION_HOUSE_FAVORITES_UPDATED" and self.showSaved then
+        self:PaintLeft()
     end
     self:Order()
 end
@@ -394,11 +456,21 @@ local function build(view)
     side:SetJustifyH("RIGHT")
     view.market = list(view, RIGHT_X, 62, RIGHT, 7, function(r) view:PickListing(r) end)
     view.left = list(view, 0, 85, LEFT, 12, function(r) view:Select(r) end)
-    label(view, view.sell and "Items in your bags" or "Find an item", 0, 5, 170, T.GOLD, "GameFontNormalLarge")
+    view.settings = button(view, "Settings", 257, 400, 83, function() A:OpenSettings(view) end)
+    label(view, view.sell and "Items in your bags" or "Shopping", 0, 5, view.sell and 170 or 108, T.GOLD, "GameFontNormalLarge")
     view.search = input(view, 0, 33, view.sell and LEFT or 207)
     if view.sell then
         view.search:SetScript("OnTextChanged", function() view.left.page = 1; view:PaintLeft() end)
     else
+        view.filters = A:SearchSpec()
+        view.filterButton = button(view, "Filters", 111, 0, 105, function() A:OpenFilters(view) end)
+        view.favorite = button(view, "Favorite", RIGHT_X + 160, 32, 89, function()
+            if view.item and AH.FavoritesAreAvailable() then
+                local favorite = AH.IsFavoriteItem(view.item.key)
+                if favorite or not AH.HasMaxFavorites() then AH.SetFavoriteItem(view.item.key, not favorite) end
+                view:Controls()
+            end
+        end)
         view.savedButton = button(view, "Saved searches", 224, 0, 116, function()
             if view.request then return end
             view.showSaved = not view.showSaved
@@ -407,8 +479,9 @@ local function build(view)
         end)
         view.go = button(view, "Search", 214, 33, 65, function() view:Search() end)
         view.save = button(view, "Save", 283, 33, 57, function()
-            A:ToggleSaved(term(view)); view:Controls(); view:PaintLeft()
+            A:ToggleSaved(view:Draft()); view:Controls(); view:PaintLeft()
         end)
+        view.search:SetMaxLetters(512)
         view.search:SetScript("OnTextChanged", function() view:Controls() end)
         view.search:SetScript("OnEnterPressed", function() view:Search() end)
     end
@@ -427,8 +500,11 @@ local function build(view)
             view.length:SetText(durations[view.duration]); view:Order()
         end)
         label(view, "Buyout each", RIGHT_X, 329, 88, T.GOLD)
+        view.useSuggested = button(view, "Use suggested", RIGHT_X + 132, 326, 115, function()
+            if view.live then view.priceEdited = false; view:UpdateSuggestion() end
+        end)
         view.match = button(view, "Match lowest", RIGHT_X + 255, 326, 113, function()
-            if view.live and view.lowest then view:SetPrice(view.lowest); view:Order() end
+            if view.live and view.lowest then view.priceEdited = true; view:SetPrice(view.lowest); view:Order() end
         end)
         view.gold = input(view, RIGHT_X, 348, 78, 7)
         view.silver = input(view, RIGHT_X + 103, 348, 43, 2)
@@ -438,7 +514,10 @@ local function build(view)
         label(view, "c", RIGHT_X + 217, 354, 16, T.MUTED):SetShown(AH.SupportsCopperValues())
         view.copper:SetShown(AH.SupportsCopperValues())
         for _, box in ipairs({ view.gold, view.silver, view.copper }) do
-            box:SetScript("OnTextChanged", function() view:Order() end)
+            box:SetScript("OnTextChanged", function(_, userInput)
+                if userInput then view.priceEdited = true end
+                view:Order()
+            end)
         end
     end
     local y = view.sell and 381 or 340
@@ -466,6 +545,7 @@ function A:Attach()
         f:SetPoint("BOTTOMRIGHT", -14, 31)
         Mixin(f, View)
         f.sell = mode == "Sell"
+        if f.sell then self.sellView = f end
         build(f)
         f:SetScript("OnShow", function()
             f.request, f.browse, f.showSaved = nil, nil, not f.sell
@@ -476,7 +556,7 @@ function A:Attach()
             FrameUtil.RegisterFrameForEvents(f, events)
         end)
         f:SetScript("OnHide", function()
-            f.request = nil
+            f.request, f.nextSearch = nil, nil
             FrameUtil.UnregisterFrameForEvents(f, events)
             f.search:ClearFocus()
         end)

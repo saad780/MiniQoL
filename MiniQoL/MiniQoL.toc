@@ -117,6 +117,8 @@ Explorer\PrepPage.lua
 Vendor\LibAHTab\LibStub.lua
 Vendor\LibAHTab\LibAHTab.lua
 Auctions\Market.lua
+Auctions\Options.lua
+Auctions\Search.lua
 Auctions\Tabs.lua
 Characters.lua
 AltGear.lua

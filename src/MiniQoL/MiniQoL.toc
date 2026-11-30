@@ -10,9 +10,13 @@
 
 Core.lua
 Theme.lua
+Vendor\ControllerSafeMenu\ControllerSafeMenu.lua
+Menus.lua
 Vendor\LibAHTab\LibStub.lua
 Vendor\LibAHTab\LibAHTab.lua
 Auctions\Market.lua
+Auctions\Options.lua
+Auctions\Search.lua
 Auctions\Tabs.lua
 Dialogue.lua
 DialogueWindow.lua

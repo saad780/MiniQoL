@@ -300,17 +300,30 @@ to Blizzard's game artwork or trademarks. See [COPYRIGHT](COPYRIGHT) and
 
 ## Auction house
 
-At an auctioneer, open **QoL Buy** to search by item name. **Save** keeps the
-search for your next visit. Select a result to compare listings. For stackable
-commodities, enter the quantity you want to see its total across price tiers.
-For gear, select a particular auction. Review the price in the game's purchase
-or bid dialog before confirming.
+At an auctioneer, open **QoL Buy** and enter a name, paste an item link, or
+leave the name empty to browse. **Filters** lets you choose a category,
+subcategory, equipment slot, required level range, exact name, and the filters
+your client offers for usability and rarity. Sort by price, name or level.
+Set **Maximum buyout each** to limit the displayed price tiers and buyouts.
+**Save** remembers the name, filters, price limit and sort together.
+**Saved searches** also opens your Blizzard auction favorites.
 
-Open **QoL Sell** and filter your bags by name. Select an item, then click a
-competing price, choose **Match lowest**, or enter your own buyout in gold,
-silver and copper. Choose the duration and, for commodities, the quantity.
-The tab shows the deposit and total before you click **Post auction**.
-Gear is posted one item at a time.
+Select a result to compare listings. For commodities, enter a quantity to see
+the total across price tiers. For gear, select a particular auction. The game
+shows the final price for confirmation.
+
+Click **Settings** on either auction tab to choose a selling rule. By default
+**QoL Sell** matches the lowest buyout. You can set a fixed undercut in gold,
+silver and copper or enter a percentage below the lowest competing buyout.
+When your own auction is already cheapest, the suggestion matches it.
+When a complete search finds no buyout, the default is **2× the vendor sell
+price per item**. Change that multiplier or choose manual pricing. An item
+with no vendor sell value needs a manual price.
+
+On **QoL Sell**, select a bag item to see the suggested price and its source.
+You can click a listing or type a different price. **Use suggested** restores
+the rule after a manual edit. Select the duration and quantity, review the
+deposit and total, and click **Post auction**. Gear is posted individually.
 
 Prices come directly from live auction house searches. The tabs work with
 Auctionator enabled or disabled. Their module switch is under **Auction House**

@@ -13,16 +13,32 @@ function A:Saved()
     return ns.db.auctionSearches
 end
 
-function A:SavedIndex(term)
-    for i, name in ipairs(self:Saved()) do
-        if name:lower() == term:lower() then return i end
-    end
+local defaults = { mode = "match", fixed = 1, percent = 5, fallback = "vendor", multiplier = 2 }
+
+function A:Pricing()
+    return ns.db.auctionPricing or defaults
 end
 
-function A:ToggleSaved(term)
-    if term == "" then return end
-    local saved, index = self:Saved(), self:SavedIndex(term)
-    if index then table.remove(saved, index) else table.insert(saved, 1, term) end
+-- competitor and owned are the cheapest unit buyouts seen for this exact item.
+-- Keep the player's price if they already own the cheapest tier.
+function A:SuggestedPrice(item, competitor, owned, complete)
+    local rules = self:Pricing()
+    local tick = AH.SupportsCopperValues() and 1 or 100
+    if owned and (not competitor or owned <= competitor) then return owned, "Your lowest buyout" end
+    if competitor then
+        if rules.mode == "match" then return competitor, "Lowest buyout" end
+        local price = competitor - rules.fixed
+        if rules.mode == "percent" then price = competitor * (100 - rules.percent) / 100 end
+        return math.max(tick, math.floor(price / tick + 0.0000001) * tick), "Undercut buyout"
+    end
+    if not complete then return nil, "Load more listings to check for a buyout." end
+    if rules.fallback ~= "vendor" then return nil, "No buyout. Enter a price." end
+    local name, _, _, _, _, _, _, _, _, _, vendor = C_Item.GetItemInfo(item.link or item.key.itemID)
+    if not name then return nil, "Waiting for the item's vendor price." end
+    if not vendor or vendor <= 0 then return nil, "No vendor sell price. Enter a price." end
+    local price = math.ceil(vendor * rules.multiplier / tick) * tick
+    if price > (MAXIMUM_BID_PRICE or 99999999999) then return nil, "Vendor suggestion exceeds the auction limit." end
+    return math.max(tick, price), ("Vendor price x %g"):format(rules.multiplier)
 end
 
 function A:Bags(filter)
@@ -70,7 +86,7 @@ function A:BrowseRows()
     return rows
 end
 
-function A:Listings(key, commodity)
+function A:Listings(key, commodity, maxPrice)
     local rows = {}
     local count = commodity and AH.GetNumCommoditySearchResults(key.itemID) or AH.GetNumItemSearchResults(key)
     for i = 1, count do
@@ -81,10 +97,12 @@ function A:Listings(key, commodity)
             local price = commodity and r.unitPrice or r.buyoutAmount
             -- An item row may represent several identical auctions. Its buyout is for one.
             local own = r.containsOwnerItem or r.containsAccountItem
-            rows[#rows + 1] = { id = r.auctionID, price = price, bid = r.minBid, bidder = r.bidder,
-                count = r.quantity, own = own, available = commodity and
-                    math.max(0, r.quantity - (r.numOwnerItems or 0)) or r.quantity,
-                seller = table.concat(r.owners or {}, ", "), link = r.itemLink, index = i }
+            if not maxPrice or (price and price > 0 and price <= maxPrice) then
+                rows[#rows + 1] = { id = r.auctionID, price = price, bid = r.minBid, bidder = r.bidder,
+                    count = r.quantity, own = own, available = commodity and
+                        math.max(0, r.quantity - (r.numOwnerItems or 0)) or r.quantity,
+                    seller = table.concat(r.owners or {}, ", "), link = r.itemLink, index = i }
+            end
         end
     end
     table.sort(rows, function(a, b)
@@ -109,9 +127,9 @@ end
 
 -- Check the listing identity and price again on the click that opens Blizzard's
 -- confirmation. The server supplies the final commodity quote in that dialog.
-function A:Buy(item, commodity, shown, quantity, displayedTotal)
+function A:Buy(item, commodity, shown, quantity, displayedTotal, maxPrice)
     if not item or not AH.IsThrottledMessageSystemReady() then return false end
-    local live = self:Listings(item.key, commodity)
+    local live = self:Listings(item.key, commodity, maxPrice)
     if commodity then
         local total = self:Quote(live, quantity)
         if not total or total ~= displayedTotal or total > GetMoney() then return false end
