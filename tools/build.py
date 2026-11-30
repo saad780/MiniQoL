@@ -450,7 +450,9 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
                        "Imported from the installed Outrider data packs for personal use. "
                        "See each folder in `Explorer/PrivateData` for the original sources and notices.\n")
     entries += ["Vendor\\LibAHTab\\LibStub.lua", "Vendor\\LibAHTab\\LibAHTab.lua",
-                "Auctions\\Market.lua", "Auctions\\Options.lua", "Auctions\\Search.lua", "Auctions\\Tabs.lua"]
+                "Auctions\\Market.lua", "Auctions\\Data.lua", "Auctions\\Widgets.lua", "Auctions\\Search.lua",
+                "Auctions\\Settings.lua", "Auctions\\Tabs.lua", "Auctions\\Buy.lua", "Auctions\\Sell.lua",
+                "Auctions\\Cancel.lua"]
     entries += ["Characters.lua", "AltGear.lua", "Mail.lua", "Regen.lua", "Dialogue.lua", "DialogueWindow.lua", "Integrations.lua", "QuickBar.lua", "Panel.lua", "Minimap.lua"]
     entries += ["AltMail\\Categories.lua", "AltMail\\Mail.lua", "AltMail\\Panel.lua", "AltMail\\Backpack.lua"]
     saved, per_char = {"MiniQoLDB"}, set(ALT_MAIL_SAVED)

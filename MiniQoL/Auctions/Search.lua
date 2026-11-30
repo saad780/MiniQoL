@@ -5,10 +5,12 @@ local sorts = {
     {"name", "Name A-Z", "Name"}, {"level", "Highest level first", "Level", true},
 }
 
+-- A search: text, category path, filter flags, level range, price limit, sort,
+-- and for shopping-list terms an optional quantity wanted.
 function A:SearchSpec(value)
     local src = type(value) == "table" and value or {text = value}
     local spec = {text = src.text or "", sort = src.sort or "cheap", flags = {}, path = {},
-        minLevel = src.minLevel, maxLevel = src.maxLevel, maxPrice = src.maxPrice}
+        minLevel = src.minLevel, maxLevel = src.maxLevel, maxPrice = src.maxPrice, quantity = src.quantity}
     for i, id in ipairs(src.path or {}) do spec.path[i] = id end
     for id, on in pairs(src.flags or {}) do if on then spec.flags[id] = true end end
     return spec
@@ -26,7 +28,7 @@ local function categoryNames(path)
 end
 
 local function filterName(id)
-    if id == Enum.AuctionHouseFilter.ExactMatch then return "Exact name" end
+    if id == Enum.AuctionHouseFilter.ExactMatch then return "Exact name only" end
     return GetAHFilterName(id)
 end
 
@@ -47,16 +49,21 @@ function A:FilterCount(s)
         + (s.sort ~= "cheap" and 1 or 0) + (s.maxPrice and 1 or 0)
 end
 
-function A:DescribeSearch(s)
+function A:DescribeSearch(s, short)
     local _, names = categoryNames(s.path)
     local parts = {}
-    if s.text ~= "" then parts[1] = s.text end
-    if #s.path > 0 then parts[#parts + 1] = names and table.concat(names, " / ") or "Unavailable category" end
-    if s.minLevel or s.maxLevel then parts[#parts + 1] = ("Lv %s-%s"):format(s.minLevel or 1, s.maxLevel or "max") end
-    if s.maxPrice then parts[#parts + 1] = "Up to " .. GetMoneyString(s.maxPrice, true) end
-    for _, id in ipairs(sortedFlags(s.flags)) do parts[#parts + 1] = filterName(id) end
-    if s.sort ~= "cheap" then parts[#parts + 1] = sortInfo(s.sort)[2] end
-    return #parts > 0 and table.concat(parts, "  /  ") or "All auctions"
+    if s.text ~= "" then parts[1] = s.flags[Enum.AuctionHouseFilter.ExactMatch] and ('"' .. s.text .. '"') or s.text end
+    if #s.path > 0 then parts[#parts + 1] = names and names[#names] or "Unavailable category" end
+    if s.minLevel or s.maxLevel then parts[#parts + 1] = ("level %s-%s"):format(s.minLevel or 1, s.maxLevel or "max") end
+    if s.maxPrice then parts[#parts + 1] = "up to " .. GetMoneyString(s.maxPrice, true) end
+    if not short then
+        for _, id in ipairs(sortedFlags(s.flags)) do
+            if id ~= Enum.AuctionHouseFilter.ExactMatch then parts[#parts + 1] = filterName(id) end
+        end
+        if s.sort ~= "cheap" then parts[#parts + 1] = sortInfo(s.sort)[2] end
+    end
+    if s.quantity then parts[#parts + 1] = "x" .. s.quantity end
+    return #parts > 0 and table.concat(parts, ", ") or "All auctions"
 end
 
 function A:BrowseQuery(s)
@@ -74,138 +81,163 @@ function A:BrowseQuery(s)
         sorts = {{sortOrder = Enum.AuctionHouseSortOrder[sort[3]], reverseSort = sort[4] or false}}}
 end
 
-local function signature(s)
-    return table.concat({s.text:lower(), table.concat(s.path, "."), table.concat(sortedFlags(s.flags), "."),
-        s.minLevel or "", s.maxLevel or "", s.sort, s.maxPrice or ""}, "\031")
-end
-
-function A:SavedIndex(value)
-    local wanted = signature(self:SearchSpec(value))
-    for i, saved in ipairs(self:Saved()) do
-        if signature(self:SearchSpec(saved)) == wanted then return i end
+-- Browse rows that pass what the server cannot filter: an exact name and a
+-- price limit.
+function A:Passes(s, row)
+    if s.maxPrice and (not row.price or row.price > s.maxPrice) then return false end
+    if s.flags[Enum.AuctionHouseFilter.ExactMatch] and s.text ~= "" then
+        if strcmputf8i then return strcmputf8i(row.name, s.text) == 0 end
+        return row.name:lower() == s.text:lower()
     end
+    return true
 end
 
-function A:ToggleSaved(value)
-    local s = self:SearchSpec(value)
-    local simple = self:FilterCount(s) == 0
-    if simple and s.text == "" then return end
-    local saved, i = self:Saved(), self:SavedIndex(s)
-    if i then table.remove(saved, i) else table.insert(saved, 1, simple and s.text or s) end
+function A:Signature(s)
+    return table.concat({s.text:lower(), table.concat(s.path, "."), table.concat(sortedFlags(s.flags), "."),
+        s.minLevel or "", s.maxLevel or "", s.sort, s.maxPrice or "", s.quantity or ""}, "\031")
 end
 
-local function optionsDialog(view)
-    local f = UI.dialog(view, "Buying filters", 556, 420)
-    local categories = {}
-    local function choices(depth)
+---------------------------------------------------------------------------
+-- Filters window
+---------------------------------------------------------------------------
+local function filtersDialog(view)
+    local f = UI.Dialog(AuctionHouseFrame, "Search filters", 470, 420)
+    local LABEL, FIELD = 24, 132
+    local y = -54
+    local function label(text, top)
+        local fs = UI.Text(f, "GameFontNormal", text)
+        fs:SetPoint("TOPLEFT", LABEL, top - 4)
+        return fs
+    end
+
+    local dropdowns = {}
+    local function nodesAt(depth)
         local nodes = AuctionCategories
         for i = 1, depth - 1 do
             local node = nodes and nodes[f.draft.path[i]]
             nodes = node and node.subCategories
         end
-        local choices = {{0, "All"}}
-        for index, node in ipairs(nodes or {}) do
-            if not node:HasFlag("WOW_TOKEN_FLAG") or C_WowTokenUI.ShouldDisplayInAuctionHouse() then
-                choices[#choices + 1] = {index, node.name}
-            end
-        end
-        return choices
+        return nodes or {}
     end
-    local function paintCategories()
-        for depth, btn in ipairs(categories) do
-            local options = choices(depth)
-            btn:SetEnabled(#options > 1)
-            btn:SetText("All")
-            for _, entry in ipairs(options) do
-                if entry[1] == f.draft.path[depth] then btn:SetText(entry[2]) end
-            end
+    local function refreshCategories()
+        for depth, d in ipairs(dropdowns) do
+            local usable = depth == 1 or f.draft.path[depth - 1] ~= nil
+            d:SetEnabled(usable and #nodesAt(depth) > 0)
+            if d.GenerateMenu then d:GenerateMenu() end
         end
     end
     for depth, title in ipairs({"Category", "Subcategory", "Type or slot"}) do
-        local x = 18 + (depth - 1) * 177
-        UI.label(f, title, x, 49, 166, ns.Theme.MUTED)
-        categories[depth] = UI.choice(f, x, 68, 166, title, function() return choices(depth) end,
-            function() return f.draft.path[depth] or 0 end, function(id)
+        label(title, y)
+        local d = UI.Dropdown(f, 300, function(_, root)
+            root:CreateRadio("All", function() return f.draft.path[depth] == nil end, function()
                 for j = #f.draft.path, depth, -1 do f.draft.path[j] = nil end
-                if id ~= 0 then f.draft.path[depth] = id end
-                paintCategories()
+                refreshCategories()
             end)
+            for index, node in ipairs(nodesAt(depth)) do
+                if not (node.HasFlag and node:HasFlag("WOW_TOKEN_FLAG")) or C_WowTokenUI.ShouldDisplayInAuctionHouse() then
+                    root:CreateRadio(node.name, function() return f.draft.path[depth] == index end, function()
+                        for j = #f.draft.path, depth, -1 do f.draft.path[j] = nil end
+                        f.draft.path[depth] = index
+                        refreshCategories()
+                    end)
+                end
+            end
+        end)
+        d:SetPoint("TOPLEFT", FIELD, y)
+        dropdowns[depth] = d
+        y = y - 30
     end
-    UI.label(f, "Required level", 18, 105, 150, ns.Theme.MUTED)
-    f.min = UI.input(f, 18, 124, 57, 3)
-    UI.label(f, "to", 81, 131, 22)
-    f.max = UI.input(f, 104, 124, 57, 3)
-    UI.button(f, "Up to my level", 171, 124, 111, function()
+
+    label("Required level", y)
+    f.min = UI.Input(f, 40, 3)
+    f.min:SetPoint("TOPLEFT", FIELD + 5, y)
+    local to = UI.Text(f, "GameFontHighlight", "to")
+    to:SetPoint("LEFT", f.min, "RIGHT", 8, 0)
+    f.max = UI.Input(f, 40, 3)
+    f.max:SetPoint("LEFT", to, "RIGHT", 13, 0)
+    f.mine = UI.Button(f, "Up to my level", 120, function()
         f.min:SetText(""); f.max:SetText(tostring(UnitLevel("player")))
     end)
-    UI.label(f, "Sort by", 319, 105, 207, ns.Theme.MUTED)
-    f.sort = UI.choice(f, 319, 124, 216, "Sort by", function() return sorts end,
-        function() return f.draft.sort end, function(v) f.draft.sort = v; f.sort:SetText(sortInfo(v)[2]) end)
+    f.mine:SetPoint("LEFT", f.max, "RIGHT", 12, 0)
+    y = y - 30
 
-    UI.label(f, "Maximum buyout each", 18, 169, 166, ns.Theme.TEXT)
-    f.gold = UI.input(f, 200, 160, 72, 7)
-    f.silver = UI.input(f, 304, 160, 44, 2)
-    f.copper = UI.input(f, 387, 160, 44, 2)
-    UI.label(f, "g", 277, 169, 18)
-    UI.label(f, "s", 354, 169, 18)
-    UI.label(f, "c", 436, 169, 18)
-    local y, seen = 199, {}
+    label("Most per item", y)
+    f.price = UI.MoneyInput(f)
+    f.price:SetPoint("TOPLEFT", FIELD, y)
+    y = y - 30
+
+    label("Sort by", y)
+    f.sort = UI.Dropdown(f, 300, function(_, root)
+        for _, s in ipairs(sorts) do
+            root:CreateRadio(s[2], function() return f.draft.sort == s[1] end, function() f.draft.sort = s[1] end)
+        end
+    end)
+    f.sort:SetPoint("TOPLEFT", FIELD, y)
+    y = y - 36
+
     f.checks = {}
+    local seen = {}
     local function group(title, ids)
-        if title ~= "" then UI.label(f, title, 18, y, 508, ns.Theme.GOLD); y = y + 19 end
+        if #ids == 0 then return end
+        label(title, y)
         for i, id in ipairs(ids) do
             seen[id] = true
-            local x = 18 + ((i - 1) % 3) * 176
-            local top = y + math.floor((i - 1) / 3) * 24
-            local b = ns.Theme:Check(f, function(box) f.draft.flags[id] = box:GetChecked() or nil end)
-            b:SetPoint("TOPLEFT", x, -top)
-            b:SetHitRectInsets(0, -150, 0, 0)
+            local column, line = (i - 1) % 2, math.floor((i - 1) / 2)
+            local b = UI.Check(f, filterName(id), function(box, on) f.draft.flags[id] = on or nil end)
+            b:SetPoint("TOPLEFT", FIELD - 4 + column * 156, y + 2 - line * 24)
             f.checks[id] = b
-            UI.label(f, filterName(id), x + 22, top + 2, 152)
         end
-        y = y + math.ceil(#ids / 3) * 24 + 7
+        y = y - math.ceil(#ids / 2) * 24 - 8
     end
     for _, section in ipairs(AH.GetFilterGroups()) do
         group(GetAHFilterCategoryName(section.category), section.filters)
     end
     local exact = Enum.AuctionHouseFilter.ExactMatch
-    if not seen[exact] then group("Name matching", {exact}) end
-    f.error = UI.label(f, "", 18, y, 514, ns.Theme.BAD)
-    y = y + 22
-    f:SetHeight(y + 42)
+    if not seen[exact] then group("Name", {exact}) end
+
+    f.error = UI.Text(f, "GameFontRedSmall", "")
+    f.error:SetPoint("TOPLEFT", LABEL, y - 2)
+    f.error:SetWidth(420)
+    y = y - 20
+    f:SetHeight(-y + 50)
+
     function f:Load(s)
         self.draft = A:SearchSpec(s)
-        paintCategories()
-        self.min:SetText(tostring(s.minLevel or "")); self.max:SetText(tostring(s.maxLevel or ""))
-        self.gold:SetText(s.maxPrice and tostring(math.floor(s.maxPrice / 10000)) or "")
-        self.silver:SetText(s.maxPrice and tostring(math.floor(s.maxPrice / 100) % 100) or "")
-        self.copper:SetText(s.maxPrice and tostring(s.maxPrice % 100) or "")
-        self.sort:SetText(sortInfo(s.sort)[2])
+        refreshCategories()
+        if self.sort.GenerateMenu then self.sort:GenerateMenu() end
+        self.min:SetText(tostring(s.minLevel or ""))
+        self.max:SetText(tostring(s.maxLevel or ""))
+        if s.maxPrice then self.price:SetValue(s.maxPrice) else
+            self.price.setting = true
+            self.price.gold:SetText(""); self.price.silver:SetText(""); self.price.copper:SetText("")
+            self.price.setting = false
+        end
         for id, box in pairs(self.checks) do box:SetChecked(self.draft.flags[id] == true) end
         self.error:SetText("")
     end
-    f.reset = UI.button(f, "Reset filters", 18, y, 110, function() f:Load(A:SearchSpec()) end)
-    UI.button(f, "Cancel", 343, y, 80, function() f:Hide() end)
-    f.apply = UI.button(f, "Search", 433, y, 102, function()
+    f.reset = UI.Button(f, "Reset", 96, function() f:Load(A:SearchSpec()) end)
+    f.reset:SetPoint("BOTTOMLEFT", 22, 20)
+    f.apply = UI.Button(f, "Search", 120, function()
         local min, max = f.min:GetNumber(), f.max:GetNumber()
-        if min > 0 and max > 0 and min > max then f.error:SetText("Minimum level exceeds maximum level."); return end
+        if min > 0 and max > 0 and min > max then f.error:SetText("The lowest level is above the highest."); return end
         f.draft.minLevel, f.draft.maxLevel = min > 0 and min or nil, max > 0 and max or nil
-        local cap = f.gold:GetNumber() * 10000 + f.silver:GetNumber() * 100 + f.copper:GetNumber()
+        local cap = f.price:GetValue()
         f.draft.maxPrice = cap > 0 and cap or nil
         f.draft.text = view:SearchText()
         local _, err = A:BrowseQuery(f.draft)
         if err then f.error:SetText(err); return end
         view.filters = A:SearchSpec(f.draft)
+        view.filters.text = ""
         f:Hide()
         view:Search()
     end)
+    f.apply:SetPoint("BOTTOMRIGHT", -22, 20)
     return f
 end
 
 function A:OpenFilters(view)
-    if view.pricingDialog then view.pricingDialog:Hide() end
     view.search:ClearFocus()
-    if not view.filterDialog then view.filterDialog = optionsDialog(view) end
+    if not view.filterDialog then view.filterDialog = filtersDialog(view) end
     view.filterDialog:Load(view.filters)
     view.filterDialog:Show()
 end

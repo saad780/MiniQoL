@@ -1,329 +1,765 @@
-local root = ...
+local root, dumpPath = ...
 strmatch = string.match
 local noop = function() end
-local Frame = {}
-local function widget(parent)
-    local child = setmetatable({ parent = parent, scripts = {}, registered = {}, shown = true, enabled = true }, {__index = Frame})
-    if parent then parent.children = parent.children or {}; table.insert(parent.children, child) end
-    return child
+
+---------------------------------------------------------------------------
+-- A small widget model: anchors, sizes, text, scripts and visibility, enough
+-- to drive the tabs and to lay them out for a preview.
+---------------------------------------------------------------------------
+local Widget, all = {}, {}
+local function widget(kind, parent, template)
+    local w = setmetatable({ kind = kind, template = template, parent = parent, scripts = {}, hooks = {},
+        registered = {}, shown = true, enabled = true, points = {}, children = {} }, { __index = function(_, key)
+            local method = Widget[key]
+            if method ~= nil then return method end
+            if type(key) == "string" and key:match("^[A-Z]") then return noop end
+        end })
+    if parent then table.insert(parent.children, w) end
+    all[#all + 1] = w
+    return w
 end
-function CreateFrame(_, _, parent) return widget(parent) end
-function Frame:CreateFontString() return widget(self) end
-function Frame:CreateTexture() return widget(self) end
-function Frame:SetScript(key, f) self.scripts[key] = f end
-function Frame:SetShown(value)
-    if self.shown == value then return end
-    self.shown = value
-    local f = self.scripts[value and "OnShow" or "OnHide"]
-    if f then f(self) end
+function Widget:SetPoint(point, a, b, c, d)
+    local rel, relPoint, x, y
+    if a == nil or type(a) == "number" then rel, relPoint, x, y = self.parent, point, a or 0, b or 0
+    else rel, relPoint, x, y = a, b or point, c or 0, d or 0 end
+    self.points[point] = { rel = rel, relPoint = relPoint, x = x, y = y }
 end
-function Frame:Hide() self:SetShown(false) end
-function Frame:Show() self:SetShown(true) end
-function Frame:SetText(value)
-    self.text = tostring(value)
-    if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end
+function Widget:SetAllPoints(rel)
+    rel = rel or self.parent
+    self.points = { TOPLEFT = { rel = rel, relPoint = "TOPLEFT", x = 0, y = 0 },
+        BOTTOMRIGHT = { rel = rel, relPoint = "BOTTOMRIGHT", x = 0, y = 0 } }
 end
-function Frame:GetText() return self.text or "" end
-function Frame:GetNumber() return tonumber(self.text) or 0 end
-function Frame:IsVisible() return self.shown end
-function Frame:GetFrameLevel() return 4 end
-function Frame:SetChecked(v) self.checked = v end
-function Frame:GetChecked() return self.checked end
-function Frame:GetUnboundedStringWidth() return #self:GetText() * 6 end
-function Frame:SetEnabled(b) assert(type(b) == "boolean"); self.enabled = b end
-function Frame:IsEnabled() return self.enabled end
-function Frame:IsObjectType(t) return t == "Frame" end
-function Frame:RegisterEvent(e) self.registered[e] = true end
-function Frame:UnregisterAllEvents() self.registered = {} end
-for _, name in ipairs({"SetPoint","SetWidth","SetSize","SetWordWrap","SetNumeric","SetAutoFocus","SetMaxLetters",
-    "SetJustifyH","SetTexture","SetHighlightTexture","SetBackdropColor","EnableMouseWheel","SetHitRectInsets",
-    "ClearFocus","SetPrimary","EnableMouse","SetFrameStrata","SetHeight","SetFrameLevel","SetAllPoints"}) do Frame[name] = noop end
-function Mixin(obj, mix) for k, v in pairs(mix) do obj[k] = v end; return obj end
+function Widget:ClearAllPoints() self.points = {} end
+function Widget:SetSize(w, h) self.w, self.h = w, h end
+function Widget:SetWidth(w) self.w = w end
+function Widget:SetHeight(h) self.h = h end
+function Widget:GetWidth() return self.w or 0 end
+function Widget:GetHeight() return self.h or 0 end
+function Widget:Fire(key, ...)
+    local f = self.scripts[key]
+    if f then f(self, ...) end
+    for _, h in ipairs(self.hooks[key] or {}) do h(self, ...) end
+end
+function Widget:SetScript(key, f) self.scripts[key] = f end
+function Widget:GetScript(key) return self.scripts[key] end
+function Widget:HookScript(key, f) self.hooks[key] = self.hooks[key] or {}; table.insert(self.hooks[key], f) end
+function Widget:SetText(v)
+    self.text = v ~= nil and tostring(v) or ""
+    if self.kind == "EditBox" then self:Fire("OnTextChanged", false) end
+end
+function Widget:GetText() return self.text or "" end
+function Widget:GetNumber() return tonumber(self.text) or 0 end
+function Widget:GetStringWidth() return #(self.text or "") * 6 end
+function Widget:Click(button)
+    if self.kind == "CheckButton" then self.checked = not self.checked end
+    self:Fire("OnClick", button or "LeftButton")
+end
+function Widget:SetShown(v)
+    v = not not v
+    if self.shown == v then return end
+    self.shown = v
+    self:Fire(v and "OnShow" or "OnHide")
+end
+function Widget:Show() self:SetShown(true) end
+function Widget:Hide() self:SetShown(false) end
+function Widget:IsShown() return self.shown end
+function Widget:IsVisible()
+    local w = self
+    while w do if not w.shown then return false end; w = w.parent end
+    return true
+end
+function Widget:SetEnabled(v) assert(type(v) == "boolean", "SetEnabled needs a boolean"); self.enabled = v end
+function Widget:Enable() self.enabled = true end
+function Widget:Disable() self.enabled = false end
+function Widget:IsEnabled() return self.enabled end
+function Widget:SetChecked(v) self.checked = not not v end
+function Widget:GetChecked() return self.checked end
+function Widget:CreateTexture(_, layer) local w = widget("Texture", self); w.layer = layer; return w end
+function Widget:CreateFontString(_, layer, font) local w = widget("FontString", self); w.font, w.layer = font, layer; return w end
+function Widget:SetFrameStrata(strata) self.strata = strata end
+function Widget:SetAtlas(a) self.atlas = a end
+function Widget:SetTexture(t) self.file = t end
+function Widget:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
+function Widget:SetTextColor(r, g, b) self.textColor = { r, g, b } end
+function Widget:SetVertexColor(r, g, b) self.vertex = { r, g, b } end
+function Widget:SetFontObject(f) self.font = f end
+function Widget:SetJustifyH(j) self.justify = j end
+function Widget:GetFontString()
+    if not self.fontString then self.fontString = widget("FontString", self); self.fontString.font = "GameFontHighlightSmall" end
+    self.fontString.text = self.text
+    return self.fontString
+end
+function Widget:SetID(i) self.id = i end
+function Widget:GetID() return self.id or 0 end
+function Widget:GetFrameLevel() return 4 end
+function Widget:RegisterEvent(e) self.registered[e] = true end
+function Widget:UnregisterEvent(e) self.registered[e] = nil end
+function Widget:UnregisterAllEvents() self.registered = {} end
+function Widget:IsMouseOver() return false end
+function Widget:GetParent() return self.parent end
+function Widget:IsObjectType(t) return t == self.kind or t == "Frame" end
+function Widget:SetFocus() self.focused = true end
+function Widget:ClearFocus() self.focused = false end
+function Widget:SetDataProvider(provider)
+    self.rowFrames = self.rowFrames or {}
+    local extent = self.view and self.view.extent or 20
+    for i, data in ipairs(provider.list) do
+        local row = self.rowFrames[i]
+        if not row then row = widget("Button", self); self.rowFrames[i] = row end
+        row.shown = true
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", self, "TOPLEFT", 0, -(i - 1) * extent)
+        row:SetPoint("TOPRIGHT", self, "TOPRIGHT", 0, -(i - 1) * extent)
+        row:SetHeight(extent)
+        self.view.init(row, data)
+    end
+    for i = #provider.list + 1, #self.rowFrames do self.rowFrames[i].shown = false end
+end
+
+local templates = {
+    SearchBoxTemplate = function(w) w.Instructions = widget("FontString", w); w.Instructions.font = "GameFontDisableSmall" end,
+}
+function CreateFrame(kind, _, parent, template)
+    local w = widget(kind, parent, template)
+    if template and templates[template] then templates[template](w) end
+    return w
+end
+function Mixin(obj, ...)
+    for i = 1, select("#", ...) do for k, v in pairs((select(i, ...))) do obj[k] = v end end
+    return obj
+end
 function hooksecurefunc(obj, name, hook)
     local orig = obj[name]
     obj[name] = function(...) orig(...); hook(...) end
 end
-PanelTemplates_TabResize, PanelTemplates_DeselectTab, PanelTemplates_SelectTab = noop, noop, noop
+function PanelTemplates_TabResize(tab, padding) tab.w, tab.h = #(tab.text or "") * 7 + (padding or 10) * 2, 28 end
+function PanelTemplates_SelectTab(tab) tab.selected = true end
+function PanelTemplates_DeselectTab(tab) tab.selected = false end
+function PanelTemplates_SetNumTabs(frame, n) frame.numTabs = n end
+function PanelTemplates_SetTab(frame, id) for i, tab in ipairs(frame.Tabs) do tab.selected = i == id end end
+NineSliceUtil = { ApplyLayoutByName = function(frame, layout) frame.layout = layout end }
+function CreateScrollBoxListLinearView()
+    return { SetElementExtent = function(v, e) v.extent = e end,
+        SetElementInitializer = function(v, _, init) v.init = init end }
+end
+ScrollUtil = { InitScrollBoxListWithScrollBar = function(box, _, view) box.view = view end }
+function CreateDataProvider(list) return { list = list } end
 FrameUtil = {
     RegisterFrameForEvents = function(f, events) for _, e in ipairs(events) do f:RegisterEvent(e) end end,
     UnregisterFrameForEvents = function(f) f:UnregisterAllEvents() end,
 }
 local timers = {}
 C_Timer = { After = function(_, f) timers[#timers + 1] = f end }
-local ns = { db = {}, RegisterFeature = noop, Theme = { Color = noop, Chrome = noop,
-    Check = function(_, p, fn) local b = widget(p); b:SetScript("OnClick", function() b.checked = not b.checked; fn(b) end); return b end,
-    Button = function(_, p, s, w, h, fn) local b = widget(p); b:SetText(s); b:SetScript("OnClick", fn); return b end,
-    Text = function(_, p, s) local t = widget(p); t:SetText(s); return t end } }
-Enum = { AuctionHouseSortOrder = {Price = 0, Buyout = 4, Name = 1, Level = 2},
-    AuctionHouseFilter = {UsableOnly = 2, ExactMatch = 5, RareQuality = 9}, BagIndex = {ReagentBag = 5},
-    ItemCommodityStatus = {Unknown = 0, Item = 1, Commodity = 2}, PlayerInteractionType = {Auctioneer = 5} }
-AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE = "2 hours", "8 hours", "24 hours"
+local function runTimers() local list = timers; timers = {}; for _, f in ipairs(list) do f() end end
+GameTooltip = widget("GameTooltip")
+function GameTooltip:AddDoubleLine(left, right) self.lines = self.lines or {}; table.insert(self.lines, { left, right }) end
+function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+function wipe(t) for k in pairs(t) do t[k] = nil end; return t end
+function GetMoneyString(v) local n = math.floor(v); return ("%dg %ds %dc"):format(math.floor(n / 10000), math.floor(n / 100) % 100, n % 100) end
+function BreakUpLargeNumbers(n) return tostring(n) end
+function SecondsToTime(s) return math.floor(s / 60) .. " Min" end
+local now = 20000 * 86400 + 3600
+function GetServerTime() return now end
+function GetRealmName() return "Forever" end
+function UnitFactionGroup() return "Horde" end
+function UnitLevel() return 30 end
+function UnitGUID() return "my-character" end
+function GetCVar() return nil end
+local function classInfo(id) return ({ [7] = "Trade Goods", [2] = "Weapons" })[id] or "Miscellaneous" end
+ITEM_QUALITY_COLORS = { [1] = { r = 1, g = 1, b = 1 }, [2] = { r = 0.12, g = 1, b = 0 } }
+AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE = "2 Hours", "8 Hours", "24 Hours"
 BACKPACK_CONTAINER = 0
-GetMoneyString = tostring
+Enum = { AuctionHouseSortOrder = { Price = 0, Name = 1, Level = 2, Buyout = 4 },
+    AuctionHouseFilter = { UsableOnly = 2, ExactMatch = 5, RareQuality = 9 }, BagIndex = { ReagentBag = 5 },
+    ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 }, PlayerInteractionType = { Auctioneer = 5 },
+    TooltipDataType = { Item = 0 } }
+local tooltipCalls = {}
+TooltipDataProcessor = { AddTooltipPostCall = function(_, f) tooltipCalls[#tooltipCalls + 1] = f end }
+
 local cash = 90000
 function GetMoney() return cash end
-function GetCVar() return "3" end
-function UnitGUID() return "my-character" end
-AuctionHouseUtil = {SanitizeAuctionHousePrice = math.ceil, GetErrorText = tostring}
-local function key(id, suffix) return {itemID = id, itemLevel = 0, itemSuffix = suffix or 0, battlePetSpeciesID = 0} end
-local herb, sword, other = key(1), key(2, 37), key(2, 38)
+AuctionHouseUtil = { SanitizeAuctionHousePrice = math.ceil, GetErrorText = tostring }
+local function key(id, suffix) return { itemID = id, itemLevel = 0, itemSuffix = suffix or 0, battlePetSpeciesID = 0 } end
+local herb, sword, ore = key(1), key(2, 37), key(3)
 local vendorValue = 15
-local herbRows = {{unitPrice=12, quantity=5, numOwnerItems=2}, {unitPrice=20, quantity=6, numOwnerItems=0}}
-local swordRows = {{auctionID=70, buyoutAmount=1000, quantity=1, containsAccountItem=true},
-    {auctionID=71, buyoutAmount=1280, quantity=2}, {auctionID=72, minBid=800, quantity=1}}
-local bag = {{itemName="Herb", stackCount=4, key=herb, guid="H"}, {itemName="Sword", stackCount=1, key=sword, guid="S"}}
-ItemLocation = {CreateFromBagAndSlot = function(_, b, s) return {bag=b, slot=s} end}
+local herbRows = { { unitPrice = 12, quantity = 5, numOwnerItems = 2, containsOwnerItem = true }, { unitPrice = 20, quantity = 6 } }
+local swordRows = { { auctionID = 70, buyoutAmount = 1000, quantity = 1, containsAccountItem = true },
+    { auctionID = 71, buyoutAmount = 1280, quantity = 2 }, { auctionID = 72, minBid = 800, quantity = 1 } }
+local oreRows = {}
+local bag = {
+    { itemName = "Herb", stackCount = 4, key = herb, guid = "H1", iconFileID = 11 },
+    { itemName = "Sword", stackCount = 1, key = sword, guid = "S", iconFileID = 22, quality = 2 },
+    { itemName = "Herb", stackCount = 6, key = herb, guid = "H2", iconFileID = 11 },
+    { itemName = "Ore", stackCount = 20, key = ore, guid = "O", iconFileID = 33 },
+}
+local classes = { [1] = 7, [2] = 2, [3] = 7 }
+ItemLocation = { CreateFromBagAndSlot = function(_, b, s) return { bag = b, slot = s } end }
 C_Item = {
-    GetItemInfo = function() if vendorValue then return "Cached", nil,nil,nil,nil,nil,nil,nil,nil,nil,vendorValue end end,
+    GetItemInfo = function() if vendorValue then return "Cached", nil, nil, nil, nil, nil, nil, nil, nil, nil, vendorValue end end,
+    GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, classes[id] end,
+    GetItemClassInfo = function(id) return classInfo(id) end,
     DoesItemExist = function(loc) return bag[loc.slot] ~= nil end,
-    GetItemGUID = function(loc) return bag[loc.slot].guid end,
+    GetItemGUID = function(loc) return bag[loc.slot] and bag[loc.slot].guid end,
 }
 C_Container = {
-    GetContainerNumSlots = function(b) return b == 0 and #bag or 0 end,
-    GetContainerItemInfo = function(b, s) return bag[s] end,
+    GetContainerNumSlots = function(b) return b == 0 and 4 or 0 end,
+    GetContainerItemInfo = function(_, s) return bag[s] end,
 }
 local ready, cached, full, copper = true, true, true, true
-local calls, results = {}, {{itemKey=herb, minPrice=12, totalQuantity=11}, {itemKey=sword, minPrice=800, totalQuantity=4}}
-local function record(name) return function(...) calls[#calls+1] = {name, ...} end end
+local calls = {}
+local results = { { itemKey = herb, minPrice = 12, totalQuantity = 11 }, { itemKey = sword, minPrice = 800, totalQuantity = 4 } }
+local function record(name) return function(...) calls[#calls + 1] = { name, ... } end end
 local favorite = false
-local slotFilters = {{classID=4, subClassID=1, inventoryType=5}}
-AuctionCategories = {{name="Armor", HasFlag=noop, subCategories={{name="Cloth", HasFlag=noop,
-    subCategories={{name="Chest", filters=slotFilters, implicitFilter=2, HasFlag=noop}}}}}}
-function GetAHFilterName(id) return ({[2]="Usable only", [9]="Rare"})[id] end
+local slotFilters = { { classID = 4, subClassID = 1, inventoryType = 5 } }
+AuctionCategories = { { name = "Armor", HasFlag = noop, subCategories = { { name = "Cloth", HasFlag = noop,
+    subCategories = { { name = "Chest", filters = slotFilters, implicitFilter = 2, HasFlag = noop } } } } } }
+function GetAHFilterName(id) return ({ [2] = "Usable only", [9] = "Rare" })[id] end
 function GetAHFilterCategoryName() return "Item filters" end
+local owned = {}
+local replicate = {}
+local names = { [1] = "Herb", [2] = "Sword", [3] = "Ore" }
+local function countOf(id)
+    local n = 0
+    for _, item in pairs(bag) do if item.key.itemID == id then n = n + item.stackCount end end
+    return n
+end
 C_AuctionHouse = {
     HasFavorites = function() return favorite end, IsFavoriteItem = function() return favorite end,
     FavoritesAreAvailable = function() return true end, HasMaxFavorites = function() return false end,
     SetFavoriteItem = function(_, value) favorite = value end, SearchForFavorites = record("favorites"),
-    GetFilterGroups = function() return {{category=1,filters={2,9}}} end,
-    GetItemKeyInfo = function(k) if cached then return {itemName=k.itemID == 1 and "Herb" or "Sword", isCommodity=k.itemID == 1} end end,
+    GetFilterGroups = function() return { { category = 1, filters = { 2, 9 } } } end,
+    GetItemKeyInfo = function(k)
+        if cached then return { itemName = names[k.itemID], isCommodity = k.itemID ~= 2, iconFileID = k.itemID * 11,
+            quality = k.itemID == 2 and 2 or 1 } end
+    end,
+    GetItemKeyRequiredLevel = function() return 0 end,
     IsThrottledMessageSystemReady = function() return ready end,
     GetBrowseResults = function() return results end, HasFullBrowseResults = function() return full end,
     SendBrowseQuery = record("browse"), RequestMoreBrowseResults = record("more browse"),
     SendSearchQuery = record("search"), RequestMoreCommoditySearchResults = record("more commodity"),
+    RequestMoreItemSearchResults = record("more items"),
     HasFullItemSearchResults = function() return true end, HasFullCommoditySearchResults = function() return full end,
-    GetNumCommoditySearchResults = function() return #herbRows end,
-    GetCommoditySearchResultInfo = function(_, i) return herbRows[i] end,
+    GetNumCommoditySearchResults = function(id) return id == 1 and #herbRows or #oreRows end,
+    GetCommoditySearchResultInfo = function(id, i) return (id == 1 and herbRows or oreRows)[i] end,
     GetNumItemSearchResults = function() return #swordRows end, GetItemSearchResultInfo = function(_, i) return swordRows[i] end,
     GetItemKeyFromItem = function(loc) return bag[loc.slot].key end,
-    GetItemCommodityStatus = function(loc) return bag[loc.slot].key.itemID == 1 and 2 or 1 end,
-    IsSellItemValid = function(loc) return not bag[loc.slot].bound end,
-    GetAvailablePostCount = function(loc) return bag[loc.slot].stackCount end,
+    GetItemCommodityStatus = function(loc) return bag[loc.slot].key.itemID == 2 and 1 or 2 end,
+    IsSellItemValid = function(loc) return bag[loc.slot] ~= nil and not bag[loc.slot].bound end,
+    GetAvailablePostCount = function(loc) local item = bag[loc.slot]; return item.key.itemID == 2 and 1 or countOf(item.key.itemID) end,
     SupportsCopperValues = function() return copper end,
     CalculateItemDeposit = function() return 5 end, CalculateCommodityDeposit = function(_, d, q) return d * q end,
     PostItem = function(...) record("post item")(...); return true end,
     PostCommodity = function(...) record("post commodity")(...); return true end,
+    QueryOwnedAuctions = record("owned"), GetNumOwnedAuctions = function() return #owned end,
+    GetOwnedAuctionInfo = function(i) return owned[i] end,
+    CanCancelAuction = function() return true end, GetCancelCost = function() return 10 end,
+    CancelAuction = record("cancel"),
+    ReplicateItems = record("replicate"), GetNumReplicateItems = function() return #replicate end,
+    GetReplicateItemInfo = function(i) local r = replicate[i + 1]; return nil, nil, r.count, nil, nil, nil, nil, nil, nil, r.buyout,
+        nil, nil, nil, nil, nil, nil, r.id end,
+    GetReplicateItemLink = function(i) return replicate[i + 1].link end,
 }
+C_WowTokenUI = { ShouldDisplayInAuctionHouse = function() return false end }
+
+local ns = { db = { auctionPricing = { mode = "match", percent = 6, fixed = 1, fallback = "vendor", multiplier = 2 },
+    auctionSearches = { "Herbs" } }, RegisterFeature = noop }
+function ns:Loaded(name) return name == self.loadedAddon end
+local lastMenu
+local function menuRoot()
+    local menu = { entries = {} }
+    local function add(kind) return function(self, text, a, b) table.insert(self.entries, { kind = kind, text = text, a = a, b = b }) end end
+    menu.CreateRadio, menu.CreateButton, menu.CreateTitle, menu.CreateCheckbox = add("radio"), add("button"), add("title"), add("check")
+    menu.CreateDivider = noop
+    return menu
+end
+function ns.SetupDropdown(d, generator)
+    function d:GenerateMenu()
+        local menu = menuRoot()
+        generator(self, menu)
+        self.entries = menu.entries
+        for _, e in ipairs(menu.entries) do if e.kind == "radio" and e.a() then self.text = e.text end end
+    end
+end
+function ns.ContextMenu(owner, generator) local menu = menuRoot(); generator(owner, menu); lastMenu = menu.entries end
+local function pick(entries, text)
+    for _, e in ipairs(entries) do
+        if e.text == text then if e.kind == "radio" then e.b() else e.a() end; return end
+    end
+    error("no menu entry " .. text)
+end
+local function choose(dropdown, text) dropdown:GenerateMenu(); pick(dropdown.entries, text) end
+
 local function loadAddon(file) assert(loadfile(root .. "/" .. file))("MiniQoL", ns) end
 loadAddon("Vendor/LibAHTab/LibStub.lua")
 loadAddon("Vendor/LibAHTab/LibAHTab.lua")
-loadAddon("Auctions/Market.lua")
-loadAddon("Auctions/Options.lua")
-loadAddon("Auctions/Search.lua")
-loadAddon("Auctions/Tabs.lua")
+for _, file in ipairs({ "Market", "Data", "Widgets", "Search", "Settings", "Tabs", "Buy", "Sell", "Cancel" }) do
+    loadAddon("Auctions/" .. file .. ".lua")
+end
 local A = ns.Auctions
+
+---------------------------------------------------------------------------
+-- Settings migrate; tabs attach
+---------------------------------------------------------------------------
 A:Start()
 assert(not A.attached)
+assert(A:Pricing().mode == "percent" and A:Pricing().percent == 6, "a percentage that was set but never used is switched on")
+assert(A:Pricing().duration == 2 and A:Pricing().nextItem and A:Pricing().keepOwn)
+assert(#tooltipCalls == 1, "tooltip prices hooked at login")
 local function cachePost(name)
-    return function(self, ...) self.pendingPost = {...}; record(name)(self, ...) end
+    return function(self, ...) self.pendingPost = { ... }; record(name)(self, ...) end
 end
-AuctionHouseFrame = { Tabs = {widget(), widget(), widget()}, SetDisplayMode = noop, SetTitle = noop, SetDialogOverlayShown = noop,
-    StartCommoditiesPurchase = record("quote"), StartItemBuyout = record("buyout"), StartItemBid = record("bid"),
-    ItemSellFrame = { CachePendingPost = cachePost("confirm item") }, CommoditiesSellFrame = {CachePendingPost = cachePost("confirm commodity")} }
+AuctionHouseFrame = widget("Frame")
+AuctionHouseFrame.w, AuctionHouseFrame.h = 800, 538
+AuctionHouseFrame.Tabs = { widget("Button"), widget("Button"), widget("Button") }
+-- The stock frames the tabs line up with, hidden as on a Mini QoL tab.
+AuctionHouseFrame.SearchBar = widget("Frame", AuctionHouseFrame)
+AuctionHouseFrame.SearchBar:SetPoint("TOPLEFT", 64, -29)
+AuctionHouseFrame.SearchBar:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "TOPRIGHT", -10, -55)
+AuctionHouseFrame.CategoriesList = widget("Frame", AuctionHouseFrame)
+AuctionHouseFrame.CategoriesList:SetPoint("TOPLEFT", 4, -73)
+AuctionHouseFrame.CategoriesList:SetPoint("BOTTOMLEFT", 4, 26)
+AuctionHouseFrame.CategoriesList.w = 168
+AuctionHouseFrame.BrowseResultsFrame = widget("Frame", AuctionHouseFrame)
+AuctionHouseFrame.BrowseResultsFrame:SetPoint("TOPLEFT", 180, -73)
+AuctionHouseFrame.BrowseResultsFrame:SetPoint("BOTTOMRIGHT", -4, 26)
+for _, f in ipairs({ AuctionHouseFrame.SearchBar, AuctionHouseFrame.CategoriesList, AuctionHouseFrame.BrowseResultsFrame }) do f.shown = false end
+AuctionHouseFrame.SetDisplayMode, AuctionHouseFrame.SetTitle, AuctionHouseFrame.SetDialogOverlayShown = noop, noop, noop
+AuctionHouseFrame.StartCommoditiesPurchase = record("quote")
+AuctionHouseFrame.StartItemBuyout, AuctionHouseFrame.StartItemBid = record("buyout"), record("bid")
+AuctionHouseFrame.ItemSellFrame = { CachePendingPost = cachePost("confirm item") }
+AuctionHouseFrame.CommoditiesSellFrame = { CachePendingPost = cachePost("confirm commodity") }
 local tabs = LibStub("LibAHTab-1-0")
-tabs:CreateTab("OtherAddon", widget(), "Other")
-A.listener.scripts.OnEvent(nil, "ADDON_LOADED", "Blizzard_AuctionHouseUI")
-A:Attach()
-assert(#AuctionHouseFrame.Tabs == 3 and #tabs.internalState.Tabs == 3)
-local buy, sell = tabs:GetButton("MiniQoLBuy").frameRef, tabs:GetButton("MiniQoLSell").frameRef
-local function click(b) assert(b:IsEnabled()); b.scripts.OnClick(b) end
-local function choose(parent, title, caption)
-    local found = false
-    function ns.ContextMenu(owner, generate)
-        local current
-        generate(owner, {CreateTitle = function(_, s) current = s end, CreateRadio = function(_, s, get, set)
-            if current == title and s == caption then set(); found = true end
-        end})
-    end
-    for _, b in ipairs(parent.children) do
-        if b.openChoice then click(b) end
-        if found then break end
-    end
-    assert(found, "missing menu option " .. title .. " / " .. caption)
+tabs:CreateTab("OtherAddon", widget("Frame"), "Other")
+A.listener:Fire("OnEvent", "ADDON_LOADED", "Blizzard_AuctionHouseUI")
+assert(A.attached and #tabs.internalState.Tabs == 4)
+local buy, sell, cancel = A.buyView, A.sellView, A.cancelView
+do
+    for _, t in ipairs(all) do if t.columns and t.Layout then t:Layout(500) end end
 end
-local function event(f, e, ...) assert(f.registered[e]); f:Event(e, ...) end
-local function last(name) local c = calls[#calls]; assert(c[1] == name, tostring(c[1])); return c end
+local function click(b, button) assert(b:IsEnabled(), "clicking a disabled button"); b:Click(button) end
+local function type_(box, text) box.text = text; box:Fire("OnTextChanged", true) end
+local function event(f, e, ...) assert(f.registered[e], "not listening for " .. e); f:Event(e, ...) end
+local function last(name) local c = calls[#calls]; assert(c and c[1] == name, "last call was " .. tostring(c and c[1])); return c end
+local function rows(t) return t.box.rowFrames or {} end
+local function visibleRows(t) local n = 0; for _, r in ipairs(rows(t)) do if r.shown then n = n + 1 end end; return n end
+
+---------------------------------------------------------------------------
+-- Buying
+---------------------------------------------------------------------------
 tabs:SetSelected("MiniQoLBuy")
-buy.search:SetText("  Herbs  "); click(buy.save); assert(A:Saved()[1] == "Herbs")
-assert(A:SavedIndex("HERBS") == 1)
+assert(buy:IsVisible() and buy.registered.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED)
+assert(A:Lists()[1].name == "Saved searches" and A:Lists()[1].terms[1].text == "Herbs", "saved searches became a list")
+assert(visibleRows(buy.terms) == 1 and buy.listDropdown.text == "Saved searches (1)")
+type_(buy.search, "  Herb  ")
 ready = false
 click(buy.go)
-assert(#calls == 0 and not buy.action:IsEnabled())
-local expired = timers[#timers]
+assert(#calls == 0 and buy.note:GetText():find("Waiting"))
 ready = true
 event(buy, "AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
-assert(last("browse")[2].searchString == "Herbs")
+assert(last("browse")[2].searchString == "Herb")
+assert(A:Recent()[1].text == "Herb", "searches are remembered")
 full = false
 event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-assert(buy.left.more)
-buy.left.more()
-last("more browse")
+assert(visibleRows(buy.results) == 2 and buy.more:IsShown(), "results, with more to load")
+assert(A:PriceOf("1") == 12 and A:PriceOf("2:37") == 800, "browse prices recorded")
+click(buy.more); last("more browse")
 full = true
 event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+assert(not buy.more:IsShown())
+-- Sorting by a column header and back.
+buy.results.headers[4]:Click()
+assert(buy.results.shown[1].price == 12)
+buy.results.headers[4]:Click()
+assert(buy.results.shown[1].price == 800 and buy.results.headers[4].arrow.shown)
+buy.results.headers[4]:Click()
+
+-- A commodity: price tiers, a quote, and a check that the price held.
 cached = false
-click(buy.left.rows[1])
-assert(not buy.request.sent)
+rows(buy.results)[1]:Click()
+assert(buy.page == "item" and buy.itemPage.shown)
+assert(not buy.request.sent, "waits for the item's details")
 cached = true
 event(buy, "ITEM_KEY_ITEM_INFO_RECEIVED", 1)
 assert(last("search")[2] == herb)
-expired()
-assert(buy.request.sent)
 event(buy, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
-buy.qty:SetText("5")
-assert(buy.quote == 76)
+assert(buy.tiers.shown and not buy.auctions.shown and visibleRows(buy.tiers) == 2)
+assert(A:PriceOf("1") == 12)
+type_(buy.qty, "5")
+assert(buy.quote == 76 and buy.buyNow.enabled)
 herbRows[2].unitPrice = 21
 local before = #calls
-click(buy.action)
-assert(#calls == before and buy.quote == 78, "price changed before confirmation")
-click(buy.action)
+click(buy.buyNow)
+assert(#calls == before and buy.quote == 78 and buy.itemInfo:GetText():find("changed"), "price changed before buying")
+click(buy.buyNow)
 local c = last("quote")
 assert(c[3] == 1 and c[4] == 5 and c[6] == 78)
-buy.qty:SetText("10"); assert(not buy.action:IsEnabled())
-click(buy.left.rows[2])
-event(buy, "ITEM_SEARCH_RESULTS_UPDATED", other)
-assert(not buy.live, "unrelated suffix reply")
+rows(buy.tiers)[1]:Click()
+assert(buy.qty:GetText() == "3", "a tier click takes everything up to it")
+cash = 50
+click(buy.maxQty); assert(buy.qty:GetText() == "3")
+cash = 90000
+type_(buy.qty, "10"); assert(not buy.buyNow.enabled, "not that many for sale")
+click(buy.favorite); assert(favorite and buy.favorite:GetText() == "Unfavorite")
+click(buy.back)
+assert(buy.page == "results" and buy.resultsPage.shown)
+
+-- An item: own auctions cannot be bought; buyout and bid.
+rows(buy.results)[2]:Click()
+event(buy, "ITEM_SEARCH_RESULTS_UPDATED", key(2, 38))
+assert(not buy.live, "an unrelated suffix does not answer")
 event(buy, "ITEM_SEARCH_RESULTS_UPDATED", sword)
-click(buy.market.rows[1]); assert(not buy.action:IsEnabled(), "own auction")
-click(buy.market.rows[2]); click(buy.action); assert(last("buyout")[3] == 71)
-click(buy.market.rows[3]); click(buy.action); assert(last("bid")[3] == 72)
-click(buy.market.rows[2])
+assert(buy.auctions.shown and not buy.tiers.shown)
+rows(buy.auctions)[1]:Click(); assert(not buy.buyNow.enabled, "own auction")
+rows(buy.auctions)[2]:Click(); assert(rows(buy.auctions)[2].select.shown, "selected row shows")
+click(buy.buyNow); assert(last("buyout")[3] == 71)
+rows(buy.auctions)[3]:Click(); assert(not buy.buyNow.enabled); click(buy.bid); assert(last("bid")[3] == 72)
+rows(buy.auctions)[2]:Click()
 swordRows[2].auctionID = 99
 before = #calls
-click(buy.action)
-assert(#calls == before and not buy.action:IsEnabled(), "same price, different auction")
+click(buy.buyNow)
+assert(#calls == before and not buy.buyNow.enabled, "same price, different auction")
+click(buy.back)
 
-tabs:SetSelected("MiniQoLSell")
-assert(not buy.shown and not next(buy.registered))
-sell.search:SetText("sw"); assert(#sell.left.data == 1)
-click(sell.left.rows[1])
-event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
-click(sell.match)
-assert(sell:Price() == 1000 and sell.action.enabled)
-bag[2].guid = "replacement"
-before = #calls
-click(sell.action)
-assert(#calls == before and not sell.item, "bag slot reused before the click")
-click(sell.left.rows[1]); event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
-click(sell.market.rows[2]); click(sell.action)
-c = calls[#calls-1]
-assert(c[1] == "post item" and c[4] == 1 and c[5] == nil and c[6] == 1280)
-last("confirm item")
-assert(AuctionHouseFrame.ItemSellFrame.pendingPost)
-AuctionHouseFrame:SetDialogOverlayShown(false)
-assert(not AuctionHouseFrame.ItemSellFrame.pendingPost, "dismissed warning cannot confirm an old sale")
-assert(not sell.action.enabled, "double click cannot repost")
-sell.search:SetText("her"); click(sell.left.rows[1])
-event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
-click(sell.match)
-sell.qty:SetText("5"); assert(not sell.action.enabled)
-click(sell.all); assert(sell.qty:GetNumber() == 4); click(sell.length)
-assert(sell.duration == 1)
-cash = 3; event(sell, "PLAYER_MONEY"); assert(not sell.action.enabled)
-cash = 1000; event(sell, "PLAYER_MONEY"); click(sell.action)
-c = calls[#calls-1]
-assert(c[1] == "post commodity" and c[3] == 1 and c[4] == 4 and c[5] == 12)
-last("confirm commodity")
-local otherPost = {}
-AuctionHouseFrame.CommoditiesSellFrame.pendingPost = otherPost
-AuctionHouseFrame:SetDialogOverlayShown(false)
-assert(AuctionHouseFrame.CommoditiesSellFrame.pendingPost == otherPost, "keep a newer posting from the stock UI")
-ready = false
-click(sell.left.rows[1])
-local pending = timers[#timers]
-tabs:SetSelected("OtherAddon")
-assert(not sell.shown and not next(sell.registered))
-pending()
-ready = true
-tabs:SetSelected("MiniQoLBuy")
-assert(#buy.left.data == 1 and buy.left.data[1].saved, "saved search survives visits")
-click(buy.left.rows[1])
-event(buy, "AUCTION_HOUSE_BROWSE_FAILURE")
-assert(not buy.request and buy.go.enabled)
-click(buy.save); assert(#A:Saved() == 0)
+-- Shopping lists: add searches, run them all, manage and import.
+type_(buy.search, "Ore")
+click(buy.addTerm)
+local list = A:Lists()[1]
+assert(#list.terms == 2 and list.terms[2].text == "Ore")
+click(buy.addTerm); assert(#list.terms == 2, "no duplicates")
+click(buy.searchList)
+assert(last("browse")[2].searchString == "Herbs" and buy.stop:IsShown())
+results = { { itemKey = herb, minPrice = 12, totalQuantity = 11 } }
+event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+assert(last("browse")[2].searchString == "Ore", "the next term follows")
+results = { { itemKey = ore, minPrice = 40, totalQuantity = 3 }, { itemKey = herb, minPrice = 12, totalQuantity = 11 } }
+event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+assert(not buy.listRun and visibleRows(buy.results) == 2, "results gathered without repeats")
+assert(buy.note:GetText():find("2 items"))
+rows(buy.terms)[2]:Click("RightButton")
+pick(lastMenu, "Move up"); assert(list.terms[1].text == "Ore")
+rows(buy.terms)[1]:Click("RightButton")
+pick(lastMenu, "Remove"); assert(#list.terms == 1)
+choose(buy.listDropdown, "New list...")
+type_(A.askDialog.box, "Bank alts"); click(A.askDialog.ok)
+assert(A:FindList("Bank alts") and buy:CurrentList().name == "Bank alts")
+choose(buy.listDropdown, "Rename list...")
+type_(A.askDialog.box, "Mats"); click(A.askDialog.ok)
+assert(buy:CurrentList().name == "Mats" and ns.db.auctionList == "Mats")
+AUCTIONATOR_SHOPPING_LISTS = { { name = "SkillUp: Cooking", isTemporary = false,
+    items = { '"Lion Meat";;;;;;;;;;;#;;25', "Linen;;;;10;20;;;;5" } }, { name = "Temp", isTemporary = true, items = { "x" } } }
+choose(buy.listDropdown, "Import Auctionator lists")
+local imported = A:FindList("SkillUp: Cooking")
+assert(imported and #imported.terms == 2 and not A:FindList("Temp"))
+assert(imported.terms[1].flags[5] and imported.terms[1].text == "Lion Meat" and imported.terms[1].quantity == 25)
+assert(imported.terms[2].minLevel == 10 and imported.terms[2].maxLevel == 20 and imported.terms[2].maxPrice == 50000)
+local again = select(2, A:ImportAuctionator()); assert(again == 0, "importing twice adds nothing")
+choose(buy.listDropdown, "Delete list")
+click(A.confirmDialog.yes)
+assert(not A:FindList("Mats"))
 
--- Filter drafts, saved searches and deferred requests keep independent copies.
+-- Filters: validation, categories, flags, a price limit and exact names.
 click(buy.filterButton)
 local filters = buy.filterDialog
-filters.min:SetText("40"); filters.max:SetText("20"); click(filters.apply)
+assert(filters.shown and filters.shield.shown)
+type_(filters.min, "40"); type_(filters.max, "20"); click(filters.apply)
 assert(filters.shown and filters.error:GetText() ~= "")
-filters.min:SetText("10"); filters.max:SetText("25"); filters.copper:SetText("19")
-for _, b in ipairs(filters.children) do if b:GetText() == "All" or b:GetText() == "Lowest price first" then b.openChoice = true end end
-choose(filters, "Category", "Armor"); choose(filters, "Subcategory", "Cloth"); choose(filters, "Type or slot", "Chest")
-choose(filters, "Sort by", "Highest price first")
+type_(filters.min, "10"); type_(filters.max, "25")
+filters.price.copper.text = "19"
+local categories = {}
+for _, child in ipairs(filters.children) do if child.kind == "DropdownButton" then categories[#categories + 1] = child end end
+choose(categories[1], "Armor"); choose(categories[2], "Cloth"); choose(categories[3], "Chest")
+choose(filters.sort, "Highest price first")
 click(filters.checks[9]); click(filters.checks[2])
-buy.search:SetText("")
+type_(buy.search, "")
 click(filters.apply)
 local query = last("browse")[2]
 assert(query.searchString == "" and query.minLevel == 10 and query.maxLevel == 25)
-assert(query.itemClassFilters == slotFilters and #query.filters == 2 and query.filters[1] == 2 and query.filters[2] == 9)
-assert(query.sorts[1].reverseSort)
-click(buy.save); assert(type(A:Saved()[1]) == "table" and A:Saved()[1].maxPrice == 19)
+assert(query.itemClassFilters == slotFilters and #query.filters == 2 and query.sorts[1].reverseSort)
+assert(buy.filterButton:GetText() == "Filters (6)")
 click(buy.filterButton); click(filters.reset); click(filters.apply)
-assert(buy.nextSearch and last("browse")[2] == query, "serialize browse changes")
+assert(buy.queued and last("browse")[2] == query, "a new search waits for the last reply")
 event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-assert(last("browse")[2] ~= query and last("browse")[2].minLevel == nil)
+assert(last("browse")[2].minLevel == nil, "then runs")
+results = { { itemKey = herb, minPrice = 12, totalQuantity = 11 }, { itemKey = sword, minPrice = 800, totalQuantity = 4 } }
 event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-click(buy.savedButton); click(buy.left.rows[1])
-assert(buy.maxPrice == 19 and buy.filters.path[3] == 1)
-event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-assert(#buy.left.data == 1, "price limit filters browse rows")
-click(buy.left.rows[1]); event(buy, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
-assert(#buy.market.data == 1); buy.qty:SetText("4"); assert(not buy.action.enabled)
-click(buy.favorite); event(buy, "AUCTION_HOUSE_FAVORITES_UPDATED")
-click(buy.savedButton); click(buy.left.rows[1]); last("favorites")
-event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-assert(not buy.maxPrice)
-buy.search:SetText("|cff00ff00|Hitem:2|h[Sword]|h|r"); click(buy.go)
+type_(buy.search, "|cff00ff00|Hitem:2|h[Sword]|h|r"); click(buy.go)
 assert(last("browse")[2].searchString == "Sword")
 event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 click(buy.filterButton); click(filters.checks[5]); click(filters.apply)
 event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-assert(#buy.left.data == 1 and buy.left.data[1].key == sword)
+assert(visibleRows(buy.results) == 1 and buy.results.shown[1].key == sword, "exact name")
+click(buy.favorites); last("favorites")
+event(buy, "AUCTION_HOUSE_BROWSE_FAILURE")
+assert(not buy.request and buy.note:GetText():find("failed"))
 
+---------------------------------------------------------------------------
+-- Settings
+---------------------------------------------------------------------------
 click(buy.settings)
-local pricing = buy.pricingDialog
-pricing.pickMode("percent"); pricing.percent:SetText("101"); click(pricing.apply)
-assert(pricing.shown and not ns.db.auctionPricing)
-pricing.percent:SetText("5"); pricing.multiplier:SetText("2.5"); click(pricing.apply)
-assert(not pricing.shown and A:Pricing().multiplier == 2.5)
+local settings = A.settingsDialogs[AuctionHouseFrame]
+assert(settings.shown and settings.modes.percent.checked and settings.percent:GetText() == "6")
+settings.modes.match:Click()
+assert(A:Pricing().mode == "match" and not settings.modes.percent.checked)
+type_(settings.percent, "150"); assert(A:Pricing().percent == 6 and settings.error:GetText() ~= "")
+type_(settings.percent, "5"); assert(A:Pricing().mode == "percent" and A:Pricing().percent == 5, "typing a percentage picks it")
+settings.durations[1]:Click(); assert(A:Pricing().duration == 1)
+settings.fixed.silver.text = "1"; settings.fixed.copper.text = "25"; settings.fixed.copper:Fire("OnTextChanged", true)
+assert(A:Pricing().mode == "fixed" and A:Pricing().fixed == 125)
+type_(settings.percent, "6")
+settings.keepOwn:Click(); assert(A:Pricing().keepOwn == false)
+settings.keepOwn:Click()
+click(settings.done)
+assert(not settings.shown)
+
+---------------------------------------------------------------------------
+-- Selling
+---------------------------------------------------------------------------
 tabs:SetSelected("MiniQoLSell")
-sell.search:SetText("Sword"); click(sell.left.rows[1])
-swordRows = {{auctionID=80,buyoutAmount=1000,quantity=1}}
+assert(not buy.shown and not next(buy.registered))
+local bagRows = sell.bags.shown
+assert(bagRows[1].heading == "Trade Goods" and bagRows[4].heading == "Weapons" and bagRows[5].name == "Sword")
+assert(bagRows[2].name == "Herb" and bagRows[2].count == 10 and bagRows[3].name == "Ore", "stacks counted together")
+type_(sell.search, "her"); assert(visibleRows(sell.bags) == 2)
+type_(sell.search, "")
+rows(sell.bags)[2]:Click()
+assert(sell.item.name == "Herb" and sell.qty:GetText() == "10", "the whole stack by default")
+assert(sell.duration == 1 and sell.durations[1].checked, "the default duration from settings")
+event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+assert(sell.money:GetValue() == 12 and sell.reason:GetText():find("own"), "keeps your own cheapest price")
+A:Pricing().keepOwn = false
+A:SettingsChanged()
+assert(sell.money:GetValue() == 11, "6% below 12, rounded down")
+assert(sell.post.enabled and sell.deposit:GetText() ~= "-")
+rows(sell.listings)[2]:Click()
+assert(sell.money:GetValue() == 19 and sell.priceEdited and sell.useSuggested:IsShown(), "priced against a clicked listing")
+click(sell.useSuggested); assert(sell.money:GetValue() == 11 and not sell.priceEdited)
+type_(sell.qty, "11"); assert(not sell.post.enabled, "more than you have")
+type_(sell.qty, "10")
+cash = 3; event(sell, "PLAYER_MONEY"); assert(not sell.post.enabled, "the deposit is more than you have")
+cash = 90000; event(sell, "PLAYER_MONEY")
+click(sell.post)
+c = calls[#calls - 1]
+assert(c[1] == "post commodity" and c[3] == 1 and c[4] == 10 and c[5] == 11)
+last("confirm commodity")
+assert(A:Postings("1")[1].p == 11 and A:Postings("1")[1].q == 10, "posting remembered")
+assert(not sell.item and sell.pendingNext == "3", "the next item waits for the bags to update")
+assert(not sell.post.enabled, "double click cannot repost")
+AuctionHouseFrame:SetDialogOverlayShown(false)
+assert(not AuctionHouseFrame.CommoditiesSellFrame.pendingPost, "dismissed warning cannot confirm an old sale")
+bag[1], bag[3] = nil, nil
+event(sell, "BAG_UPDATE_DELAYED")
+assert(sell.item and sell.item.name == "Ore" and sell.qty:GetText() == "20", "moves on to the next item")
+event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 3)
+assert(sell.money:GetValue() == 30 and sell.reason:GetText():find("vendor"), "nobody selling: twice the vendor price")
+A:Pricing().fallback = "manual"; A:SettingsChanged()
+assert(sell.money:GetValue() == 0 and not sell.post.enabled)
+A:Pricing().fallback = "vendor"
+click(sell.skip)
+assert(sell.item and sell.item.name == "Sword", "skip moves on")
+assert(sell.item.name == "Sword" and sell.qty:GetText() == "1" and not sell.qty.enabled)
 event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
-assert(sell:Price() == 950, "prefill with percentage undercut")
-click(sell.settings)
-pricing = sell.pricingDialog
-pricing.pickMode("fixed"); pricing.silver:SetText("1"); pricing.copper:SetText("25"); click(pricing.apply)
-assert(sell:Price() == 875 and A:Pricing().fixed == 125)
-sell.gold:SetText("3"); sell.gold.scripts.OnTextChanged(sell.gold, true)
-event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
-assert(sell:Price() == 30875, "live update must preserve manual price")
-click(sell.useSuggested); assert(sell:Price() == 875)
-swordRows[1].containsAccountItem = true; event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
-assert(sell:Price() == 1000, "avoid undercutting own lowest listing")
-swordRows = {{auctionID=81,minBid=500,quantity=1}}
-event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
-assert(sell:Price() == 38, "bid-only market uses custom vendor multiplier")
-vendorValue = nil; event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
-assert(sell:Price() == 0 and not sell.action.enabled)
-vendorValue = 9; event(sell, "GET_ITEM_INFO_RECEIVED", 2)
-assert(sell:Price() == 23)
-click(sell.settings); pricing.pickFallback("manual"); click(pricing.apply)
-assert(sell:Price() == 0)
-copper = false
-assert(A:SuggestedPrice(sell.item, 200, nil, true) == 100)
-assert(A:SuggestedPrice(sell.item, 100, nil, true) == 100)
-assert(A:SuggestedPrice(sell.item, nil, nil, false) == nil, "no vendor fallback for incomplete pages")
-AuctionHouseFrame:SetDisplayMode({"BrowseResultsFrame"})
-assert(not buy.shown and not sell.shown)
-print("Auction tabs, filter menus, saved searches, buyout limits, pricing rules, vendor fallback and transactions passed")
+assert(sell.money:GetValue() == 1203, "6% under the cheapest buyout that is not yours")
+bag[2].guid = "replacement"; bag[2].key = key(2, 99)
+before = #calls
+sell.post.enabled = true
+sell:Post()
+assert(#calls == before and not sell.item and sell.note:GetText():find("changed"), "bag slot reused before the click")
+bag[2].key, bag[2].guid = sword, "S"
+event(sell, "BAG_UPDATE_DELAYED")
+sell.histTabs:Select(2)
+rows(sell.bags)[4]:Click()
+assert(sell.prices.shown and visibleRows(sell.prices) == 1, "price history for the item")
+sell.histTabs:Select(3)
+assert(visibleRows(sell.posts) == 0)
+sell.histTabs:Select(1)
+
+---------------------------------------------------------------------------
+-- Cancelling
+---------------------------------------------------------------------------
+owned = {
+    { auctionID = 501, itemKey = herb, quantity = 10, buyoutAmount = 15, status = 0, timeLeftSeconds = 7200 },
+    { auctionID = 502, itemKey = sword, quantity = 1, buyoutAmount = 1100, status = 0, timeLeftSeconds = 600 },
+    { auctionID = 503, itemKey = ore, quantity = 5, buyoutAmount = 40, status = 1 },
+    { auctionID = 504, itemKey = sword, quantity = 1, buyoutAmount = 1500, bidAmount = 900, bidder = "someone", status = 0 },
+}
+herbRows = { { unitPrice = 14, quantity = 9 }, { unitPrice = 15, quantity = 10, numOwnerItems = 10, containsOwnerItem = true } }
+swordRows = { { auctionID = 502, buyoutAmount = 1100, quantity = 1, containsOwnerItem = true }, { auctionID = 80, buyoutAmount = 1200, quantity = 1 } }
+tabs:SetSelected("MiniQoLCancel")
+last("owned")
+event(cancel, "OWNED_AUCTIONS_UPDATED")
+assert(visibleRows(cancel.list) == 4 and cancel.note:GetText():find("3 auctions"))
+assert(not cancel.cancelNext.enabled)
+click(cancel.scanButton)
+assert(last("search")[2] == herb)
+event(cancel, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+assert(last("search")[2] == sword, "each item once")
+event(cancel, "ITEM_SEARCH_RESULTS_UPDATED", sword)
+assert(not cancel.scanRun)
+local status = {}
+for _, row in ipairs(cancel.rows) do status[row.id] = cancel:StatusOf(row) end
+assert(status[501] == "undercut" and status[502] == "lowest" and status[503] == "sold" and status[504] == "bid")
+assert(cancel.cancelNext.enabled and cancel.cancelNext:GetText() == "Cancel undercut (1)")
+click(cancel.cancelNext)
+assert(last("cancel")[2] == 501 and not cancel.cancelNext.enabled, "one cancel per click")
+for i, row in ipairs(cancel.list.shown) do if row.id == 504 then rows(cancel.list)[i]:Click() end end
+assert(not cancel.cancelButton.enabled, "an auction with a bid cannot be cancelled")
+for i, row in ipairs(cancel.list.shown) do if row.id == 502 then rows(cancel.list)[i]:Click() end end
+click(cancel.cancelButton); assert(last("cancel")[2] == 502)
+type_(cancel.search, "sw"); assert(visibleRows(cancel.list) == 2)
+type_(cancel.search, "")
+event(cancel, "AUCTION_CANCELED", 502)
+last("owned")
+
+---------------------------------------------------------------------------
+-- Full scan, history and tooltips
+---------------------------------------------------------------------------
+tabs:SetSelected("MiniQoLBuy")
+replicate = { { id = 1, count = 20, buyout = 200 }, { id = 1, count = 5, buyout = 45 },
+    { id = 2, count = 1, buyout = 5000, link = "|cff1eff00|Hitem:2::::::37::60|h[Sword]|h|r" } }
+for i = 4, 1203 do replicate[i] = { id = 9, count = 1, buyout = 100 + i } end
+click(buy.scanButton)
+last("replicate")
+assert(not buy.scanButton.enabled)
+A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
+assert(A.scan and A.scan.index == 1000, "a thousand a frame")
+runTimers()
+assert(not A.scan and A:PriceOf("1") == 9 and A:PriceOf("2:37") == 5000 and A:PriceOf("9") == 104)
+assert(A:ScanWait() > 0 and not buy.scanButton.enabled, "fifteen minutes between scans")
+assert(A:LinkKey("|Hitem:2::::::37::60|h") == "2:37" and A:LinkKey("|Hitem:5:0:0:0:0:0:0:0|h") == "5")
+assert(A:LinkKey("|Hbattlepet:1234:25|h") == "p1234")
+A:RecordPrice("1", 7, A:Today() - 1)
+assert(A:PriceOf("1") == 9 and #A:History("1") == 2 and A:History("1")[1].price == 9)
+A:RecordPrice("1", 5, A:Today() + 40)
+assert(#A:History("1") == 1, "history older than thirty days is dropped")
+local tip = widget("GameTooltip")
+tip.lines = nil
+tip.GetItem = function() return "Sword", "|Hitem:2::::::37|h" end
+tip.AddDoubleLine = GameTooltip.AddDoubleLine
+tooltipCalls[1](tip)
+assert(tip.lines and tip.lines[1][1] == "Auction" and tip.lines[1][2] == GetMoneyString(5000))
+ns.loadedAddon = "Auctionator"; tip.lines = nil; tooltipCalls[1](tip)
+assert(tip.lines == nil, "Auctionator shows its own")
+ns.loadedAddon = nil
+
+A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
+assert(buy.stale and sell.stale and cancel.stale)
+AuctionHouseFrame:SetDisplayMode({ "BrowseResultsFrame" })
+print("Auction tabs: buying, shopping lists and Auctionator import, filters, settings and their migration, selling with stacks, durations and next item, undercut scan and cancelling, full scans, price history and tooltips passed")
+
+---------------------------------------------------------------------------
+-- Layout dump for previews
+---------------------------------------------------------------------------
+if not dumpPath then return end
+local rects = {}
+local function anchorPos(rect, point)
+    local x = point:find("LEFT") and rect.l or point:find("RIGHT") and rect.r or (rect.l + rect.r) / 2
+    local y = point:find("TOP") and rect.t or point:find("BOTTOM") and rect.b or (rect.t + rect.b) / 2
+    return x, y
+end
+local naturalHeight = { FontString = 12, Button = 22, EditBox = 20, CheckButton = 24, DropdownButton = 26 }
+local function rectOf(w, depth)
+    if w == AuctionHouseFrame then return { l = 0, t = 0, r = 800, b = -538 } end
+    if rects[w] ~= nil then return rects[w] or nil end
+    if (depth or 0) > 60 or not next(w.points) then rects[w] = false; return nil end
+    local l, r, t, b, cx, cy
+    for point, p in pairs(w.points) do
+        local rel = p.rel and rectOf(p.rel, (depth or 0) + 1)
+        if rel then
+            local x, y = anchorPos(rel, p.relPoint)
+            x, y = x + p.x, y + p.y
+            if point:find("LEFT") then l = x elseif point:find("RIGHT") then r = x else cx = x end
+            if point:find("TOP") then t = y elseif point:find("BOTTOM") then b = y else cy = y end
+        end
+    end
+    local width = w.w or (w.kind == "FontString" and w:GetStringWidth()) or 0
+    local height = w.h or naturalHeight[w.kind] or 0
+    if w.kind == "FontString" and w.font and w.font:find("Large") then height = 16 end
+    if not l and not r and cx then l, r = cx - width / 2, cx + width / 2 end
+    if l and not r then r = l + width elseif r and not l then l = r - width end
+    if not t and not b and cy then t, b = cy + height / 2, cy - height / 2 end
+    if t and not b then b = t - height elseif b and not t then t = b + height end
+    if not (l and r and t and b) then rects[w] = false; return nil end
+    rects[w] = { l = l, r = r, t = t, b = b }
+    return rects[w]
+end
+local function json(v)
+    local kind = type(v)
+    if kind == "table" then
+        if #v > 0 or next(v) == nil then
+            local parts = {}
+            for i, x in ipairs(v) do parts[i] = json(x) end
+            return "[" .. table.concat(parts, ",") .. "]"
+        end
+        local parts = {}
+        for k, x in pairs(v) do parts[#parts + 1] = json(tostring(k)) .. ":" .. json(x) end
+        return "{" .. table.concat(parts, ",") .. "}"
+    elseif kind == "string" then
+        return '"' .. v:gsub('[%c"\\]', function(ch) return ("\\u%04x"):format(ch:byte()) end) .. '"'
+    elseif kind == "number" or kind == "boolean" then return tostring(v) end
+    return "null"
+end
+local function dump(name)
+    rects = {}
+    -- Real widths for the tables once their frames are placed.
+    for _, w in ipairs(all) do
+        if w.columns and w.Layout and w:IsVisible() then
+            local rect = rectOf(w)
+            if rect then w:Layout(rect.r - rect.l) end
+        end
+    end
+    rects = {}
+    local out = {}
+    for i, w in ipairs(all) do
+        if w:IsVisible() and w.kind ~= "GameTooltip" then
+            local rect = rectOf(w)
+            local inAH = false
+            local p = w
+            while p do if p == AuctionHouseFrame then inAH = true end; p = p.parent end
+            if rect and inAH then
+                local depth, strata, clip, q = 0, nil, nil, w.parent
+                while q do
+                    depth = depth + 1
+                    strata = strata or q.strata
+                    if not clip and q.template == "WowScrollBoxList" then clip = rectOf(q) end
+                    q = q.parent
+                end
+                strata = w.strata or strata
+                out[#out + 1] = { i = i, kind = w.kind, template = w.template, atlas = w.atlas, file = w.file,
+                    depth = depth, strata = strata, clip = clip, layer = w.layer, selected = w.selected, sized = w.w ~= nil,
+                    text = w.text, font = w.font, color = w.color, textColor = w.textColor, vertex = w.vertex,
+                    justify = w.justify, checked = w.checked, enabled = w.enabled, layout = w.layout,
+                    l = rect.l, r = rect.r, t = rect.t, b = rect.b }
+            end
+        end
+    end
+    return out
+end
+local snapshots = {}
+tabs:SetSelected("MiniQoLBuy")
+buy:Search(A:SearchSpec("Linen"))
+results = { { itemKey = herb, minPrice = 1234, totalQuantity = 341 }, { itemKey = sword, minPrice = 459900, totalQuantity = 2 },
+    { itemKey = ore, minPrice = 2550, totalQuantity = 80 } }
+event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+snapshots.buy = dump()
+rows(buy.results)[1]:Click()
+event(buy, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+type_(buy.qty, "12")
+snapshots.item = dump()
+tabs:SetSelected("MiniQoLSell")
+bag[1] = { itemName = "Herb", stackCount = 4, key = herb, guid = "H1", iconFileID = 11 }
+sell:PaintBags()
+rows(sell.bags)[2]:Click()
+event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+snapshots.sell = dump()
+tabs:SetSelected("MiniQoLCancel")
+event(cancel, "OWNED_AUCTIONS_UPDATED")
+snapshots.cancel = dump()
+A:OpenSettings(AuctionHouseFrame)
+snapshots.settings = dump()
+A.settingsDialogs[AuctionHouseFrame]:Hide()
+tabs:SetSelected("MiniQoLBuy")
+A:OpenFilters(buy)
+snapshots.filters = dump()
+local file = assert(io.open(dumpPath, "w"))
+file:write(json(snapshots))
+file:close()

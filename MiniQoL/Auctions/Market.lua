@@ -7,42 +7,93 @@ local function sameKey(a, b)
     return a and b and a.itemID == b.itemID and a.itemLevel == b.itemLevel
         and a.itemSuffix == b.itemSuffix and a.battlePetSpeciesID == b.battlePetSpeciesID
 end
+A.SameKey = sameKey
 
-function A:Saved()
-    if type(ns.db.auctionSearches) ~= "table" then ns.db.auctionSearches = {} end
-    return ns.db.auctionSearches
-end
-
-local defaults = { mode = "match", fixed = 1, percent = 5, fallback = "vendor", multiplier = 2 }
+---------------------------------------------------------------------------
+-- Settings
+---------------------------------------------------------------------------
+-- mode: how a competing buyout is priced (match, fixed amount below, percent
+-- below). fallback: with no buyout at all, a vendor-price multiple or manual.
+-- duration: 1-3, the game's short, medium and long auction lengths.
+local DEFAULTS = { mode = "match", fixed = 1, percent = 5, fallback = "vendor", multiplier = 2,
+    keepOwn = true, nextItem = true, tooltip = true }
+A.DEFAULTS = DEFAULTS
 
 function A:Pricing()
-    return ns.db.auctionPricing or defaults
+    local rules = ns.db.auctionPricing
+    if type(rules) ~= "table" then rules = {}; ns.db.auctionPricing = rules end
+    if not rules.version then
+        -- The first settings window kept the percentage apart from the choice
+        -- that used it, so a percentage could be saved but never applied.
+        -- One that was changed from the default was meant to be used.
+        if rules.mode == "match" and type(rules.percent) == "number" and rules.percent ~= DEFAULTS.percent then
+            rules.mode = "percent"
+        end
+        rules.version = 2
+    end
+    for key, value in pairs(DEFAULTS) do
+        if rules[key] == nil then rules[key] = value end
+    end
+    if rules.duration ~= 1 and rules.duration ~= 2 and rules.duration ~= 3 then
+        local stock = tonumber(GetCVar and GetCVar("auctionHouseDurationDropdown"))
+        rules.duration = (stock == 1 or stock == 2 or stock == 3) and stock or 2
+    end
+    return rules
+end
+
+function A:Durations()
+    return { AUCTION_DURATION_ONE or "Short", AUCTION_DURATION_TWO or "Medium", AUCTION_DURATION_THREE or "Long" }
+end
+
+function A:Tick()
+    return AH.SupportsCopperValues() and 1 or 100
 end
 
 -- competitor and owned are the cheapest unit buyouts seen for this exact item.
--- Keep the player's price if they already own the cheapest tier.
+-- With keepOwn, a player who already has the cheapest tier keeps that price.
 function A:SuggestedPrice(item, competitor, owned, complete)
     local rules = self:Pricing()
-    local tick = AH.SupportsCopperValues() and 1 or 100
-    if owned and (not competitor or owned <= competitor) then return owned, "Your lowest buyout" end
+    local tick = self:Tick()
+    if rules.keepOwn and owned and (not competitor or owned <= competitor) then
+        return owned, "Matches your own lowest auction"
+    end
     if competitor then
-        if rules.mode == "match" then return competitor, "Lowest buyout" end
-        local price = competitor - rules.fixed
-        if rules.mode == "percent" then price = competitor * (100 - rules.percent) / 100 end
-        return math.max(tick, math.floor(price / tick + 0.0000001) * tick), "Undercut buyout"
+        if rules.mode == "match" then return competitor, "Matches the lowest buyout" end
+        local price, reason
+        if rules.mode == "percent" then
+            price = competitor * (100 - rules.percent) / 100
+            reason = ("%s%% below the lowest buyout"):format(rules.percent)
+        else
+            price = competitor - rules.fixed
+            reason = GetMoneyString(rules.fixed, true) .. " below the lowest buyout"
+        end
+        return math.max(tick, math.floor(price / tick + 0.0000001) * tick), reason
     end
     if not complete then return nil, "Load more listings to check for a buyout." end
-    if rules.fallback ~= "vendor" then return nil, "No buyout. Enter a price." end
+    if rules.fallback ~= "vendor" then return nil, "No buyouts listed. Enter a price." end
     local name, _, _, _, _, _, _, _, _, _, vendor = C_Item.GetItemInfo(item.link or item.key.itemID)
     if not name then return nil, "Waiting for the item's vendor price." end
-    if not vendor or vendor <= 0 then return nil, "No vendor sell price. Enter a price." end
+    if not vendor or vendor <= 0 then return nil, "No vendor price and no buyouts. Enter a price." end
     local price = math.ceil(vendor * rules.multiplier / tick) * tick
-    if price > (MAXIMUM_BID_PRICE or 99999999999) then return nil, "Vendor suggestion exceeds the auction limit." end
-    return math.max(tick, price), ("Vendor price x %g"):format(rules.multiplier)
+    if price > (MAXIMUM_BID_PRICE or 99999999999) then return nil, "The vendor suggestion is over the auction limit." end
+    return math.max(tick, price), ("No buyouts listed: %s x vendor price"):format(rules.multiplier)
 end
 
+---------------------------------------------------------------------------
+-- Bags
+---------------------------------------------------------------------------
+-- The order item classes are listed in, the most often sold first.
+local CLASS_ORDER = { [7] = 1, [0] = 2, [4] = 3, [2] = 4, [3] = 5, [9] = 6, [1] = 7, [5] = 8, [15] = 9, [16] = 10, [17] = 11 }
+
+local function instant(id)
+    if C_Item and C_Item.GetItemInfoInstant then return C_Item.GetItemInfoInstant(id) end
+end
+
+-- One row per auctionable item, its stacks counted together. A row keeps the
+-- first stack's location; posting finds the item again before using it.
 function A:Bags(filter)
-    local rows = {}
+    local rows, byKey = {}, {}
+    filter = (filter or ""):lower()
     for bag = BACKPACK_CONTAINER, Enum.BagIndex.ReagentBag or NUM_BAG_SLOTS do
         for slot = 1, C_Container.GetContainerNumSlots(bag) do
             local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -51,19 +102,29 @@ function A:Bags(filter)
                 if AH.IsSellItemValid(loc, false) then
                     local key = AH.GetItemKeyFromItem(loc)
                     local name = info.itemName or C_Item.GetItemName(loc)
-                    if key and name and name:lower():find(filter:lower(), 1, true) then
-                        rows[#rows + 1] = { name = name, icon = info.iconFileID, link = info.hyperlink,
-                            key = key, count = info.stackCount, loc = loc, guid = C_Item.GetItemGUID(loc),
-                            bag = bag, slot = slot }
+                    if key and name and name:lower():find(filter, 1, true) then
+                        local id = self:KeyString(key)
+                        local row = byKey[id]
+                        if row then
+                            row.count = row.count + (info.stackCount or 1)
+                        else
+                            local _, _, _, _, _, classID = instant(key.itemID)
+                            row = { name = name, icon = info.iconFileID, link = info.hyperlink, key = key, id = id,
+                                count = info.stackCount or 1, quality = info.quality, loc = loc,
+                                guid = C_Item.GetItemGUID(loc), bag = bag, slot = slot, classID = classID or 15 }
+                            byKey[id] = row
+                            rows[#rows + 1] = row
+                        end
                     end
                 end
             end
         end
     end
     table.sort(rows, function(a, b)
+        local x, y = CLASS_ORDER[a.classID] or 50, CLASS_ORDER[b.classID] or 50
+        if x ~= y then return x < y end
         if a.name ~= b.name then return a.name < b.name end
-        if a.bag ~= b.bag then return a.bag < b.bag end
-        return a.slot < b.slot
+        return a.id < b.id
     end)
     return rows
 end
@@ -72,16 +133,47 @@ function A:StillInBag(row)
     if not row or not row.guid or not C_Item.DoesItemExist(row.loc) then return false end
     local info = C_Container.GetContainerItemInfo(row.bag, row.slot)
     return info and not info.isLocked and C_Item.GetItemGUID(row.loc) == row.guid
-        and sameKey(row.key, AH.GetItemKeyFromItem(row.loc)) and AH.IsSellItemValid(row.loc, false)
+        and sameKey(row.key, AH.GetItemKeyFromItem(row.loc)) and AH.IsSellItemValid(row.loc, false) or false
 end
 
+-- Points the row at a stack of the same item when its own stack has moved,
+-- been posted or been used up. False when none is left.
+function A:Resolve(row)
+    if not row then return false end
+    if self:StillInBag(row) then return true end
+    for bag = BACKPACK_CONTAINER, Enum.BagIndex.ReagentBag or NUM_BAG_SLOTS do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and not info.isLocked then
+                local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
+                if AH.IsSellItemValid(loc, false) and sameKey(row.key, AH.GetItemKeyFromItem(loc)) then
+                    row.loc, row.bag, row.slot, row.guid = loc, bag, slot, C_Item.GetItemGUID(loc)
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+function A:PostLimit(item)
+    if not self:Resolve(item) then return 0 end
+    return AH.GetAvailablePostCount(item.loc) or 0
+end
+
+---------------------------------------------------------------------------
+-- Searching
+---------------------------------------------------------------------------
 function A:BrowseRows()
     local rows = {}
     for _, result in ipairs(AH.GetBrowseResults()) do
         local key = result.itemKey
         local info = AH.GetItemKeyInfo(key)
-        rows[#rows + 1] = { key = key, name = info and info.itemName or ("Item #" .. key.itemID),
-            icon = info and info.iconFileID, count = result.totalQuantity, price = result.minPrice }
+        rows[#rows + 1] = { key = key, id = self:KeyString(key),
+            name = info and info.itemName or ("Item #" .. key.itemID), icon = info and info.iconFileID,
+            quality = info and info.quality, commodity = info and info.isCommodity,
+            itemLevel = key.itemLevel and key.itemLevel > 0 and key.itemLevel or nil,
+            count = result.totalQuantity, price = result.minPrice, owned = result.containsOwnerItem }
     end
     return rows
 end
@@ -96,12 +188,13 @@ function A:Listings(key, commodity, maxPrice)
         if r then
             local price = commodity and r.unitPrice or r.buyoutAmount
             -- An item row may represent several identical auctions. Its buyout is for one.
-            local own = r.containsOwnerItem or r.containsAccountItem
+            local own = r.containsOwnerItem or r.containsAccountItem or false
             if not maxPrice or (price and price > 0 and price <= maxPrice) then
                 rows[#rows + 1] = { id = r.auctionID, price = price, bid = r.minBid, bidder = r.bidder,
                     count = r.quantity, own = own, available = commodity and
                         math.max(0, r.quantity - (r.numOwnerItems or 0)) or r.quantity,
-                    seller = table.concat(r.owners or {}, ", "), link = r.itemLink, index = i }
+                    seller = table.concat(r.owners or {}, ", "), link = r.itemLink, index = i,
+                    timeLeft = r.timeLeft, itemLevel = r.itemKey and r.itemKey.itemLevel }
             end
         end
     end
@@ -111,6 +204,23 @@ function A:Listings(key, commodity, maxPrice)
         return a.index < b.index
     end)
     return rows
+end
+
+-- The cheapest buyout from someone else and from the player, among listings.
+function A:Cheapest(listings)
+    local competitor, owned
+    for _, r in ipairs(listings) do
+        if r.price then
+            if r.own then
+                owned = owned or r.price
+                -- A commodity tier can mix the player's stock with others'.
+                if r.available and r.available > 0 and r.available < r.count then competitor = competitor or r.price end
+            else
+                competitor = competitor or r.price
+            end
+        end
+    end
+    return competitor, owned
 end
 
 -- Work out the displayed total across price tiers, including a partially used last tier.
@@ -125,9 +235,15 @@ function A:Quote(listings, quantity)
     end
 end
 
+function A:Available(listings)
+    local n = 0
+    for _, row in ipairs(listings) do n = n + (row.available or 0) end
+    return n
+end
+
 -- Check the listing identity and price again on the click that opens Blizzard's
 -- confirmation. The server supplies the final commodity quote in that dialog.
-function A:Buy(item, commodity, shown, quantity, displayedTotal, maxPrice)
+function A:Buy(item, commodity, shown, quantity, displayedTotal, maxPrice, bid)
     if not item or not AH.IsThrottledMessageSystemReady() then return false end
     local live = self:Listings(item.key, commodity, maxPrice)
     if commodity then
@@ -140,10 +256,10 @@ function A:Buy(item, commodity, shown, quantity, displayedTotal, maxPrice)
     if not shown or not shown.id then return false end
     for _, row in ipairs(live) do
         if row.id == shown.id and not row.own and row.price == shown.price and row.bid == shown.bid then
-            if row.price and row.price > 0 and row.price <= GetMoney() then
+            if not bid and row.price and row.price > 0 and row.price <= GetMoney() then
                 AuctionHouseFrame:StartItemBuyout(row.id, row.price)
                 return true
-            elseif not row.price and row.bid and row.bid > 0 and row.bid <= GetMoney()
+            elseif (bid or not row.price) and row.bid and row.bid > 0 and row.bid <= GetMoney()
                 and row.bidder ~= UnitGUID("player") then
                 AuctionHouseFrame:StartItemBid(row.id, row.bid)
                 return true
@@ -153,13 +269,15 @@ function A:Buy(item, commodity, shown, quantity, displayedTotal, maxPrice)
     return false
 end
 
+---------------------------------------------------------------------------
+-- Posting
+---------------------------------------------------------------------------
 function A:SellTerms(item, quantity, price, duration)
-    if quantity < 1 or price < 1 or not AH.IsThrottledMessageSystemReady() or not self:StillInBag(item) then return end
+    if quantity < 1 or price < 1 or not AH.IsThrottledMessageSystemReady() or not self:Resolve(item) then return end
     local status = AH.GetItemCommodityStatus(item.loc)
     if status == Enum.ItemCommodityStatus.Unknown then return end
     local commodity = status == Enum.ItemCommodityStatus.Commodity
-    -- Gear is posted individually, preserving this exact bag item's modifiers.
-    local limit = commodity and AH.GetAvailablePostCount(item.loc) or 1
+    local limit = AH.GetAvailablePostCount(item.loc) or 0
     if quantity > limit or (not AH.SupportsCopperValues() and price % 100 ~= 0) then return end
     local deposit
     if commodity then deposit = AH.CalculateCommodityDeposit(item.key.itemID, duration, quantity)
@@ -191,6 +309,7 @@ function A:Post(item, quantity, price, duration)
     elseif AH.PostItem(item.loc, duration, quantity, nil, price) then
         cacheConfirmation(AuctionHouseFrame.ItemSellFrame, item.loc, duration, quantity, nil, price)
     end
+    self:RecordPost(item.id or self:KeyString(item.key), price, quantity)
     return true
 end
 
@@ -198,4 +317,37 @@ function A:Matches(item, commodity, eventKey)
     if not item then return false end
     if type(eventKey) == "number" then return commodity and item.key.itemID == eventKey end
     return not commodity and sameKey(item.key, eventKey)
+end
+
+---------------------------------------------------------------------------
+-- Your auctions
+---------------------------------------------------------------------------
+function A:OwnedRows()
+    local rows = {}
+    for i = 1, AH.GetNumOwnedAuctions() do
+        local a = AH.GetOwnedAuctionInfo(i)
+        if a and a.itemKey then
+            local info = AH.GetItemKeyInfo(a.itemKey)
+            local name = info and info.itemName or (a.itemLink and a.itemLink:match("%[(.-)%]")) or ("Item #" .. a.itemKey.itemID)
+            rows[#rows + 1] = { id = a.auctionID, key = a.itemKey, keyID = self:KeyString(a.itemKey), link = a.itemLink,
+                name = name, icon = info and info.iconFileID, quality = info and info.quality,
+                commodity = info and info.isCommodity, sold = a.status == 1, count = a.quantity or 1,
+                price = a.buyoutAmount, bid = a.bidAmount, bidder = a.bidder, timeLeft = a.timeLeftSeconds,
+                band = a.timeLeft, index = i }
+        end
+    end
+    return rows
+end
+
+function A:CanCancel(row)
+    return row ~= nil and not row.sold and not row.cancelling and row.bidder == nil
+        and AH.CanCancelAuction(row.id) and true or false
+end
+
+function A:Cancel(row)
+    if not self:CanCancel(row) then return false end
+    local cost = AH.GetCancelCost and AH.GetCancelCost(row.id) or 0
+    if cost > GetMoney() then return false end
+    AH.CancelAuction(row.id)
+    return true
 end

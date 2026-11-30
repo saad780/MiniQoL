@@ -300,33 +300,45 @@ to Blizzard's game artwork or trademarks. See [COPYRIGHT](COPYRIGHT) and
 
 ## Auction house
 
-At an auctioneer, open **QoL Buy** and enter a name, paste an item link, or
-leave the name empty to browse. **Filters** lets you choose a category,
-subcategory, equipment slot, required level range, exact name, and the filters
-your client offers for usability and rarity. Sort by price, name or level.
-Set **Maximum buyout each** to limit the displayed price tiers and buyouts.
-**Save** remembers the name, filters, price limit and sort together.
-**Saved searches** also opens your Blizzard auction favorites.
+At an auctioneer, three tabs join the game's own. They are built from the
+auction house's own art and controls, so they look like the rest of it.
 
-Select a result to compare listings. For commodities, enter a quantity to see
-the total across price tiers. For gear, select a particular auction. The game
-shows the final price for confirmation.
+**QoL Buy** searches by name or pasted item link, or browses with **Filters**:
+category, subcategory, slot, required level, the most you will pay per item,
+sort order, the client's usability and rarity filters, and exact names.
+**Favorites** searches the items you have starred. Results list each item's
+lowest price and how many are for sale; click a column to sort. Pick a result
+for its listings: a commodity shows its price tiers with a quantity box, **Max**
+and the running total; other items list each auction to buy out or bid on. The
+price is checked again on the click, and the game confirms the final total.
 
-Click **Settings** on either auction tab to choose a selling rule. By default
-**QoL Sell** matches the lowest buyout. You can set a fixed undercut in gold,
-silver and copper or enter a percentage below the lowest competing buyout.
-When your own auction is already cheapest, the suggestion matches it.
-When a complete search finds no buyout, the default is **2× the vendor sell
-price per item**. Change that multiplier or choose manual pricing. An item
-with no vendor sell value needs a manual price.
+On the left, **Lists** holds shopping lists. **Add search** puts the current
+search (with its filters) on the list, **Search list** runs every search on it
+in turn and gathers the results, and right-clicking a search moves, edits or
+removes it. The list menu makes, renames and deletes lists, and copies your
+Auctionator shopping lists across. **Recent** keeps your last twenty searches.
+**Full scan** reads the whole auction house at once (every 15 minutes) and
+records each item's lowest price.
 
-On **QoL Sell**, select a bag item to see the suggested price and its source.
-You can click a listing or type a different price. **Use suggested** restores
-the rule after a manual edit. Select the duration and quantity, review the
-deposit and total, and click **Post auction**. Gear is posted individually.
+**QoL Sell** lists your bags by item type, stacks counted together, with each
+item's last known auction price. Pick one and it fills in the whole stack, your
+default duration, and a price from your rule, saying where the price came
+from. Click a listing under **Current prices** to price against it; **Price
+history** shows the lowest price seen each day, and **Your postings** what you
+posted before. After **Post**, the next item is picked for you; **Skip** moves
+on without posting.
 
-Prices come directly from live auction house searches. The tabs work with
-Auctionator enabled or disabled. Their module switch is under **Auction House**
+**QoL Cancel** lists your auctions with their time left. **Undercut scan**
+checks each item's live price and marks the auctions someone has undercut;
+**Cancel undercut** cancels them one click at a time, as the game requires.
+
+**Settings**, on every tab, chooses the selling rule: match the lowest buyout,
+undercut it by a percentage, or by a fixed amount (typing in a box picks that
+rule). With no buyouts listed, price at a multiple of the vendor price (twice
+by default) or leave it to you. It also sets the default duration, whether to
+keep your price when your own auction is already the cheapest, whether to move
+to the next item after posting, and auction prices in item tooltips (left to
+Auctionator while it is loaded). The module switch is under **Auction House**
 in `/mqol`.
 
 ## Build and validation

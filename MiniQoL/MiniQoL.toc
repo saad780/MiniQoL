@@ -118,9 +118,14 @@ Explorer\PrepPage.lua
 Vendor\LibAHTab\LibStub.lua
 Vendor\LibAHTab\LibAHTab.lua
 Auctions\Market.lua
-Auctions\Options.lua
+Auctions\Data.lua
+Auctions\Widgets.lua
 Auctions\Search.lua
+Auctions\Settings.lua
 Auctions\Tabs.lua
+Auctions\Buy.lua
+Auctions\Sell.lua
+Auctions\Cancel.lua
 Characters.lua
 AltGear.lua
 Mail.lua
