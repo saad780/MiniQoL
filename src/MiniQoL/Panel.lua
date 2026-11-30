@@ -4,7 +4,7 @@ local T = ns.Theme
 -- One window: the header (brand, search), a sidebar of pages grouped the way
 -- the modules are, a fixed page head (icon, title, the module's switch, its
 -- tabs) and a scrolling list of settings under it.
-local WIDTH, HEIGHT, HEADER, SIDEBAR, FOOTER = 900, 580, 48, 196, 44
+local WIDTH, HEIGHT, HEADER, SIDEBAR, FOOTER = 900, 600, 48, 196, 44
 local HEAD_H, TABS_H = 66, 28
 local CONTENT_X = SIDEBAR + 20
 local CONTENT_W, COL_W, COL_GAP, ROW_H = 640, 317, 6, 30
@@ -81,7 +81,7 @@ function ns:CreatePanel()
     UISpecialFrames[#UISpecialFrames + 1] = "MiniQoLPanel"
 
     -- Brand
-    local brand = T:Icon(panel, 26, "Interface\\Icons\\INV_Misc_Gear_01")
+    local brand = T:Icon(panel, 26, ns.logo)
     brand:SetPoint("TOPLEFT", 14, -11)
     local title = T:Text(panel, "Mini QoL", "GameFontNormalLarge", nil, T.GOLD)
     title:SetPoint("TOPLEFT", 48, -11)
@@ -162,6 +162,8 @@ function ns:CreatePanel()
     end)
 
     panel:SetScript("OnShow", function() ns:Render() end)
+    -- The Quick Bar lights the button for the page on show.
+    panel:SetScript("OnHide", function() if ns.QuickBar then ns.QuickBar:Paint() end end)
     panel:Hide()
 end
 
@@ -221,19 +223,31 @@ function ns:CreateSidebar()
     end
     place(self:Page("home"))
     for _, group in ipairs(self.groups) do
-        local header = T:Text(panel, group:upper(), "GameFontDisableSmall", SIDEBAR - 30, T.FAINT)
-        header:SetPoint("TOPLEFT", 19, -(y + 9))
-        y = y + 25
-        for _, module in ipairs(self.modules) do
-            if module.group == group then place(module) end
+        if group ~= self.footGroup then
+            local header = T:Text(panel, group:upper(), "GameFontDisableSmall", SIDEBAR - 30, T.FAINT)
+            header:SetPoint("TOPLEFT", 19, -(y + 9))
+            y = y + 25
+            for _, module in ipairs(self.modules) do
+                if module.group == group then place(module) end
+            end
         end
     end
-    -- Settings sits at the foot, apart from the modules.
-    local settings = NavItem(panel, self:Page("settings"))
-    settings:SetPoint("BOTTOMLEFT", 8, FOOTER + 8)
-    self.tabs.settings = settings
+    -- The foot, apart from the modules: Settings, and above it Mini QoL's
+    -- own module (the Quick Bar).
+    local bottom = FOOTER + 8
+    local function stack(page)
+        local item = NavItem(panel, page)
+        item:SetPoint("BOTTOMLEFT", 8, bottom)
+        self.tabs[page.id] = item
+        bottom = bottom + NAV_H + 1
+    end
+    stack(self:Page("settings"))
+    for index = #self.modules, 1, -1 do
+        local module = self.modules[index]
+        if module.group == self.footGroup then stack(module) end
+    end
     local rule = T:Rule(panel)
-    rule:SetPoint("BOTTOMLEFT", 12, FOOTER + 8 + NAV_H + 6)
+    rule:SetPoint("BOTTOMLEFT", 12, bottom + 5)
     rule:SetWidth(SIDEBAR - 24)
 end
 
@@ -1062,6 +1076,7 @@ function ns:Render()
         self.footer:SetText(on .. " of " .. #self.modules .. " modules on   \194\183   /mqol <module> opens its page")
     end
     self.reload:SetPrimary(waiting ~= nil)
+    if self.QuickBar then self.QuickBar:Paint() end
 end
 
 ---------------------------------------------------------------------------
@@ -1119,7 +1134,7 @@ function ns:RegisterSettings()
 
     local card = CreateFrame("Frame", nil, panel, "BackdropTemplate")
     card:SetPoint("TOPLEFT", 20, -76)
-    card:SetSize(460, 136)
+    card:SetSize(460, 152)
     T:Chrome(card, T.BG_CARD, T.BORDER)
     local button = T:Button(card, "Open Mini QoL", 170, 26, function()
         if SettingsPanel and HideUIPanel then HideUIPanel(SettingsPanel) end
@@ -1138,9 +1153,9 @@ function ns:RegisterSettings()
     local list = T:Text(card, table.concat(lines, "\n"), "GameFontHighlightSmall", 428, T.MUTED)
     list:SetPoint("TOPLEFT", 16, -54)
     list:SetSpacing(3)
-    local hint = T:Text(card, "Also /mqol, or the gear button beside the minimap.",
+    local hint = T:Text(card, "Also /mqol, the Quick Bar, or the Mini QoL button beside the minimap.",
         "GameFontDisableSmall", 428, T.FAINT)
-    hint:SetPoint("TOPLEFT", 16, -110)
+    hint:SetPoint("TOPLEFT", 16, -126)
 
     local category = Settings.RegisterCanvasLayoutCategory(panel, "Mini QoL")
     Settings.RegisterAddOnCategory(category)

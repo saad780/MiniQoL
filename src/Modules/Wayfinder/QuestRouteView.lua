@@ -78,7 +78,7 @@ end
 local function Tooltip(pin)
     if not pin.group then return end
     GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
-    GameTooltip:SetText("Location Prep", 1, 0.84, 0.43)
+    GameTooltip:SetText("Zone planner", 1, 0.84, 0.43)
     for _, member in ipairs(pin.group.members) do
         local task = member.task
         local action = task.kind == "pickup" and "Pick up" or task.kind == "turnin" and "Turn in" or "Objective"

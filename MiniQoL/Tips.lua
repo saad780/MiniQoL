@@ -27,7 +27,10 @@ end
 -- at a later login.
 Tips.LIST = {
     { id = "panel", text = "Every setting is in one place: " .. KEY .. "/mqol" .. OFF
-        .. " or the gear button by the minimap. Its search box finds a setting by any word in it." },
+        .. " or the Mini QoL button by the minimap. Its search box finds a setting by any word in it." },
+    { id = "quickBar", when = function() return ns.db.quickbar and ns.db.quickbar.enabled == true end,
+        text = "The Quick Bar at the top of your screen opens Mini QoL, Target Finder, the Zone planner,"
+        .. " World search and Nearby upgrades. Drag it anywhere; " .. KEY .. "/mqol bar" .. OFF .. " hides it." },
     { id = "waypoint", when = Wayfinder, text = KEY .. "Middle-click" .. OFF
         .. " the world map, or any icon on it, to set a waypoint; an arrow then points the way. "
         .. KEY .. "/way 42 65" .. OFF .. " works too, and so do the coordinates guides paste into chat." },

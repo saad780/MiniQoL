@@ -6,7 +6,7 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | Group | Module | What it does |
 | --- | --- | --- |
 | World | **Maps** | World map that zooms into minimap detail, service icons, waypoints, walking and zone quest routes |
-| World | **Explore** | Nearby gear upgrades, a search of the world's NPCs, quests and places, and Location Prep trip planning |
+| World | **Explore** | Nearby gear upgrades, a search of the world's NPCs, quests and places, and a Zone planner for your quests |
 | World | **Dialogue** | Number keys for NPC options and quest rewards, Space to accept or complete |
 | World | **Experience** | XP and reputation gains in chat, kills and time to level, floating text |
 | World | **Fishing** | Louder splash, one-key casting, lures, an outfit swap and a catch log |
@@ -16,22 +16,31 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | Bags & mail | **Vendor** | Sells junk and marked items at any vendor |
 | Bags & mail | **Mail** | Says who new mail is from, and lists your alts and contacts beside Send Mail |
 | Bags & mail | **Alt Mail** | Mark bag stacks for an alt with a key press, then mail them in one go |
+| Mini QoL | **Quick Bar** | A bar of buttons you place on screen for Mini QoL, Target Finder, the Zone planner, World search and Nearby upgrades |
 
 Maps, Gear, Vendor and Experience were the standalone addons Wayfinder, Gearwise,
 Peddler and XP Counter. Their saved settings carry over unchanged.
 
-Open `/mqol` or click the minimap gear. The **Overview** lists every module with
+Open `/mqol` or click the Mini QoL button by the minimap. The **Overview** lists every module with
 an on/off switch; click one for its settings. Each module page has its switch at
 the top right, and the bigger ones (Maps, Explore, Gear, Fishing, Regen) split
 into tabs. Search, at the top, finds any setting or module from anywhere, even
 by a module's old name. `/mqol maps`, `/mqol alt mail` and so on open a module's
-page directly; `/mqol nearby`, `/mqol find` and `/mqol prep` open Explore's tools.
-Dialogue, Alt Gear and Regen switch on and off at once; the other
+page directly; `/mqol nearby`, `/mqol find` and `/mqol planner` open Explore's tools.
+Dialogue, Alt Gear, Regen and the Quick Bar switch on and off at once; the other
 modules start or stop when you reload, and the panel says when one is waiting.
 The game's AddOns list holds a single **Mini QoL** entry whose only job is to
 open the panel. Other addons keep their own settings and minimap icons.
 
-Open **Explore → Location Prep** or enter `/mqol prep Stonetalon Mountains`
+The **Quick Bar** sits at the top of the screen with buttons for Mini QoL
+(right-click it for the bar's settings), Target Finder, the Zone planner, World
+search and Nearby upgrades, plus Alt Mail if you tick it. Drag it anywhere by
+any button. Its page in `/mqol` chooses the buttons, a row or a column, their
+size and spacing, the backing, fading until you point at it, hiding in combat
+and locking it in place. A button steps aside while its module is off, and
+`/mqol bar` hides or shows the whole bar.
+
+Open **Explore → Zone planner** or enter `/mqol planner Stonetalon Mountains`
 to plan a zone with Questie and QuestieDB for Forever enabled. The first
 stops show what to pick up or finish before traveling. The itinerary groups
 nearby objectives and turn-ins, puts prerequisites before their follow-ups,
@@ -41,7 +50,7 @@ Quests with missing locations or unmet requirements appear under **To check**.
 **Shared sources** lists incidental work, such as cloth that also drops in
 other zones. Coverage follows your installed quest data.
 
-Choose **Route this zone** in Location Prep to put numbered stops on the world
+Choose **Route this zone** in the Zone planner to put numbered stops on the world
 map, minimap and Shift+M zone map when you arrive. **Live route** lists the
 same stops. For the zone you're already in, use `/mqol route`. The route
 starts at your character, groups work in creature camps, and schedules

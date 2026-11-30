@@ -5,7 +5,7 @@
 ## Version: 1.3.0
 ## X-License: GPL-3.0-only
 ## SavedVariables: MiniQoLDB
-## IconTexture: Interface\Icons\INV_Misc_Gear_01
+## IconTexture: Interface\AddOns\MiniQoL\Media\Logo
 ## OptionalDeps: Baganator, Bagnon, Questie, OpenMap
 
 Core.lua

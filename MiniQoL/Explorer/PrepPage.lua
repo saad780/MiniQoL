@@ -114,7 +114,7 @@ local function run(work)
         local ok, err = coroutine.resume(work.thread)
         if not ok then
             work.error, work.thread = true, nil
-            ns:Print("Location Prep could not read the quest data. " .. tostring(err))
+            ns:Print("The zone planner could not read the quest data. " .. tostring(err))
         elseif coroutine.status(work.thread) ~= "dead" then
             run(work)
             return

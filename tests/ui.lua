@@ -111,6 +111,7 @@ for _, file in ipairs({ "Core", "Search", "Upgrades", "Page", "PrepData", "PrepR
     assert(loadfile(root .. "/Explorer/" .. file .. ".lua"))("MiniQoL", ns)
 end
 assert(loadfile(root .. "/Integrations.lua"))("MiniQoL", ns)
+assert(loadfile(root .. "/QuickBar.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Panel.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Minimap.lua"))("MiniQoL", ns)
 ns:CreateMinimapButton()
@@ -122,7 +123,7 @@ assert(ns.panel:GetWidth() == L.WIDTH and ns.panel:GetHeight() == L.HEIGHT, "pan
 for _, page in ipairs(ns.pages) do ns:ShowPage(page.id); assert(ns.db.page == page.id) end
 
 -- Every module has a page, a sidebar entry and a card on the Overview.
-assert(#ns.modules == 11, "eleven modules")
+assert(#ns.modules == 12, "twelve modules")
 ns:ShowPage("home")
 for _, module in ipairs(ns.modules) do
     assert(ns:Page(module.id) == module, module.id .. " has a page")
@@ -230,6 +231,85 @@ assert(ns.db.modules.Mail == true and ns:ModuleState(mail) == "on" and not waiti
 assert(ns:ModuleState(ns:Module("explore")) == "on", "Explore runs once its files load")
 -- A bundled module missing from this build cannot be switched.
 assert(ns.rows["card.maps"].switch.enabled == false, "no switch for a module that is not there")
+
+-- The Quick Bar: Mini QoL's own module, kept at the sidebar's foot by Settings.
+local function featureById(id)
+    for _, feature in ipairs(ns.features) do if feature.id == id then return feature end end
+end
+local function setTo(id, value) assert(ns:Write(featureById("quickbar." .. id), value), id) end
+local bar = ns.QuickBar
+assert(ns.tabs.quickbar.point[1] == "BOTTOMLEFT" and ns.tabs.quickbar.point[3] == ns.tabs.settings.point[3] + 27,
+    "the Quick Bar sits at the sidebar's foot, just above Settings")
+ns:ShowPage("home")
+assert(ns.rows["section.group.Mini QoL"].label:GetText() == "MINI QOL" and ns.rows["card.quickbar"]:IsShown(),
+    "and has its card on the Overview")
+bar:Start()
+local barFrame, widgets = bar.frame, bar.widgets
+assert(barFrame:IsShown() and barFrame.point[1] == "TOP", "it shows once started, at the top of the screen")
+-- Maps is not running here, so Target Finder steps aside; Alt Mail starts unticked.
+for _, id in ipairs({ "settings", "planner", "search", "nearby" }) do assert(widgets[id]:IsShown(), id .. " shows") end
+assert(not widgets.target:IsShown() and not widgets.altmail:IsShown(), "buttons for modules that are off step aside")
+assert(barFrame.width == 4 * 28 + 3 * 4 + 2 * 4 and barFrame.height == 28 + 2 * 4, "four buttons in a row")
+assert(widgets.nearby.point[2] == 4 + 3 * 32 and widgets.nearby.point[3] == -4, "laid out left to right")
+-- A tool's button opens its page, and a second click closes the panel.
+ns.panel:Hide()
+widgets.planner.scripts.OnClick(widgets.planner, "LeftButton")
+assert(ns:Showing("prep") and ns.db.tabs.explore == 3, "Zone planner opens Explore's third tab")
+assert(ns.tabButtons[3].label:GetText() == "Zone planner", "under its new name")
+widgets.planner.scripts.OnClick(widgets.planner, "LeftButton")
+assert(not ns.panel:IsShown(), "a second click closes it")
+widgets.settings.scripts.OnClick(widgets.settings, "LeftButton")
+assert(ns.panel:IsShown(), "the logo opens Mini QoL")
+widgets.settings.scripts.OnClick(widgets.settings, "RightButton")
+assert(ns.db.page == "quickbar" and ns.panel:IsShown(), "and right-clicked, the Quick Bar's own page")
+-- A drag moves the bar and is not also a click.
+local search = widgets.search
+search.scripts.OnMouseDown(search)
+search.scripts.OnDragStart(search)
+search.scripts.OnDragStop(search)
+search.scripts.OnClick(search, "LeftButton")
+assert(ns.db.page == "quickbar", "dragging a button does not press it")
+assert(ns.db.quickbar.point[1] == "CENTER", "the bar remembers where it was dropped")
+-- Its page: which buttons, the look, when it shows, and where.
+local targetRow = ns.rows["feature.quickbar.button.target"]
+assert(targetRow:IsShown() and targetRow.check.enabled == false, "Target Finder's row is greyed while Maps is off")
+targetRow.scripts.OnEnter(targetRow)
+assert(tip and tip:find("Switch Maps on", 1, true), "and says why")
+local searchCheck = ns.rows["feature.quickbar.button.search"].check
+searchCheck.scripts.OnClick(searchCheck)
+assert(not widgets.search:IsShown() and barFrame.width == 3 * 28 + 2 * 4 + 2 * 4, "unticking a button takes it off")
+setTo("orientation", "vertical")
+assert(barFrame.width == 28 + 2 * 4 and barFrame.height == 3 * 28 + 2 * 4 + 2 * 4, "the buttons can stack down")
+setTo("backdrop", false)
+assert(barFrame.height == 3 * 28 + 2 * 4, "without the backing the bar is just its buttons")
+setTo("size", 36)
+assert(widgets.settings.width == 36 and widgets.nearby.art.width == 22, "buttons and their glyphs grow together")
+local moved = false
+barFrame.StartMoving = function() moved = true end
+setTo("locked", true)
+widgets.planner.scripts.OnDragStart(widgets.planner)
+assert(not moved, "a locked bar stays put")
+setTo("locked", false)
+widgets.planner.scripts.OnDragStart(widgets.planner)
+assert(moved, "an unlocked one moves")
+assert(ns:Run(featureById("quickbar.reset")) and barFrame.point[1] == "TOP" and ns.db.quickbar.point == nil,
+    "Reset puts it back at the top")
+bar.inCombat = true
+setTo("combat", true)
+assert(not barFrame:IsShown(), "it can step aside in combat")
+bar.inCombat = false
+bar:Apply()
+assert(barFrame:IsShown(), "and comes back after")
+-- The switch in the page head, and /mqol bar, turn it off and on.
+ns:ShowPage("quickbar")
+assert(ns.headSwitch:IsShown() and ns.headSwitch:GetChecked(), "the head shows the Quick Bar on")
+ns.headSwitch.scripts.OnClick(ns.headSwitch)
+assert(ns.db.quickbar.enabled == false and not barFrame:IsShown(), "switching it off hides the bar at once")
+assert(ns.rows["feature.quickbar.fade"].check.enabled == false, "and greys out its settings")
+SlashCmdList.MINIQOL("bar")
+assert(ns.db.quickbar.enabled == true and barFrame:IsShown(), "/mqol bar brings it back")
+for key, value in pairs({ orientation = "horizontal", backdrop = true, size = 28, combat = false }) do setTo(key, value) end
+setTo("button.search", true)
 
 -- A summary row spans the page with its label worked out at repaint, and
 -- labels stop short of their buttons instead of running underneath.

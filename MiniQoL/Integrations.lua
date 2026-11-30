@@ -160,7 +160,7 @@ wayfinder("arrowTime", "Waypoints", "Show the time to get there",
 wayfinderSlider("arrowScale", "Waypoints", "Arrow size", nil, 0.5, 2, 0.1, Percent)
 
 wayfinder("questRoute", "Zone quest route", "Show my zone quest route",
-    "Number the stops for your current quests on the world map, zone map and minimap. Location Prep can also start a route when you arrive at a destination.")
+    "Number the stops for your current quests on the world map, zone map and minimap. Explore's Zone planner can also start a route when you arrive at a destination.")
 wayfinder("questRouteTurnins", "Zone quest route", "Include turn-ins")
 wayfinder("questRoutePickups", "Zone quest route", "Include worthwhile quest pickups")
 wayfinderSlider("questRouteWorth", "Zone quest route", "Detour per new quest",
@@ -537,7 +537,7 @@ feature({ id = "altmail.howto", page = "altmail", group = "Mail groups", kind = 
 checkbox("miniqol.icon", "settings", "Panel", "Show minimap button", nil,
     function() return not ns.db.minimap.hide end,
     function(value) ns.db.minimap.hide = not value; ns:UpdateMinimapButton() end,
-    "The gear button beside the minimap opens this panel. Use /mqol icon to bring it back.")
+    "The Mini QoL button beside the minimap opens this panel. Use /mqol icon to bring it back.")
 checkbox("miniqol.tips", "settings", "Panel", "A tip in chat when you log in", nil,
     function() return ns.db.tips ~= false end,
     function(value) ns.db.tips = value and true or false end,

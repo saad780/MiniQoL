@@ -413,7 +413,7 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
         credits.append("\n## Local World Search and Nearby Upgrades data\n\n"
                        "Imported from the installed Outrider data packs for personal use. "
                        "See each folder in `Explorer/PrivateData` for the original sources and notices.\n")
-    entries += ["Characters.lua", "AltGear.lua", "Mail.lua", "Regen.lua", "Dialogue.lua", "Integrations.lua", "Panel.lua", "Minimap.lua"]
+    entries += ["Characters.lua", "AltGear.lua", "Mail.lua", "Regen.lua", "Dialogue.lua", "Integrations.lua", "QuickBar.lua", "Panel.lua", "Minimap.lua"]
     entries += ["AltMail\\Categories.lua", "AltMail\\Mail.lua", "AltMail\\Panel.lua", "AltMail\\Backpack.lua"]
     saved, per_char = {"MiniQoLDB"}, set(ALT_MAIL_SAVED)
     for m in modules.values():
@@ -430,7 +430,7 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
     shell_version = shell_metadata["Version"]
     toc_text = ("## Interface: 16001\n## Title: Mini QoL\n## Author: saad780 and credited module authors\n"
                 f"## Version: {shell_version}\n## X-License: GPL-3.0-only\n## Notes: Standalone consolidation for WoW Forever.\n"
-                "## LoadSavedVariablesFirst: 1\n## IconTexture: Interface\\Icons\\INV_Misc_Gear_01\n"
+                "## LoadSavedVariablesFirst: 1\n## IconTexture: Interface\\AddOns\\MiniQoL\\Media\\Logo\n"
                 + dependency_line
                 + "## SavedVariables: " + ", ".join(sorted(saved)) + "\n"
                 "## SavedVariablesPerCharacter: " + ", ".join(sorted(per_char)) + "\n\n" + "\n".join(entries) + "\n")

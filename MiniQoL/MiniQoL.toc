@@ -5,7 +5,7 @@
 ## X-License: GPL-3.0-only
 ## Notes: Standalone consolidation for WoW Forever.
 ## LoadSavedVariablesFirst: 1
-## IconTexture: Interface\Icons\INV_Misc_Gear_01
+## IconTexture: Interface\AddOns\MiniQoL\Media\Logo
 ## OptionalDeps: Baganator, Bagnon, OpenMap, Questie
 ## SavedVariables: IconPlacement, MiniQoLDB, ModifierKey, SellLimit, SilenceSaleSummary, Silent, WayfinderDB, XPCounterDB
 ## SavedVariablesPerCharacter: AutoSellBlueItems, AutoSellGreenItems, AutoSellGreyItems, AutoSellPurpleItems, AutoSellUnwantedItems, AutoSellWhiteItems, BaganatorAltMailGroups, BaganatorAltMailRoutes, GearwiseDB, ItemsToSell, SoulboundOnly, UnmarkedItems
@@ -120,6 +120,7 @@ Mail.lua
 Regen.lua
 Dialogue.lua
 Integrations.lua
+QuickBar.lua
 Panel.lua
 Minimap.lua
 AltMail\Categories.lua

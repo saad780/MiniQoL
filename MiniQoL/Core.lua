@@ -3,6 +3,9 @@ MiniQoL = ns
 ns.name = ADDON_NAME
 ns.version = C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version") or "dev"
 ns.features = {}
+-- Mini QoL's own art: the logo and the Quick Bar's glyphs.
+ns.media = "Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\"
+ns.logo = ns.media .. "Logo"
 
 ---------------------------------------------------------------------------
 -- Modules
@@ -14,7 +17,9 @@ ns.features = {}
 --   key      a built-in started at login only while switched on (reload)
 -- Internal names (Wayfinder, Gearwise...) stay as they were, so saved
 -- settings and module switches carry over untouched.
-ns.groups = { "World", "Character", "Bags & mail" }
+-- The last group is Mini QoL's own: the sidebar keeps it at the foot, by Settings.
+ns.groups = { "World", "Character", "Bags & mail", "Mini QoL" }
+ns.footGroup = "Mini QoL"
 ns.modules = {
     { id = "maps", label = "Maps", group = "World", runtime = "Wayfinder",
       icon = "Interface\\Icons\\INV_Misc_Map_01",
@@ -29,15 +34,15 @@ ns.modules = {
       } },
     { id = "explore", label = "Explore", group = "World", key = "Explorer",
       icon = "Interface\\Icons\\INV_Misc_Spyglass_03",
-      summary = "Nearby upgrades, world search, trip planning",
-      description = "Gear upgrades from vendors, quests and drops around you, a search of the world's NPCs, quests, items and places, and quest planning for a trip.",
+      summary = "Nearby upgrades, world search, zone planner",
+      description = "Gear upgrades from vendors, quests and drops around you, a search of the world's NPCs, quests, items and places, and a planner for the quests in a zone.",
       -- Its files load straight away when switched on, rather than at login.
       running = function() return ns.Explorer ~= nil and ns.Explorer.loaded == true end,
       -- Tools rather than settings: each tab draws itself.
       tabs = {
           { id = "nearby", label = "Nearby upgrades", render = function(y) return ns.Explorer:RenderNearby(y) end },
           { id = "worldsearch", label = "World search", render = function(y) return ns.Explorer:RenderSearch(y) end },
-          { id = "prep", label = "Location Prep", render = function(y) return ns.Explorer.Prep:Render(y) end },
+          { id = "prep", label = "Zone planner", render = function(y) return ns.Explorer.Prep:Render(y) end },
       } },
     { id = "dialogue", label = "Dialogue", group = "World", switch = "dialogue.enabled",
       icon = "Interface\\Icons\\INV_Scroll_03",
@@ -97,10 +102,15 @@ ns.modules = {
       description = "Mark stacks in your bags for one of two alts with a key press, then send them at the next mailbox, by hand or automatically.",
       -- Its files load straight away when switched on, rather than at login.
       running = function() return ns.AltMail ~= nil and ns.AltMail.loaded == true end },
+    { id = "quickbar", label = "Quick Bar", group = "Mini QoL", switch = "quickbar.enabled",
+      icon = ns.media .. "QuickBar",
+      summary = "Buttons on your screen for Mini QoL's tools",
+      description = "A small bar you place anywhere on screen, with buttons for Mini QoL, Target Finder, the Zone planner, World search and Nearby upgrades.",
+      start = function() if ns.QuickBar then ns.QuickBar:Start() end end },
 }
 
 -- The panel's pages: the overview, one per module, and the panel's own.
-ns.pages = { { id = "home", label = "Overview", icon = "Interface\\Icons\\INV_Misc_Gear_01",
+ns.pages = { { id = "home", label = "Overview", icon = ns.logo,
     description = "Every module at a glance. Switch any of them on or off, or click one for its settings." } }
 for _, module in ipairs(ns.modules) do ns.pages[#ns.pages + 1] = module end
 ns.pages[#ns.pages + 1] = { id = "settings", label = "Settings", icon = "Interface\\Icons\\INV_Misc_Wrench_01",
@@ -423,10 +433,16 @@ SlashCmdList.MINIQOL = function(input)
         else
             ns:Print("Switch Maps on to use the zone quest route.")
         end
-    elseif (command == "prep" or command == "find" or command == "nearby")
+    elseif command == "bar" and rest == "" then
+        local module = ns:Module("quickbar")
+        if ns:SetModule(module, not ns:ModuleWanted(module)) then
+            ns:Print(ns:ModuleWanted(module) and "Quick Bar on. /mqol bar hides it again."
+                or "Quick Bar off. /mqol bar brings it back.")
+        end
+    elseif (command == "prep" or command == "plan" or command == "planner" or command == "find" or command == "nearby")
         and not (ns.Explorer and ns.Explorer.loaded) then
         ns:Print("Switch Explore on to use that. /mqol explore opens its page.")
-    elseif command == "prep" then
+    elseif command == "prep" or command == "plan" or command == "planner" then
         ns.Explorer.Prep:Open(rest)
     elseif command == "find" then
         ns.Explorer:OpenSearch(rest)

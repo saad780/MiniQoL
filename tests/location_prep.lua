@@ -99,4 +99,4 @@ assert(steps["12.1"] == nil, "unavailable after abandonment when Questie still b
 records[13].any, records[14].any = {14}, {13}
 steps, pending = plan()
 assert(not steps["13.1"] and pending[13] and pending[14])
-print("Location Prep: incoming pickups, outside prerequisites, optional sources, breadcrumbs, local chains, return trips and character progress passed")
+print("Zone planner: incoming pickups, outside prerequisites, optional sources, breadcrumbs, local chains, return trips and character progress passed")

@@ -78,7 +78,7 @@ local function arrow(focus)
     local active = ns.Navigation:GetWaypoint()
     local label = t.kind == "objective" and t.label ~= t.quest and (t.quest .. " · " .. t.label) or t.label
     local rec = ns.Navigation:PlaceSourceWaypoint(SOURCE, v.cont, p.x, p.y, label, v.mapID,
-        { kept = true, focus = focus and not (active and active.source == "corpse"), note = "Location Prep quest route" })
+        { kept = true, focus = focus and not (active and active.source == "corpse"), note = "Zone planner quest route" })
     rec.routeKey, rec.questID = t.key, t.questID
     rec.area = setting("Outline") and p.area or nil
 end
