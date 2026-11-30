@@ -2,11 +2,13 @@
 
     python tools/draw_dialogue_media.py
 
-Parchment.tga  256x256, 32-bit: warm paper with soft mottling, fine grain, a few
+Parchment.tga  256x256, 32-bit: warm tan paper with soft mottling, fine grain, a few
                fibres and darker, slightly burnt edges. Stretched over the
                window's body, so it is drawn smooth rather than tiled.
 Divider.tga    256x32, 32-bit white with alpha: a rule that fades out at both
                ends with a small diamond in the middle. Tinted in game.
+Check.tga      32x32, 32-bit white with alpha: a check mark for the chosen
+               quest reward. Tinted in game.
 
 Seeded, so running it again draws the same files.
 """
@@ -81,11 +83,12 @@ def parchment(size=256, seed=7):
         - 0.07 * clouds
         + 0.022 * grain
         - 0.05 * fibres
-        - 0.30 * burn
+        - 0.36 * burn
     )
-    # Warm paper, shading toward umber where it darkens.
-    paper = np.array([0.95, 0.85, 0.64])
-    umber = np.array([0.58, 0.37, 0.16])
+    # Warm tan paper, about the game's own quest parchment (a paler cream
+    # read as white), shading toward umber where it darkens.
+    paper = np.array([0.97, 0.76, 0.48])
+    umber = np.array([0.52, 0.29, 0.10])
     mix = np.clip(1 - light, 0, 1)[..., None]
     colour = paper * (1 - mix * 0.9) + umber * mix * 0.9 * 0.55
     colour = colour * np.clip(light, 0, 1.05)[..., None] ** 0.35
@@ -119,11 +122,27 @@ def divider(width=256, height=32):
     return rgba
 
 
+def check(size=32, width=2.6):
+    """A check mark: two strokes of even width with soft edges."""
+    yy, xx = np.mgrid[0:size, 0:size].astype(float) + 0.5
+    points = [(7.5, 16.5), (13.5, 22.5), (25.0, 9.5)]
+    dist = np.full((size, size), 1e9)
+    for (x1, y1), (x2, y2) in zip(points, points[1:]):
+        dx, dy = x2 - x1, y2 - y1
+        t = np.clip(((xx - x1) * dx + (yy - y1) * dy) / (dx * dx + dy * dy), 0, 1)
+        dist = np.minimum(dist, np.hypot(xx - (x1 + t * dx), yy - (y1 + t * dy)))
+    rgba = np.zeros((size, size, 4))
+    rgba[..., :3] = 255
+    rgba[..., 3] = np.clip(width + 0.5 - dist, 0, 1) * 255
+    return rgba
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     write_tga(OUT / "Parchment.tga", parchment())
     write_tga(OUT / "Divider.tga", divider())
-    for name in ("Parchment.tga", "Divider.tga"):
+    write_tga(OUT / "Check.tga", check())
+    for name in ("Parchment.tga", "Divider.tga", "Check.tga"):
         print(OUT / name, (OUT / name).stat().st_size, "bytes")
 
 

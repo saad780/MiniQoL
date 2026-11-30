@@ -279,6 +279,8 @@ local rows = W.pools.row.items
 equal(rows[1].text.text, "Wolves at the Door")
 equal(rows[1].chip.text.text, "1", "rows carry their key")
 equal(rows[1].tag.text, 6, "quest level shown")
+equal(rows[1].badge:IsShown(), true, "on a dark badge on parchment, in the game's colour")
+equal(rows[2].badge:IsShown(), false, "no badge without a level")
 equal(rows[3].text.text, "Make this inn your home.", "options sorted by the game's order")
 equal(rows[4].icon.texture, 132060, "option icon")
 press("1"); equal(last("SelectAvailableGossipQuest")[1], 101)
@@ -315,6 +317,7 @@ fire("GOSSIP_CLOSED"); flush()
 gossip.options = { { name = "Anything else?", orderIndex = 0 } }
 gossip.available = { { title = "The Lost Ring", questID = 77 } }
 quest.choices = { { name = "Ring of Hope", id = 9001, count = 1, quality = 2 }, { name = "Band of Will", id = 9002, count = 1, quality = 3 } }
+ITEM_QUALITY_COLORS = { [2] = { r = 0.12, g = 1, b = 0 }, [3] = { r = 0, g = 0.44, b = 0.87 } }
 quest.rewards = { { name = "Healing Potion", id = 118, count = 5, quality = 1 } }
 quest.money, quest.xp, quest.group = 250, 1450, 3
 fire("GOSSIP_SHOW", "")
@@ -391,10 +394,34 @@ local cell1, cell2 = W.grids.choice.cells[1], W.grids.choice.cells[2]
 equal(cell2.chip.text.text, "2", "choices carry keys")
 equal(tracked[cell1], "quest", "Gearwise sees the reward cells")
 equal(cell1.type, "choice"); equal(cell1:GetID(), 1); equal(cell1.objectType, "item"); equal(cell1.questOffer, true)
+-- Quality colours are made for dark windows: on parchment they turn to ink
+-- of the same hue, dark enough to read (the bright green did not).
+local green, blue = cell1.Name.color, cell2.Name.color
+assert(W.Luminance(green) <= W:Look().ink + 0.001 and green[2] > green[1] * 4 and green[2] > 0.25,
+    "uncommon reads as a deep green: " .. table.concat(green, ", "))
+assert(W.Luminance(blue) <= W:Look().ink + 0.001 and blue[3] > blue[2] and blue[3] > 0.4, "rare as a deep blue")
+equal(W.grids.reward.cells[1].Name.color[1], W:Look().text[1], "common items in the page's ink")
 equal(tracked[W.grids.reward.cells[1]], "quest")
 assert(count("GearwiseSchedule") > 0, "Gearwise asked to look again")
+equal(cell1.mark:IsShown(), false, "nothing checked before a choice")
 press("2")
 equal(W.choice, 2, "digit selects a choice")
+-- The choice turns into a dark card with a check, its name in the game's own
+-- colour; a tint of the paper was too close to the mouse-over to tell apart.
+local look = W:Look()
+equal(cell2.mark:IsShown(), true, "the chosen reward is checked")
+equal(cell1.mark:IsShown(), false, "and only that one")
+equal(cell2.bg.color[1], look.selected[1], "on a dark card")
+assert(W.Luminance(look.selected) < 0.02, "the chosen card is dark")
+assert(W.Luminance(cell2.Name.color) > 0.1 and cell2.Name.color[3] > 0.8, "its name in the game's bright blue")
+assert(W.Luminance(cell1.Name.color) <= look.ink + 0.001, "the others keep the ink")
+cell1.IsMouseOver = function() return true end
+cell1:Paint()
+equal(cell1.mark:IsShown(), false, "the mouse-over is not a check")
+assert(cell1.bg.color[1] ~= look.selected[1] and cell1.edge[1].color[1] ~= look.selectedEdge[1],
+    "and does not look like the choice")
+cell1.IsMouseOver = nil
+cell1:Paint()
 equal(count("GetQuestReward"), 0, "choosing does not hand in")
 equal(W.frame.primary:IsEnabled(), true)
 cell1:Click("LeftButton"); equal(W.choice, 1, "clicking selects too")

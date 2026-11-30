@@ -48,20 +48,31 @@ local QUEST_PAGE = { greeting = true, detail = true, progress = true, reward = t
 local LOOKS = {
     parchment = {
         page = { texture = MEDIA .. "Parchment" },
-        ink = true,
+        -- The brightest a coloured word may be on this paper (relative
+        -- luminance): item qualities are made for dark windows, and the
+        -- uncommon green read at about 2:1 here. 0.04 keeps them near 5.7:1
+        -- on the tan page.
+        ink = 0.04,
+        -- Quest levels keep the game's bright difficulty colours on this.
+        badge = { 0.16, 0.11, 0.06, 0.90 },
         title = { 0.33, 0.16, 0.05 },
         text = { 0.20, 0.13, 0.07 },
-        heading = { 0.47, 0.26, 0.08 },
-        muted = { 0.40, 0.31, 0.20 },
-        faint = { 0.52, 0.45, 0.36 },
-        alert = { 0.62, 0.12, 0.06 },
+        heading = { 0.41, 0.22, 0.07 },
+        muted = { 0.34, 0.26, 0.17 },
+        faint = { 0.37, 0.33, 0.28 },
+        alert = { 0.55, 0.10, 0.05 },
         rule = { 0.47, 0.32, 0.14, 0.85 },
         hover = { 0.55, 0.34, 0.10, 0.13 },
         bar = { 0.62, 0.40, 0.12, 0.9 },
         cell = { 0.42, 0.28, 0.12, 0.08 },
         cellEdge = { 0.47, 0.34, 0.18, 0.45 },
-        selected = { 0.70, 0.47, 0.12, 0.20 },
-        selectedEdge = { 0.62, 0.38, 0.08, 1 },
+        cellHover = { 0.47, 0.34, 0.18, 0.85 },
+        -- The chosen reward turns into a dark card, cut from the header's
+        -- cloth, with its name back in the game's own colour: a tint of the
+        -- paper was too close to the mouse-over to tell which was picked.
+        selected = { 0.10, 0.077, 0.052, 0.96 },
+        selectedEdge = { 0.85, 0.66, 0.30, 1 },
+        selectedDark = true,
         thumb = { 0.36, 0.24, 0.11, 0.55 },
         shade = { 0.30, 0.18, 0.06 },
         shadow = false,
@@ -80,8 +91,9 @@ local LOOKS = {
         bar = T.GOLD,
         cell = { 0.70, 0.56, 0.26, 0.05 },
         cellEdge = { 0.42, 0.35, 0.21, 0.8 },
-        selected = T.BG_ACTIVE,
-        selectedEdge = T.BORDER_HI,
+        cellHover = { 0.62, 0.50, 0.28, 1 },
+        selected = { 0.70, 0.55, 0.23, 0.32 },
+        selectedEdge = T.GOLD,
         thumb = { 0.74, 0.62, 0.35, 0.45 },
         shade = { 0, 0, 0 },
         shadow = true,
@@ -98,6 +110,25 @@ local SUBTITLE = { 0.72, 0.62, 0.45 }
 local function Color(c, alpha)
     return c[1], c[2], c[3], alpha or c[4] or 1
 end
+
+-- Relative luminance (as in WCAG contrast): 0 for black, 1 for white.
+local function Luminance(c)
+    local function linear(v) return v <= 0.04045 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+    return 0.2126 * linear(c[1]) + 0.7152 * linear(c[2]) + 0.0722 * linear(c[3])
+end
+
+-- The same hue, darkened until it is no brighter than `limit`: a bright
+-- green or blue made for dark windows becomes an ink that reads on paper.
+local function Ink(c, limit)
+    if Luminance(c) <= limit then return c end
+    local low, high = 0, 1
+    for _ = 1, 12 do
+        local mid = (low + high) / 2
+        if Luminance({ c[1] * mid, c[2] * mid, c[3] * mid }) > limit then high = mid else low = mid end
+    end
+    return { c[1] * low, c[2] * low, c[3] * low }
+end
+W.Ink, W.Luminance = Ink, Luminance
 
 ---------------------------------------------------------------------------
 -- Safe reads
@@ -736,10 +767,10 @@ function W:BuildRow()
     row.text:SetFontObject(self.fonts.body)
     row.text:SetJustifyH("LEFT")
     row.text:SetJustifyV("TOP")
+    row.badge = row:CreateTexture(nil, "ARTWORK")
     row.tag = row:CreateFontString(nil, "OVERLAY")
     row.tag:SetFontObject(self.fonts.small)
     row.tag:SetJustifyH("RIGHT")
-    row.tag:SetPoint("TOPRIGHT", -6, -7)
     function row:Paint()
         local look = W:Look()
         local hot = self:IsMouseOver()
@@ -754,15 +785,15 @@ function W:BuildRow()
     return row
 end
 
+-- The game's own difficulty colour, kept true; on parchment it sits on a
+-- dark badge rather than being darkened into look-alike browns.
 local DIFFICULTY_FALLBACK = { 0.75, 0.75, 0.75 }
-local function LevelColor(level, look)
-    local color = DIFFICULTY_FALLBACK
+local function LevelColor(level)
     if GetQuestDifficultyColor then
         local c = Call(GetQuestDifficultyColor, level)
-        if type(c) == "table" and c.r then color = { c.r, c.g, c.b } end
+        if type(c) == "table" and c.r then return { c.r, c.g, c.b } end
     end
-    if look.ink then return { color[1] * 0.62, color[2] * 0.62, color[3] * 0.62 } end
-    return color
+    return DIFFICULTY_FALLBACK
 end
 
 local QUEST_ICON = {
@@ -817,13 +848,26 @@ function W:Row(entry)
     if entry.trivial then row.icon:SetDesaturated(true); row.icon:SetAlpha(0.7) else row.icon:SetAlpha(1) end
     local level = Number(entry.level)
     row.tag:SetShown(level > 0)
+    row.badge:SetShown(level > 0 and look.badge ~= nil)
     if level > 0 then
         row.tag:SetText(level)
-        row.tag:SetTextColor(Color(LevelColor(level, look)))
+        row.tag:SetTextColor(Color(LevelColor(level)))
+        row.tag:ClearAllPoints()
+        if look.badge then
+            local width = Number(row.tag.GetStringWidth and row.tag:GetStringWidth())
+            if width <= 0 then width = #tostring(level) * 7 end
+            row.badge:SetColorTexture(Color(look.badge))
+            row.badge:ClearAllPoints()
+            row.badge:SetPoint("TOPRIGHT", -4, -5)
+            row.badge:SetSize(math.ceil(width) + 10, 16)
+            row.tag:SetPoint("CENTER", row.badge, "CENTER", 0, 0)
+        else
+            row.tag:SetPoint("TOPRIGHT", -6, -7)
+        end
     end
     row.text:ClearAllPoints()
     row.text:SetPoint("TOPLEFT", x + 22, -6)
-    row.text:SetWidth(CONTENT_W - (x + 22) - (level > 0 and 30 or 8))
+    row.text:SetWidth(CONTENT_W - (x + 22) - (level > 0 and 34 or 8))
     row.text:SetText(entry.text or "")
     row.text:SetTextColor(Color(entry.trivial and look.faint or look.text))
     local height = math.max(26, Height(row.text) + 12)
@@ -859,14 +903,14 @@ local function QualityColor(quality)
     return { 1, 1, 1 }
 end
 
--- Item names in their quality's colour, darkened to read as ink on paper.
-local function NameColor(quality, look)
+-- Item names in their quality's colour; on paper, that hue as a dark ink
+-- (unless the name sits on a dark card, as the chosen reward does).
+local function NameColor(quality, look, dark)
     quality = Number(quality)
-    if look.ink then
+    if look.ink and not dark then
         if quality <= 0 then return look.faint end
         if quality == 1 then return look.text end
-        local c = QualityColor(quality)
-        return { c[1] * 0.6, c[2] * 0.6, c[3] * 0.6 }
+        return Ink(QualityColor(quality), look.ink)
     end
     return QualityColor(quality)
 end
@@ -898,12 +942,25 @@ function W:BuildCell(grid)
     cell.chip = self:Chip(cell)
     cell.chip:SetPoint("TOPLEFT", cell, "TOPLEFT", -4, 4)
     cell.chip:SetFrameLevel(cell:GetFrameLevel() + 12)
+    -- A check in the opposite corner to the key marks the chosen reward.
+    cell.mark = self:Chip(cell)
+    cell.mark:SetKey(nil)
+    cell.mark:SetPoint("TOPRIGHT", cell, "TOPRIGHT", 4, 4)
+    cell.mark:SetFrameLevel(cell:GetFrameLevel() + 12)
+    cell.mark.check = cell.mark:CreateTexture(nil, "OVERLAY")
+    cell.mark.check:SetTexture(MEDIA .. "Check")
+    cell.mark.check:SetSize(14, 14)
+    cell.mark.check:SetPoint("CENTER", 0, 0)
+    cell.mark.check:SetVertexColor(0.98, 0.86, 0.55)
+    cell.mark:Hide()
     function cell:Paint()
         local look = W:Look()
-        local chosen = self.selectable and W.choice == self.index
+        local chosen = self.selectable and W.choice ~= nil and W.choice == self.index
         local hot = self:IsMouseOver()
         self.bg:SetColorTexture(Color(chosen and look.selected or (hot and look.hover) or look.cell))
-        self.edge:SetColor(Color(chosen and look.selectedEdge or (hot and look.bar) or look.cellEdge))
+        self.edge:SetColor(Color(chosen and look.selectedEdge or (hot and look.cellHover) or look.cellEdge))
+        self.Name:SetTextColor(Color(NameColor(self.quality, look, chosen and look.selectedDark)))
+        self.mark:SetShown(chosen and true or false)
     end
     cell:SetScript("OnEnter", function(self) self:Paint(); W:CellTooltip(self) end)
     cell:SetScript("OnLeave", function(self)
@@ -947,7 +1004,7 @@ end
 function W:Grid(kind, items, selectable)
     if #items == 0 then return end
     local grid = self.grids[kind]
-    local look, hints = self:Look(), self:Settings().hints
+    local hints = self:Settings().hints
     grid:ClearAllPoints()
     grid:SetPoint("TOPLEFT", self.child, "TOPLEFT", 0, -self.y)
     local rows = math.ceil(#items / 2)
@@ -964,7 +1021,7 @@ function W:Grid(kind, items, selectable)
         -- The fields the game's reward buttons carry, which Gearwise reads.
         cell.type, cell.index, cell.objectType = item.type, item.index, item.objectType
         cell.link, cell.spellID, cell.questOffer = item.link, item.spellID, true
-        cell.selectable = selectable
+        cell.selectable, cell.quality = selectable, item.quality
         if cell.SetID then cell:SetID(item.index or 0) end
         cell.Icon:SetTexture(item.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
         if item.usable == false then cell.Icon:SetVertexColor(0.9, 0.15, 0.15) else cell.Icon:SetVertexColor(1, 1, 1) end
@@ -973,7 +1030,6 @@ function W:Grid(kind, items, selectable)
         local count = Number(item.count)
         cell.Count:SetText(count > 1 and count or "")
         cell.Name:SetText(Has(item.name) and item.name or (RETRIEVING_ITEM_INFO or "Loading..."))
-        cell.Name:SetTextColor(Color(NameColor(item.quality, look)))
         local key = selectable and self:NextKey() or nil
         cell.chip:SetShown(hints and key ~= nil)
         cell.chip:SetKey(key)
