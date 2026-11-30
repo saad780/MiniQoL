@@ -345,10 +345,13 @@ addon folders. A normal build contains defaults, not personal settings. The
 optional `--account` import creates a private local profile snapshot; keep those
 builds, account backups and `WTF` data out of source control and releases.
 
-For a personal build with **Nearby upgrades** (`/mqol nearby`) and **World search**
-(`/mqol find [name]`), pass `--outrider-data "<WoW AddOns directory>"` to the build
-command. This imports the installed Outrider data packs with their source notices.
-Outrider can stay disabled in game. Keep the resulting data in your local build.
+Every build includes a WoW Forever gear catalog for **Nearby upgrades** (`/mqol nearby`)
+and item searches (`/mqol find [name]`). It loads when you first use it. The catalog
+includes vendors, quest rewards, creature drops, dungeon entrances and chests.
+
+Personal builds can still use `--outrider-data "<WoW AddOns directory>"` to import
+the installed Outrider packs, including additional World Search data. Outrider can
+stay disabled in game. Keep those imported packs in your local build.
 
 Offline checks cover scope, Lua compilation, source references, settings, panel
 navigation, NPC shortcuts, native map API mixin lookups during player sampling

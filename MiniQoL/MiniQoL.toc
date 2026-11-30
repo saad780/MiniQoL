@@ -108,6 +108,7 @@ Fishing\Outfit.lua
 Fishing\Page.lua
 Fishing\Bar.lua
 Explorer\Core.lua
+Explorer\GearData\Catalog.lua
 Explorer\Search.lua
 Explorer\Upgrades.lua
 Explorer\Page.lua

@@ -20,6 +20,8 @@ LuaRuntime(unpack_returned_tuples=True).execute(
 
 mixins = LuaRuntime(unpack_returned_tuples=True)
 package = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "MiniQoL"
+LuaRuntime(unpack_returned_tuples=True).execute(
+    (root / "tests/nearby_catalog.lua").read_text(encoding="utf-8"), package.resolve().as_posix())
 mixins.execute((root / "tests/native_mixins.lua").read_text(), str(package).replace("\\", "/"))
 
 memory = LuaRuntime(unpack_returned_tuples=True)

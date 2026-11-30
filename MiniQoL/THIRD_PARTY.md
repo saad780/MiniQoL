@@ -123,6 +123,14 @@ are retained under `src/Modules` in the repository.
 - Mini QoL opens its right-click menus and dropdowns through it, so that with
   the game's Gamepad UI on they are drawn outside the controller focus system.
 
+## Nearby Upgrades
+
+Mini QoL's Nearby Upgrades gear catalog derives its item and source records from
+[ForeverDB](https://github.com/foreverfraddons/forever-db/tree/c988809b4b7ce868e4ea043b01c404825928879d).
+The upstream data and attribution notices are in `Explorer/GearData/LICENSE-*.txt`.
+`tools/import_explorer_gear.py` selects equippable items with mapped sources,
+links dungeon drops to entrances, and converts map coordinates to fractions.
+
 ## Auction house tabs
 
 Mini QoL's auction house tabs use [LibAHTab revision 5](https://github.com/TheMouseNest/LibAHTab/tree/2ddbec58c8be37b2cd911bee7512d597e7dfdfe1)

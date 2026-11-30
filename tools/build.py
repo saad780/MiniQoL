@@ -275,6 +275,42 @@ def validate_entries(output, entries):
     return len(visited)
 
 
+GEAR_CATALOG = r"Explorer\GearData\Catalog.lua"
+
+
+def validate_gear_catalog(output, entries):
+    """Check the shipped TOC loads usable gear data in a fresh addon namespace."""
+    core = r"Explorer\Core.lua"
+    if core not in entries or GEAR_CATALOG not in entries or entries.index(core) >= entries.index(GEAR_CATALOG):
+        raise ValueError("Nearby Upgrades requires its bundled gear catalog after Explorer/Core.lua")
+    runtime = LuaRuntime()
+    ns = runtime.table()
+    count_located = runtime.eval("""function(explorer)
+        local gear = explorer:Data("gear")
+        local count = 0
+        for _, item in pairs(gear and gear.items or {}) do
+            for _, source in ipairs(item[4]) do
+                if explorer.Located(source[2], source[3], source[4]) then
+                    count = count + 1
+                    break
+                end
+            end
+        end
+        return count
+    end""")
+    count = 0
+    for entry in entries:
+        if entry in (core, GEAR_CATALOG, r"Explorer\PrivateData\Gear\Data.lua"):
+            runtime.execute((output / entry.replace("\\", "/")).read_bytes(), "MiniQoL", ns)
+            if entry != core:
+                if not ns.Explorer.loaders.gear:
+                    raise ValueError(f"{entry} did not register a Nearby Upgrades gear loader")
+                count = count_located(ns.Explorer)
+                if not count:
+                    raise ValueError(f"{entry} has no gear with mapped sources")
+    return count
+
+
 def import_explorer_data(addons, output):
     """Put locally installed data into lazy, private Mini QoL loaders."""
     entries = []
@@ -406,7 +442,7 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
         )
         credits.append(f"\n## {name}\n\nAuthor: {meta.get('Author', 'See retained source headers')}\n\nVersion: {meta.get('Version', 'unknown')}\n\nManifest: Modules/{name}/{toc.name}\n\nLicences: {', '.join(licence_files) or 'See retained source headers; no root licence supplied'}\n")
     entries += ["Fishing\\Core.lua", "Fishing\\Catches.lua", "Fishing\\Sound.lua", "Fishing\\Character.lua", "Fishing\\Lures.lua", "Fishing\\Stats.lua", "Fishing\\EasyCast.lua", "Fishing\\Gear.lua", "Fishing\\Outfit.lua", "Fishing\\Page.lua", "Fishing\\Bar.lua"]
-    entries += ["Explorer\\Core.lua", "Explorer\\Search.lua", "Explorer\\Upgrades.lua", "Explorer\\Page.lua"]
+    entries += ["Explorer\\Core.lua", GEAR_CATALOG, "Explorer\\Search.lua", "Explorer\\Upgrades.lua", "Explorer\\Page.lua"]
     entries += ["Explorer\\PrepData.lua", "Explorer\\PrepRoute.lua", "Explorer\\PrepPage.lua"]
     if outrider_data is not None:
         entries += import_explorer_data(outrider_data, output)
@@ -446,10 +482,12 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
         key: value for key, value in m["metadata"].items() if key in {"SavedVariables", "SavedVariablesPerCharacter"}}}
         for name, m in modules.items()}), encoding="utf-8")
     source_files = validate_entries(output, entries)
+    gear_items = validate_gear_catalog(output, read_toc(output / "MiniQoL.toc")[1])
     report = {"modules": len(modules), "wrapped_lua_files": lua_count, "selected_source_files": source_files,
               "order": order, "saved_variables": len(saved), "character_saved_variables": len(per_char),
               "game_dependencies": external_dependencies,
-              "private_profile_snapshot": account.is_dir(), "private_explorer_data": outrider_data is not None,
+              "gear_source_items": gear_items, "private_profile_snapshot": account.is_dir(),
+              "private_explorer_data": outrider_data is not None,
               "source_addons": str(addons), "output": str(output)}
     (destination / "build-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "order"}, indent=2))

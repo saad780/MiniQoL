@@ -49,9 +49,11 @@ local function QuestNote(source, player, completed)
     if QuestFlag(log.IsOnQuest, id) then return true end
     local done = id and completed(id)
     if done and not QuestFlag(log.IsRepeatableQuest, id) then return false end
-    local quest = id and QuestRecord(id)
-    local classOK = quest and Allows(quest[6], player.classID)
-    local raceOK = quest and Allows(quest[9], player.raceID, player.faction)
+    local quest = source[12] == nil and id and QuestRecord(id)
+    local classMask, raceMask = source[12] or (quest and quest[6]), source[13] or (quest and quest[9])
+    local classOK, raceOK
+    if classMask or quest then classOK = Allows(classMask, player.classID) end
+    if raceMask or quest then raceOK = Allows(raceMask, player.raceID, player.faction) end
     if classOK == false or raceOK == false or (quest and not E.OwnFaction(quest[5], player.faction)) then return false end
     local required = source[9] or (quest and quest[3]) or 1
     if required > level + 3 then return false end
