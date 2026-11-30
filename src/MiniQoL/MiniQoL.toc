@@ -9,6 +9,11 @@
 ## OptionalDeps: Baganator, Bagnon, Questie, OpenMap
 
 Core.lua
+Theme.lua
+Vendor\LibAHTab\LibStub.lua
+Vendor\LibAHTab\LibAHTab.lua
+Auctions\Market.lua
+Auctions\Tabs.lua
 Dialogue.lua
 DialogueWindow.lua
 Integrations.lua

@@ -123,7 +123,7 @@ assert(ns.panel:GetWidth() == L.WIDTH and ns.panel:GetHeight() == L.HEIGHT, "pan
 for _, page in ipairs(ns.pages) do ns:ShowPage(page.id); assert(ns.db.page == page.id) end
 
 -- Every module has a page, a sidebar entry and a card on the Overview.
-assert(#ns.modules == 12, "twelve modules")
+assert(ns:Module("auctions") and #ns.modules == 13, "thirteen modules including the auction house")
 ns:ShowPage("home")
 for _, module in ipairs(ns.modules) do
     assert(ns:Page(module.id) == module, module.id .. " has a page")

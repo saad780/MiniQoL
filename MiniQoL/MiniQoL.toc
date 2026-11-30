@@ -114,6 +114,10 @@ Explorer\Page.lua
 Explorer\PrepData.lua
 Explorer\PrepRoute.lua
 Explorer\PrepPage.lua
+Vendor\LibAHTab\LibStub.lua
+Vendor\LibAHTab\LibAHTab.lua
+Auctions\Market.lua
+Auctions\Tabs.lua
 Characters.lua
 AltGear.lua
 Mail.lua

@@ -14,6 +14,7 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | Character | **Alt Gear** | Every character's gear, viewable from the character sheet |
 | Character | **Regen** | A bar under the player frame that times every health and power tick |
 | Bags & mail | **Vendor** | Sells junk and marked items at any vendor |
+| Bags & mail | **Auction House** | Saved shopping searches, live price comparisons and posting from your bags |
 | Bags & mail | **Mail** | Says who new mail is from, and lists your alts and contacts beside Send Mail |
 | Bags & mail | **Alt Mail** | Mark bag stacks for an alt with a key press, then mail them in one go |
 | Mini QoL | **Quick Bar** | A bar of buttons you place on screen for Mini QoL, Target Finder, the Zone planner, World search and Nearby upgrades |
@@ -296,6 +297,24 @@ warranty. Retained MIT notices and Peddler's upstream public-domain dedication
 continue to apply to their respective components. The GPL does not grant rights
 to Blizzard's game artwork or trademarks. See [COPYRIGHT](COPYRIGHT) and
 [THIRD_PARTY.md](THIRD_PARTY.md) for the scope of each notice.
+
+## Auction house
+
+At an auctioneer, open **QoL Buy** to search by item name. **Save** keeps the
+search for your next visit. Select a result to compare listings. For stackable
+commodities, enter the quantity you want to see its total across price tiers.
+For gear, select a particular auction. Review the price in the game's purchase
+or bid dialog before confirming.
+
+Open **QoL Sell** and filter your bags by name. Select an item, then click a
+competing price, choose **Match lowest**, or enter your own buyout in gold,
+silver and copper. Choose the duration and, for commodities, the quantity.
+The tab shows the deposit and total before you click **Post auction**.
+Gear is posted one item at a time.
+
+Prices come directly from live auction house searches. The tabs work with
+Auctionator enabled or disabled. Their module switch is under **Auction House**
+in `/mqol`.
 
 ## Build and validation
 

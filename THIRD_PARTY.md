@@ -123,6 +123,12 @@ are retained under `src/Modules` in the repository.
 - Mini QoL opens its right-click menus and dropdowns through it, so that with
   the game's Gamepad UI on they are drawn outside the controller focus system.
 
+## Auction house tabs
+
+Mini QoL's auction house tabs use [LibAHTab revision 5](https://github.com/TheMouseNest/LibAHTab/tree/2ddbec58c8be37b2cd911bee7512d597e7dfdfe1)
+by plusmouse. The MIT notice is in `Vendor/LibAHTab/LICENSE`. Its public-domain
+LibStub loader retains the original credits in `Vendor/LibAHTab/LibStub.lua`.
+
 ## Design inspiration
 
 - **Leatrix Plus**, by Leatrix: https://www.curseforge.com/wow/addons/leatrix-plus
