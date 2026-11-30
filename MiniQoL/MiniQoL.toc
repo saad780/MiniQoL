@@ -119,6 +119,7 @@ AltGear.lua
 Mail.lua
 Regen.lua
 Dialogue.lua
+DialogueWindow.lua
 Integrations.lua
 QuickBar.lua
 Panel.lua

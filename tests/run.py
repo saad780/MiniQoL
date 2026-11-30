@@ -13,6 +13,8 @@ ui = LuaRuntime(unpack_returned_tuples=True)
 ui.execute((root / "tests/ui.lua").read_text(), str(shell).replace("\\", "/"), str(gearwise).replace("\\", "/"))
 dialogue = LuaRuntime(unpack_returned_tuples=True)
 dialogue.execute((root / "tests/dialogue.lua").read_text(), str(shell).replace("\\", "/"))
+LuaRuntime(unpack_returned_tuples=True).execute(
+    (root / "tests/dialogue_window.lua").read_text(encoding="utf-8"), shell.as_posix())
 
 mixins = LuaRuntime(unpack_returned_tuples=True)
 package = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "MiniQoL"

@@ -1,5 +1,7 @@
 -- Lightweight keyboard access to Blizzard's NPC windows. Native buttons keep
 -- their text, artwork, tooltips and OnClick handlers (including addon hooks).
+-- With the Mini QoL dialogue window on (DialogueWindow.lua) the game's
+-- windows never open, so this stays idle; it serves them when that is off.
 local _, ns = ...
 local Guarded = ns.Guarded or function(fn) return fn end -- each error once, not every frame (Diagnostics.lua)
 local D = { targets = {}, badges = {}, held = {}, hooked = {}, elapsed = 0 }

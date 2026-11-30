@@ -54,7 +54,8 @@ Tips.LIST = {
     { id = "find", text = KEY .. "/mqol find" .. OFF .. " searches NPCs, creatures, quests, items and"
         .. " gathering spots, and " .. KEY .. "/mqol nearby" .. OFF .. " lists gear upgrades around you." },
     { id = "dialogue", when = function() return ns.db.dialogue and ns.db.dialogue.enabled == true end, text = "At an NPC, " .. KEY .. "1" .. OFF .. " to " .. KEY .. "9" .. OFF
-        .. " pick the options in order and " .. KEY .. "Space" .. OFF .. " accepts or continues a quest." },
+        .. " pick the options and rewards in order, " .. KEY .. "Space" .. OFF .. " accepts, continues or completes a quest"
+        .. " and " .. KEY .. "Esc" .. OFF .. " leaves. Drag the dialogue window's header to move it." },
     { id = "fishing", text = KEY .. "/mqol fish" .. OFF .. " puts on your fishing outfit and back again;"
         .. " " .. KEY .. "/mqol fish gear" .. OFF .. " chooses what's in it." },
     { id = "questie", when = Questie, text = KEY .. "Middle-click" .. OFF

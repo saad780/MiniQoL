@@ -10,6 +10,7 @@
 
 Core.lua
 Dialogue.lua
+DialogueWindow.lua
 Integrations.lua
 Panel.lua
 Minimap.lua

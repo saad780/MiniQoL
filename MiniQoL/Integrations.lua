@@ -32,20 +32,47 @@ end
 ---------------------------------------------------------------------------
 -- Dialogue
 ---------------------------------------------------------------------------
+-- Both halves follow every change at once: the hotkeys on the game's own
+-- windows (Dialogue.lua) and Mini QoL's window in their place (DialogueWindow.lua).
+local function dialogueChanged()
+    if ns.Dialogue then ns.Dialogue:Refresh() end
+    if ns.DialogueWindow then ns.DialogueWindow:Apply() end
+end
+local function dialogueOn() return ns.db.dialogue.enabled == true end
+local function dialogueWindowOn() return ns.db.dialogue.enabled == true and ns.db.dialogue.window == true end
+
 for _, item in ipairs({
-    { "enabled", "NPC dialogue hotkeys", "Use 1-9 and 0, including numpad digits, for visible NPC options and reward choices. Existing buttons, icons and confirmations are preserved. Hotkeys yield to typing, combat, popups, settings and gamepad mode." },
-    { "hints", "Show dialogue key hints", "Small hints leave native dialogue text, quest icons and reward markers intact." },
-    { "advance", "Space advances quests", "Space uses the enabled Accept, Continue or Complete Quest button. Choosing a reward and handing in the quest remain separate actions." },
+    { "enabled", "Hotkeys", "Dialogue", "Use 1-9 and 0, including numpad digits, for visible NPC options and reward choices. Hotkeys yield to typing, combat, popups, settings and gamepad mode." },
+    { "window", "Window", "Mini QoL dialogue window", "Talk to NPCs in Mini QoL's own window instead of the game's gossip and quest windows. It sits where the game's would, shows the NPC, the quest text and its rewards on parchment, and has its keys built in: 1-9 and 0 pick options and rewards, Space accepts, continues or completes, Escape leaves. Drag its header to move it.\n\nOff: the game's own windows, with the same number keys on top of them." },
+    { "hints", "Hotkeys", "Show key hints", "Small key caps beside each option, reward and button. With the game's windows they sit outside the window, so quest text, icons and reward markers stay as they are." },
+    { "advance", "Hotkeys", "Space advances quests", "Space uses the Accept, Continue or Complete Quest button. Choosing a reward and handing in the quest remain separate actions." },
 }) do
-    local key, label, tooltip = item[1], item[2], item[3]
+    local key, group, label, tooltip = item[1], item[2], item[3], item[4]
     -- The first is the module's own switch; the others wait for it.
-    feature({ id = "dialogue." .. key, page = "dialogue", group = "Hotkeys", label = label, kind = "check",
+    feature({ id = "dialogue." .. key, page = "dialogue", group = group, label = label, kind = "check",
         get = function() return ns.db.dialogue[key] end,
-        set = function(value) ns.db.dialogue[key] = value; if ns.Dialogue then ns.Dialogue:Refresh() end end,
+        set = function(value) ns.db.dialogue[key] = value; dialogueChanged() end,
         tooltip = tooltip,
-        available = key ~= "enabled" and function() return ns.db.dialogue.enabled == true end or nil,
+        available = key ~= "enabled" and dialogueOn or nil,
         unavailable = key ~= "enabled" and "Switch Dialogue on first." or nil })
 end
+feature({ id = "dialogue.look", page = "dialogue", group = "Window", label = "Look", kind = "select",
+    choices = { { "parchment", "Parchment" }, { "bronze", "Bronze" } },
+    get = function() return ns.db.dialogue.look end,
+    set = function(value) ns.db.dialogue.look = value; dialogueChanged() end,
+    available = dialogueWindowOn, unavailable = "Switch the Mini QoL dialogue window on first.",
+    tooltip = "Parchment: dark ink on aged paper between bronze bars.\nBronze: the warm dark of the Mini QoL panel." })
+feature({ id = "dialogue.scale", page = "dialogue", group = "Window", label = "Window size", kind = "slider",
+    min = 0.8, max = 1.3, step = 0.05, format = Percent,
+    get = function() return ns.db.dialogue.scale end,
+    set = function(value) ns.db.dialogue.scale = math.floor(value * 100 + 0.5) / 100; dialogueChanged() end,
+    available = dialogueWindowOn, unavailable = "Switch the Mini QoL dialogue window on first.",
+    tooltip = "Makes the whole window, text included, larger or smaller." })
+feature({ id = "dialogue.position", page = "dialogue", group = "Window", label = "Window position", kind = "action",
+    button = "Reset",
+    run = function() if ns.DialogueWindow then ns.DialogueWindow:ResetPosition() end end,
+    available = dialogueWindowOn, unavailable = "Switch the Mini QoL dialogue window on first.",
+    tooltip = "Puts the window back where the game's quest window opens, at the left of the screen." })
 
 ---------------------------------------------------------------------------
 -- Maps (Wayfinder)

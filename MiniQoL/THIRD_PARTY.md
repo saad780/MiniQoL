@@ -128,10 +128,12 @@ are retained under `src/Modules` in the repository.
 - **Leatrix Plus**, by Leatrix: https://www.curseforge.com/wow/addons/leatrix-plus
   inspired the compact settings layout.
 - **Dialogue UI**, by Peterodox: https://www.curseforge.com/wow/addons/dialogueui
-  inspired keyboard access to NPC dialogue.
+  inspired keyboard access to NPC dialogue and the idea of a replacement
+  NPC dialogue window.
 
-MiniQoL implements its own panel and shortcuts. No code or artwork from either
-project is included. No Leatrix Maps data is included: Booty Bay/Ratchet dock
+MiniQoL implements its own panel, dialogue window and shortcuts. No code or
+artwork from either project is included; the dialogue window's parchment and
+divider are drawn by `tools/draw_dialogue_media.py`. No Leatrix Maps data is included: Booty Bay/Ratchet dock
 coordinates use the Carbonite source above; the two unverified Feathermoon dock
 entries were omitted during the publication audit on 2026-11-07.
 

@@ -46,9 +46,12 @@ ns.modules = {
       } },
     { id = "dialogue", label = "Dialogue", group = "World", switch = "dialogue.enabled",
       icon = "Interface\\Icons\\INV_Scroll_03",
-      summary = "Number keys for NPC chat and quest rewards",
-      description = "Press 1-9 and 0 to pick NPC options and quest rewards, and Space to accept, continue or complete a quest.",
-      start = function() if ns.Dialogue then ns.Dialogue:Initialize() end end },
+      summary = "A new NPC chat and quest window, with number keys",
+      description = "Talks to NPCs in a parchment window of Mini QoL's own instead of the game's. Press 1-9 and 0 to pick options and rewards, Space to accept, continue or complete a quest, and Escape to leave.",
+      start = function()
+          if ns.Dialogue then ns.Dialogue:Initialize() end
+          if ns.DialogueWindow then ns.DialogueWindow:Initialize() end
+      end },
     { id = "experience", label = "Experience", group = "World", runtime = "XPCounter",
       icon = "Interface\\Icons\\XP_Icon",
       summary = "XP and reputation gains, kills to level",
@@ -134,7 +137,7 @@ function ns:Initialize()
     if type(self.db.modules) ~= "table" then self.db.modules = {} end
     if type(self.db.tabs) ~= "table" then self.db.tabs = {} end
     if type(self.db.dialogue) ~= "table" then self.db.dialogue = {} end
-    for key, default in pairs({ enabled = true, hints = true, advance = true }) do
+    for key, default in pairs({ enabled = true, hints = true, advance = true, window = true, look = "parchment", scale = 1 }) do
         if self.db.dialogue[key] == nil then self.db.dialogue[key] = default end
     end
     -- A reload already applied changes requested in the previous session.

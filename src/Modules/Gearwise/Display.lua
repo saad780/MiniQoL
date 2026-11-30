@@ -134,6 +134,8 @@ function Display:Track(button, kind)
 end
 
 function Display:QuestLog(button)
+	-- Mini QoL's dialogue window marks its reward cells as an NPC's offer.
+	if button.questOffer then return false end
 	local parent = button
 	for depth = 1, 8 do
 		if not parent then break end

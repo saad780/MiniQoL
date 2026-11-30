@@ -7,7 +7,7 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | --- | --- | --- |
 | World | **Maps** | World map that zooms into minimap detail, service icons, waypoints, walking and zone quest routes |
 | World | **Explore** | Nearby gear upgrades, a search of the world's NPCs, quests and places, and a Zone planner for your quests |
-| World | **Dialogue** | Number keys for NPC options and quest rewards, Space to accept or complete |
+| World | **Dialogue** | A parchment NPC chat and quest window in place of the game's, with number keys for options and rewards and Space to accept or complete |
 | World | **Experience** | XP and reputation gains in chat, kills and time to level, floating text |
 | World | **Fishing** | Louder splash, one-key casting, lures, an outfit swap and a catch log |
 | Character | **Gear** | Upgrade arrows, loot prompts, quest reward advice and item scores for your build |
@@ -251,10 +251,17 @@ Backups go into `addon-backups` under your Windows user profile unless you suppl
 `-BackupParent`. Run the installer from a source checkout, with Python and `lupa`
 installed, while WoW is closed.
 
-NPC shortcuts use **1–9 / 0**, including the numpad, for dialogue and reward
-choices, with optional **Space** for quest actions. Selecting a choice and
-turning in a quest are separate actions. Shortcuts yield to typing, combat,
-popups, settings and gamepad mode.
+**Dialogue** replaces the game's gossip and quest windows with one of its own,
+about the same size and in the same place: the NPC's portrait and name in a
+bronze header, the text on parchment (or the panel's dark bronze, under *Look*),
+then the options, objectives and rewards. Drag the header to move it; *Window
+size* and *Window position* are on its page. Keys are part of the window:
+**1–9 / 0**, including the numpad, pick options and reward choices, **Space**
+accepts, continues or completes a quest, and **Esc** leaves. Selecting a reward
+and turning in the quest are separate actions, a PvP or gold-costing quest asks
+first, and Gearwise's upgrade arrows still mark the rewards. Keys yield to
+typing, combat, popups, settings and gamepad mode. Switch *Mini QoL dialogue
+window* off to keep the game's own windows, with the same keys on top of them.
 
 ## Authors and credits
 
@@ -275,7 +282,7 @@ includes these contributions from other projects:
 | Game-derived map masks and client artwork | Blizzard Entertainment; mask tracing/generation by OpenMap contributors | Separate asset rights; see the retained provenance notices |
 
 The panel's layout is inspired by [Leatrix Plus](https://www.curseforge.com/wow/addons/leatrix-plus)
-by Leatrix, and the NPC shortcuts by [Dialogue UI](https://www.curseforge.com/wow/addons/dialogueui)
+by Leatrix, and the dialogue window and NPC shortcuts by [Dialogue UI](https://www.curseforge.com/wow/addons/dialogueui)
 by Peterodox. Their code and artwork are not bundled. See
 [THIRD_PARTY.md](THIRD_PARTY.md) for source locations, modifications and full
 attribution, including the distinction between software and game artwork.
