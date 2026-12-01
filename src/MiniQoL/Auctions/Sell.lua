@@ -17,6 +17,27 @@ local function vendorMarkHint()
     GameTooltip:AddLine(("%s + Right-click to toggle the vendor mark."):format(ModifierKey or "CTRL"), 0.8, 0.8, 0.8)
 end
 
+local function tooltipBagID(frame) return frame.sellBag end
+local function tooltipItemLocation(frame) return frame.sellLocation end
+
+local function showBagTooltip(frame, item)
+    if not item or not item.loc or not A:Resolve(item) then
+        frame.sellBag, frame.sellLocation = nil, nil
+        frame:SetID(0)
+        if GameTooltip:IsOwned(frame) then GameTooltip:Hide() end
+        return
+    end
+    -- Bag tooltip addons can read the slot from the tooltip data or its owner.
+    frame.GetBagID, frame.GetItemLocation = tooltipBagID, tooltipItemLocation
+    frame.sellBag, frame.sellLocation = item.bag, item.loc
+    frame:SetID(item.slot)
+    GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
+    GameTooltip:SetBagItem(item.bag, item.slot)
+    if TooltipUtil and TooltipUtil.ShouldDoItemComparison and TooltipUtil.ShouldDoItemComparison(GameTooltip) then
+        GameTooltip_ShowCompareItem(GameTooltip)
+    end
+end
+
 function Sell:Build()
     local tb = self.toolbar
     self.settings = self:SettingsButton()
@@ -31,6 +52,11 @@ function Sell:Build()
     bags:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 0, 0)
     bags:SetWidth(BAGS_W)
     local peddler = MiniQoLRuntime and MiniQoLRuntime.namespaces.Peddler
+    local function updateRowTooltip(frame)
+        local row = frame.data
+        ns.Theme:SetItemTooltipHint(frame, peddler and row and row.key and canVendor(row) and vendorMarkHint or nil)
+        showBagTooltip(frame, row)
+    end
     self.bags = UI.Table(bags, { headings = true, rowHeight = 22,
         columns = {
             { title = "Item", icon = true, draw = function(cell, row)
@@ -51,9 +77,9 @@ function Sell:Build()
                 self:Select(row)
             end
         end,
-        onEnter = function(frame, row)
-            ns.Theme:SetItemTooltipHint(frame, peddler and canVendor(row) and vendorMarkHint or nil)
-            UI.ItemTooltip(frame, row)
+        onEnter = function(frame)
+            frame.UpdateTooltip = updateRowTooltip
+            updateRowTooltip(frame)
         end,
         highlight = function(row) return A:HighlightSellItem(row) end,
         selected = function(row) return self.item ~= nil and row.id == self.item.id end,
@@ -128,9 +154,8 @@ function Sell:BuildForm()
     iconFrame:SetSize(40, 40)
     iconFrame:SetPoint("TOPLEFT", 16, -14)
     iconFrame:EnableMouse(true)
-    iconFrame:SetScript("OnEnter", function(frame)
-        if self.item then UI.ItemTooltip(frame, self.item) end
-    end)
+    iconFrame.UpdateTooltip = function(frame) showBagTooltip(frame, self.item) end
+    iconFrame:SetScript("OnEnter", iconFrame.UpdateTooltip)
     local function hideTooltip(frame)
         if GameTooltip:IsOwned(frame) then GameTooltip:Hide() end
     end

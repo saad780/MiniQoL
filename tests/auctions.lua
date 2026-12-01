@@ -34,6 +34,8 @@ function Widget:SetSize(w, h) self.w, self.h = w, h end
 function Widget:SetWidth(w) self.w = w end
 function Widget:SetHeight(h) self.h = h end
 function Widget:GetWidth() return self.w or 0 end
+function Widget:SetID(id) self.id = id end
+function Widget:GetID() return self.id end
 function Widget:GetHeight() return self.h or 0 end
 function Widget:Fire(key, ...)
     local f = self.scripts[key]
@@ -156,12 +158,21 @@ function C_Timer.NewTimer(delay, fn)
     return timer
 end
 local function runTimers() local list = timers; timers = {}; for _, f in ipairs(list) do f() end end
+local tooltipCalls = {}
 GameTooltip = widget("GameTooltip")
 function GameTooltip:SetOwner(frame) self.owner = frame end
+function GameTooltip:GetOwner() return self.owner end
 function GameTooltip:IsOwned(frame) return self.owner == frame end
+function GameTooltip:SetBagItem(bagID, slot)
+    local info = assert(C_Container.GetContainerItemInfo(bagID, slot))
+    self.bag, self.slot, self.lines = bagID, slot, nil
+    for _, callback in ipairs(tooltipCalls) do callback(self, { id = info.key.itemID, hyperlink = info.hyperlink }) end
+    self:Show()
+end
 function GameTooltip:SetHyperlink(link) self.link = link end
 function GameTooltip:SetItemKey(id, level, suffix) self.itemKey = { id, level, suffix } end
 function GameTooltip:AddDoubleLine(left, right) self.lines = self.lines or {}; table.insert(self.lines, { left, right }) end
+function GameTooltip:AddLine(text) self:AddDoubleLine(text) end
 function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 function wipe(t) for k in pairs(t) do t[k] = nil end; return t end
 function GetMoneyString(v) local n = math.floor(v); return ("%dg %ds %dc"):format(math.floor(n / 10000), math.floor(n / 100) % 100, n % 100) end
@@ -182,7 +193,6 @@ Enum = { AuctionHouseSortOrder = { Price = 0, Name = 1, Level = 2, Buyout = 4 },
     AuctionHouseFilter = { UsableOnly = 2, ExactMatch = 5, RareQuality = 9 }, BagIndex = { ReagentBag = 5 },
     ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 }, PlayerInteractionType = { Auctioneer = 5 },
     TooltipDataType = { Item = 0 } }
-local tooltipCalls = {}
 TooltipDataProcessor = { AddTooltipPostCall = function(_, f) tooltipCalls[#tooltipCalls + 1] = f end }
 
 local cash = 90000
@@ -640,10 +650,38 @@ do
 end
 type_(sell.search, "her"); assert(visibleRows(sell.bags) == 2)
 type_(sell.search, "")
+do
+    local extra = true
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data)
+        local owner = tip:GetOwner()
+        local info = assert(C_Container.GetContainerItemInfo(owner:GetBagID(), owner:GetID()))
+        assert(owner:GetItemLocation().slot == tip.slot and owner:GetBagID() == tip.bag and info.key.itemID == data.id)
+        if extra then tip:AddLine("Extra bag details") end
+    end)
+    local row = rows(sell.bags)[2]
+    row:Fire("OnEnter")
+    assert(GameTooltip:IsOwned(row) and GameTooltip.bag == 0 and GameTooltip.slot == 1)
+    assert(GameTooltip.lines[#GameTooltip.lines][1] == "Extra bag details")
+    extra = false
+    row:UpdateTooltip()
+    for _, line in ipairs(GameTooltip.lines) do assert(line[1] ~= "Extra bag details", "refresh respects the other addon's setting") end
+    local originalOre = bag[4]
+    bag[1], bag[4] = bag[4], bag[1]
+    row:UpdateTooltip()
+    assert(GameTooltip.slot == 3, "after a bag move the tooltip follows a matching stack")
+    type_(sell.search, "ore"); row:UpdateTooltip()
+    assert(GameTooltip.slot == 1, "a recycled row shows its new item's bag tooltip")
+    bag[1] = nil
+    row:UpdateTooltip()
+    assert(not GameTooltip:IsShown() and not row:GetBagID(), "a vanished item clears its tooltip")
+    bag[1], bag[4] = bag[4], originalOre
+    type_(sell.search, "")
+    table.remove(tooltipCalls)
+end
 rows(sell.bags)[2]:Click()
 assert(sell.item.name == "Herb" and sell.qty:GetText() == "10", "the whole stack by default")
 sell.iconFrame:Fire("OnEnter")
-assert(GameTooltip:IsOwned(sell.iconFrame) and GameTooltip:IsShown() and GameTooltip.link == bag[1].hyperlink)
+assert(GameTooltip:IsOwned(sell.iconFrame) and GameTooltip:IsShown() and GameTooltip.bag == 0 and GameTooltip.slot == 1)
 sell.iconFrame:Fire("OnLeave")
 assert(not GameTooltip:IsShown(), "leaving the selected icon hides its item tooltip")
 assert(sell.duration == 1 and sell.durations[1].checked, "the default duration from settings")
@@ -705,7 +743,7 @@ click(sell.skip)
 assert(sell.item and sell.item.name == "Sword", "skip moves on")
 assert(sell.item.name == "Sword" and sell.qty:GetText() == "1" and not sell.qty.enabled)
 sell.iconFrame:Fire("OnEnter")
-assert(GameTooltip.itemKey[1] == 2 and GameTooltip.itemKey[3] == 37, "the selected gear tooltip retains its suffix without a link")
+assert(GameTooltip.slot == 2 and bag[GameTooltip.slot].key.itemSuffix == 37, "selected gear uses its actual bag slot even without a cached link")
 sell.iconFrame:Fire("OnLeave")
 event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
 assert(sell.money:GetValue() == 1203, "6% under the cheapest buyout that is not yours")
