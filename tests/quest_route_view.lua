@@ -93,7 +93,7 @@ ns.ContinuousEngine={GetModule=function() return world end,
     MapStitch={artTop=100,FromYards=function(cont,x,y) return y/1000,x/1000 end}}
 EventUtil={ContinueOnAddOnLoaded=function(_,fn) fn() end}
 MiniQoLRuntime={Execute=function(_,_,fn) fn("Wayfinder",ns) end}
-for _,name in ipairs({"QuestRouteView","AntTrails"}) do
+for _,name in ipairs({"QuestRouteWalking","QuestRouteView","AntTrails"}) do
     assert(loadfile(root.."/Modules/Wayfinder/"..name..".lua"))("Wayfinder",ns)
 end
 ns.QuestRouteView:OnLogin()
@@ -205,6 +205,20 @@ combat=true; fire(events,"PLAYER_REGEN_DISABLED"); update()
 assert(not mini.shown and not map.shown and not zone.shown)
 local prev=#clicked; first.scripts.OnClick(first); assert(#clicked==prev)
 combat=false; stitched=true; rect.cont=1; viewX=0; fire(events,"PLAYER_REGEN_ENABLED"); draw(map)
+-- A single essential bend between two samples must survive the stroke budget.
+wx,wy,zoom=-50,0,1
+local start,corner,goal={x=-50,y=0},{x=0,y=50},{x=50,y=0}
+local bent={start,corner}
+for i=3,1000 do bent[i]=goal end
+settings.questRouteDashed=false
+live.origin,live.stops,live.paths,live.towns=start,{stop("across",1,"objective",50,0)},{bent},{{x=0,y=0,radius=25}}
+update()
+local strokes=lines(map)
+assert(#strokes==2, "low-zoom sampling replaced a town detour with a chord")
+for _,line in ipairs(strokes) do
+    assert(ns.QuestRouteWalking.ClearSegment(live.towns,-100-line.ay,line.ax-100,-100-line.by,line.bx-100))
+end
+live.towns=nil
 -- A dense polyline may straddle the entire viewport; no off-screen dashes or unbounded pools.
 local path={}
 for i=1,9500 do path[i]={x=i%2==0 and 9500 or -9500,y=i%180-90} end

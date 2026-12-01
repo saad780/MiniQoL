@@ -749,6 +749,7 @@ local function ClearWalk()
 	bearingLeg = nil
 	local old = walk
 	walk = nil
+	if old then old.cancelled = true end
 	if old and old.rushing then old.engine.Rush(false) end
 	if old and old.job then old.engine.Cancel(old.job) end
 	if old and old.engine.ReleaseSurfaces then old.engine.ReleaseSurfaces() end
@@ -774,9 +775,9 @@ local function WalkingHeight(route, cont, x, y)
 	if (x - route.floorX)^2 + (y - route.floorY)^2 <= 9 then return route.floorZ end
 end
 
-local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, style, ghost, rec)
+local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, style, ghost, rec, townWalk, direct)
 	local route = { waypoint = rec, engine = engine, style = style, ghost = ghost,
-		x = wx, y = wy, asked = GetTime(), pending = true }
+		x = wx, y = wy, asked = GetTime(), pending = true, obstacles = townWalk and townWalk.obstacles }
 	-- Keep guiding on the same leg while a replacement path is being calculated.
 	if walk and walk.xs then route.previous = walk end
 	walk = route
@@ -835,8 +836,24 @@ local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, styl
 	end
 	local measured = rec.source == "route" and ns.QuestRoute and ns.QuestRoute:MeasuredPath(rec, wx, wy)
 	if measured then Finished(measured); return end
-	local ok, job = pcall(engine.Find, cont, { x = wx, y = wy, z = PlayerHeight(compat, cont) },
-		{ x = rec.x, y = rec.y, z = rec.z }, Finished, options)
+	local from = { x = wx, y = wy, z = PlayerHeight(compat, cont) }
+	local to = { x = rec.x, y = rec.y, z = rec.z }
+	if townWalk then
+		if direct or not engine.Available(cont) then Finished(townWalk:Line(from, to)); return end
+		route.urgent = true
+		townWalk:FindPath(from, to, options, route, function(points)
+			if not points then
+				-- A corner can land on terrain the router can't verify. Retain
+				-- the planner's town detour when the direct way is obstructed.
+				local fallback = townWalk:Line(from, to)
+				if #fallback > 2 then points = fallback end
+			end
+			Finished(points, "unreachable")
+		end)
+		if route.job and not route.previous and engine.Rush then route.rushing = true; engine.Rush(true) end
+		return
+	end
+	local ok, job = pcall(engine.Find, cont, from, to, Finished, options)
 	if route.pending then
 		if ok and job then
 			-- The arrow's next turn is due before any speculative quest leg.
@@ -852,7 +869,7 @@ local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, styl
 	end
 end
 
-local function UpdateWalk(cont, wx, wy, mapID, rec)
+local function UpdateWalk(cont, wx, wy, mapID, rec, townWalk, direct)
 	local routing = ns.Walking
 	local nav = routing and routing.Nav
 	if not (nav and nav.Path and nav.follow) or routing.Compat.IsOnTaxi() then
@@ -868,7 +885,8 @@ local function UpdateWalk(cont, wx, wy, mapID, rec)
 		policy = (ns:GetSetting("questRouteRoads") and 1 or 0) + (ns:GetSetting("questRouteDry") and 2 or 0)
 			+ (ns:GetSetting("questRouteAvoidTowns") and 4 or 0)
 	end
-	if walk and (walk.waypoint ~= rec or walk.style ~= style or walk.ghost ~= ghost or walk.policy ~= policy) then
+	if walk and (walk.waypoint ~= rec or walk.style ~= style or walk.ghost ~= ghost or walk.policy ~= policy
+		or walk.obstacles ~= (townWalk and townWalk.obstacles) or walk.direct ~= direct) then
 		ClearWalk()
 	end
 	local yards, stray, retryAfter
@@ -899,6 +917,26 @@ local function UpdateWalk(cont, wx, wy, mapID, rec)
 			while nextPoint <= #xs and left[nextPoint] >= remaining do nextPoint = nextPoint + 1 end
 			active.joinIndex = nextPoint
 		end
+		if townWalk and active.aimX then
+			-- The follower may look past a bend or rejoin after the player
+			-- strays. Validate both its bearing and the connector the map draws.
+			local clear = ns.QuestRouteWalking.ClearSegment
+			local source = {x=wx, y=wy}
+			local idx = min(state.idx, #xs)
+			local ok = clear(townWalk.towns, wx, wy, active.aimX, active.aimY, source)
+			if active.joinIndex then
+				local j = min(active.joinIndex, #xs)
+				ok = ok and clear(townWalk.towns, active.aimX, active.aimY, xs[j], ys[j], source)
+			end
+			if not ok or not active.joinIndex then
+				if clear(townWalk.towns, wx, wy, xs[idx], ys[idx], source) then
+					if not ok then active.aimX, active.aimY, active.joinIndex = xs[idx], ys[idx], nil end
+					yards = ns.Distance(wx, wy, xs[idx], ys[idx]) + left[idx]
+				else
+					active.aimX, active.aimY, active.joinIndex = nil, nil, nil
+				end
+			end
+		end
 		if not active.aimX then
 			stray = ns.Distance(wx, wy, xs[#xs], ys[#xs])
 		elseif not state.sighted then
@@ -912,9 +950,9 @@ local function UpdateWalk(cont, wx, wy, mapID, rec)
 		retryAfter = ns.Distance(wx, wy, rec.x, rec.y) > 1000 and 15 or 4
 	end
 	local needsWalk = not walk or (not walk.pending and stray and stray > REROUTE_YARDS and GetTime() - walk.asked >= retryAfter)
-	if needsWalk and not InCombatLockdown() and engine.Available(cont) then
-		AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, style, ghost, rec)
-		walk.policy = policy
+	if needsWalk and not InCombatLockdown() and (townWalk or engine.Available(cont)) then
+		AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, style, ghost, rec, townWalk, direct)
+		walk.policy, walk.direct = policy, direct
 		-- A synchronous failure or replacement can already have retired the old path.
 		if walk.previous ~= active then active, yards = nil, nil end
 	end
@@ -1020,9 +1058,17 @@ function Navigation:UpdateArrow()
 	local walkDistance, status
 	local guideArrow = ns:GetSetting("followWalkingRoute")
 	local routeDirect = current.source == "route" and not ns:GetSetting("questRouteWalk")
-	if current.source == "route" then guideArrow = not routeDirect end
-	if cont and cont == leg.c and not instruction and not routeDirect then
-		trailWalk, walkDistance, status = UpdateWalk(cont, wx, wy, mapID, leg)
+	local townWalk, waitingForTowns
+	if current.source == "route" and ns.QuestRoute then townWalk, waitingForTowns = ns.QuestRoute:GetTownWalk(leg) end
+	if waitingForTowns then
+		ClearWalk()
+		arrow.head:Hide()
+		arrow.distance:SetText("Checking enemy towns…")
+		return
+	end
+	if current.source == "route" then guideArrow = not routeDirect or townWalk end
+	if cont and cont == leg.c and not instruction and (not routeDirect or townWalk) then
+		trailWalk, walkDistance, status = UpdateWalk(cont, wx, wy, mapID, leg, townWalk, routeDirect)
 		if not status then trailCont, trailX, trailY = cont, leg.x, leg.y end
 	else
 		ClearWalk()
@@ -1036,6 +1082,13 @@ function Navigation:UpdateArrow()
 	end
 	local dx, dy = leg.x - wx, leg.y - wy -- yards north, yards west
 	local distance = sqrt(dx * dx + dy * dy)
+	if townWalk and not trailWalk and not ns.QuestRouteWalking.ClearSegment(townWalk.towns,
+		wx, wy, leg.x, leg.y, {x=wx, y=wy}) then
+		trailCont, bearingLeg = nil, nil
+		arrow.head:Hide()
+		arrow.distance:SetText(status or "Finding a way around town…")
+		return
+	end
 	-- Standing at your corpse is not the end of that one: coming back to life is.
 	-- Nor is reaching a guide's goal: the guide moves it on when it is done.
 	if not stop and not instruction and not status and max(distance, walkDistance or 0) <= ARRIVE_YARDS

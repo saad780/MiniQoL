@@ -102,6 +102,8 @@ end
 ---------------------------------------------------------------------------
 local function filtersDialog(view)
     local f = UI.Dialog(AuctionHouseFrame, "Search filters", 470, 420)
+    -- Dropdown setup reads the current selection before the dialog is shown.
+    f.draft = A:SearchSpec(view.filters)
     local LABEL, FIELD = 24, 132
     local y = -54
     local function label(text, top)

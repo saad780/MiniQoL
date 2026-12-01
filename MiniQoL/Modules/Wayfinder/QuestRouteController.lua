@@ -86,6 +86,13 @@ local function arrow(focus)
 end
 
 function Route:GetView() return self.view end
+function Route:GetTownWalk(rec)
+    if not setting("AvoidTowns") then return end
+    local walk = self.walk
+    if not walk or walk.cancelled or rec.c ~= walk.cont or not self.view or self.view.mapID ~= walk.mapID
+        or not walk.towns or self.view.towns ~= walk.towns then return nil, true end
+    if #walk.towns > 0 then return walk end
+end
 function Route:MeasuredPath(rec, x, y)
     if self.walk and self.view and rec.c == self.view.cont then
         return self.walk:MeasuredPath({ x = x, y = y }, rec)
@@ -161,7 +168,7 @@ function Route:Solve(progressOnly)
         local metric = walk:Snapshot(tick)
         local function publish(plan)
             local v = { stops = plan.stops, byKey = {}, skipped = {}, origin = origin, cont = origin.cont,
-                mapID = origin.mapID, forced = forced, why = {}, levels = data.levels }
+                mapID = origin.mapID, forced = forced, why = {}, levels = data.levels, towns = walk.towns }
             for _, stop in ipairs(v.stops) do v.byKey[stop.task.key] = stop end
             for _, t in ipairs(data.tasks) do
                 if skipped[t.key] and t.candidates[1] then
@@ -266,7 +273,9 @@ local function collect(force)
                 if ok and ns.Readable(done) and done == true then skips[k] = nil end
             end
         end
-        Route.walk:SetTowns(data.towns, tick)
+        if Route.walk:SetTowns(data.towns, tick) then
+            progressOnly, Route.rounds = false, 0
+        end
         if progressOnly and stamp == Route.signature and (Route.view or Route.solving) then
             Route.data = data
             return

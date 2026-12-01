@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Mini QoL
 ## Author: saad780 and credited module authors
-## Version: 1.3.0
+## Version: 1.4.0
 ## X-License: GPL-3.0-only
 ## Notes: Standalone consolidation for WoW Forever.
 ## LoadSavedVariablesFirst: 1
@@ -111,6 +111,7 @@ Explorer\Core.lua
 Explorer\GearData\Catalog.lua
 Explorer\Search.lua
 Explorer\Upgrades.lua
+Explorer\SourceDetails.lua
 Explorer\Page.lua
 Explorer\PrepData.lua
 Explorer\PrepRoute.lua

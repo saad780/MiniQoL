@@ -159,11 +159,20 @@ function Items:Arrived(id)
 	return true
 end
 
+local function RequirementRed(text, color)
+	if color then
+		local r, g, b = color.r or color[1], color.g or color[2], color.b or color[3]
+		if color.GetRGB then r, g, b = color:GetRGB() end
+		if ns.Number(r) and ns.Number(g) and ns.Number(b) and r >= 0.8 and g <= 0.3 and b <= 0.3 then return true end
+	end
+	-- Some requirements color just the missing rank inside a white line.
+	for r, g, b in text:gmatch("|c%x%x(%x%x)(%x%x)(%x%x)") do
+		if tonumber(r, 16) >= 204 and tonumber(g, 16) <= 76 and tonumber(b, 16) <= 76 then return true end
+	end
+end
+
 local function Restriction(text, color, item, requirement)
-	if not ns.Text(text) or not color then return end
-	local r, g = color.r, color.g
-	if color.GetRGB then r, g = color:GetRGB() end
-	if not ns.Number(r) or not ns.Number(g) or r < 0.8 or g > 0.3 then return end
+	if not ns.Text(text) then return end
 	local line = Clean(text)
 	-- The level is compared as a number (Compare.lua). Kept as red text it
 	-- can be read a moment before the game repaints it on a level-up, and the
@@ -171,7 +180,8 @@ local function Restriction(text, color, item, requirement)
 	if line:match("^requires level %d+") then return end
 	-- The right side contains weapon/armor proficiency; red names and flavor
 	-- text are not requirements. Requirements can appear on either side.
-	if requirement or line:match("^requires ") or line:match("^classes:") or line:match("^races:") then
+	if (requirement or line:match("^requires ") or line:match("^classes:") or line:match("^races:"))
+		and RequirementRed(text, color) then
 		item.restriction = text
 	end
 end
@@ -253,9 +263,11 @@ function Items:Read(link)
 			self:Request(id)
 			return nil, "pending"
 		end
+		local usageType = Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.UsageRequirement
 		for index, line in ipairs(lines) do
-			Restriction(line.leftText, line.leftColor, item)
-			Restriction(line.rightText, line.rightColor, item, index > 1 and ns.Text(line.leftText)
+			local requirement = usageType and line.type == usageType
+			Restriction(line.leftText, line.leftColor, item, requirement)
+			Restriction(line.rightText, line.rightColor, item, requirement or index > 1 and ns.Text(line.leftText)
 				and Clean(line.leftText):match("^%+?[%d%.]+%s") == nil)
 			ParseLine(line.leftText, parsed, item)
 			-- Weapon speed is on the right; all actual stats are on the left.

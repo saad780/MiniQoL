@@ -42,40 +42,107 @@ local function Allows(mask, id, faction)
     return true
 end
 
+local function FactionValues(id)
+    if C_Reputation and C_Reputation.GetFactionDataByID then
+        local data = C_Reputation.GetFactionDataByID(id)
+        if data then return data.reaction, data.currentStanding end
+    end
+    if GetFactionInfoByID then
+        local _, _, reaction, _, _, points = GetFactionInfoByID(id)
+        return reaction, points
+    end
+end
+
+-- An undiscovered faction (or unreadable value) cannot confirm a gated item.
+-- Faction data is shared across candidates only for the duration of this scan.
+local function HasReputation(player, id, field, minimum)
+    local rep = player.reputation[id]
+    if not rep then
+        local ok, reaction, points = pcall(FactionValues, id)
+        rep = {}
+        if ok then rep.reaction, rep.points = reaction, points end
+        player.reputation[id] = rep
+    end
+    local value = rep[field]
+    return (not Gearwise.Readable or Gearwise.Readable(value))
+        and type(value) == "number" and value >= minimum
+end
+
+local function SkillRank(id)
+    if C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID then
+        local info = C_SkillInfo.GetSkillLineInfoByID(id)
+        if info and info.rank then return info.rank end
+    end
+    if GetProfessions and GetProfessionInfo then
+        for _, index in pairs({ GetProfessions() }) do
+            local _, _, rank, _, _, _, skillID = GetProfessionInfo(index)
+            if skillID == id then return rank end
+        end
+    end
+end
+
+local function MeetsRequirements(limits, player)
+    if not limits then return true end
+    if not Allows(limits.classes, player.classID) or not Allows(limits.races, player.raceID, player.faction) then return false end
+    if limits.reaction and not HasReputation(player, limits.reaction[1], "reaction", limits.reaction[2]) then return false end
+    if limits.points and not HasReputation(player, limits.points[1], "points", limits.points[2]) then return false end
+    if limits.skill then
+        local ok, rank = pcall(SkillRank, limits.skill[1])
+        return ok and (not Gearwise.Readable or Gearwise.Readable(rank)) and type(rank) == "number" and rank >= limits.skill[2]
+    end
+    return true
+end
+
 local function QuestNote(source, player, completed)
     if source[1] ~= "quest" then return true end
     local id, level = source[8], player.level
     local log = C_QuestLog or {}
     if QuestFlag(log.IsOnQuest, id) then return true end
     local done = id and completed(id)
-    if done and not QuestFlag(log.IsRepeatableQuest, id) then return false end
+    if done == nil or (done and not QuestFlag(log.IsRepeatableQuest, id)) then return false end
+    local limits = player.requirements.quests[id]
+    if not MeetsRequirements(limits, player) then return false end
+    if limits and limits.exclusive then
+        for _, other in ipairs(limits.exclusive) do
+            if completed(other) ~= false or QuestFlag(log.IsOnQuest, other) ~= false then return false end
+        end
+    end
     local quest = source[12] == nil and id and QuestRecord(id)
     local classMask, raceMask = source[12] or (quest and quest[6]), source[13] or (quest and quest[9])
     local classOK, raceOK
     if classMask or quest then classOK = Allows(classMask, player.classID) end
     if raceMask or quest then raceOK = Allows(raceMask, player.raceID, player.faction) end
-    if classOK == false or raceOK == false or (quest and not E.OwnFaction(quest[5], player.faction)) then return false end
+    if not classOK or not raceOK or (quest and not E.OwnFaction(quest[5], player.faction)) then return false end
     local required = source[9] or (quest and quest[3]) or 1
-    if required > level + 3 then return false end
-    if required > level then return true, "Quest requires level " .. required end
+    if required > level then return false end
     local any = source[10] or (quest and quest[7]) or {}
-    local unlocked, uncertain = #any == 0, false
+    local unlocked = #any == 0
     for _, prerequisite in ipairs(any) do
-        local flag = completed(prerequisite)
-        if flag then unlocked = true; break end
-        if flag == nil then uncertain = true end
+        if completed(prerequisite) then unlocked = true; break end
     end
-    if not unlocked and not uncertain then return true, "Earlier quest required" end
-    uncertain = not unlocked
+    if not unlocked then return false end
     for _, prerequisite in ipairs(source[11] or (quest and quest[8]) or {}) do
-        local flag = completed(math.abs(prerequisite))
-        if flag == false then return true, "Earlier quest required" end
-        if flag == nil then uncertain = true end
+        if not completed(math.abs(prerequisite)) then return false end
     end
-    if uncertain or done == nil or classOK == nil or raceOK == nil then return true, "Check quest eligibility" end
     local questLevel = source[6] or (quest and quest[4]) or 0
     if questLevel > level + 4 then return true, "Level " .. questLevel .. " quest" end
     return true
+end
+
+local function EligibleSource(source, id, player)
+    if source[1] == "quest" or source[1] == "chest" then return source end
+    -- Private locations can append an instance name or a reported drop rate.
+    local name = source[5]
+    if not name then return source end
+    local vendors = player.requirements.vendors
+    local merchant = name:match("^(.-) %(") or name
+    local vendor = vendors[merchant]
+    if not vendor then return source end
+    -- Some catalog records also list the quartermaster's stock as its loot.
+    local rank = vendor.ranks[id]
+    if not rank or player.faction ~= vendor.side or not HasReputation(player, vendor.faction, "reaction", rank) then return end
+    if source[1] == "vendor" then return source end
+    return { "vendor", source[2], source[3], source[4], merchant, nil, vendor.side, source[8] }
 end
 
 local function RegionalCandidate(item, level)
@@ -123,9 +190,10 @@ end
 
 local function BestSource(item, id, player, completed, localOnly)
     local best
-    for _, source in ipairs(item[4]) do
-        local mapID, x, y = source[2], source[3], source[4]
-        local order = sourceOrder[source[1]]
+    for index, record in ipairs(item[4]) do
+        local mapID, x, y = record[2], record[3], record[4]
+        local source = EligibleSource(record, id, player)
+        local order = source and sourceOrder[source[1]]
         if order and E.OwnFaction(source[7], player.faction) and E.Located(mapID, x, y)
             and (E.Zone(mapID) == player.zone) == localOnly then
             local available, note = QuestNote(source, player, completed)
@@ -135,6 +203,7 @@ local function BestSource(item, id, player, completed, localOnly)
                     best = best or { itemID = id, name = item[1] }
                     best.tier, best.distance, best.note, best.order = tier, distance, note, order
                     best.mapID, best.x, best.y, best.source = mapID, x, y, source
+                    best.rate = source[1] ~= "vendor" and item[5] and item[5][index] or nil
                 end
             end
         end
@@ -172,13 +241,38 @@ function E:CancelUpgrades()
     self.scan = nil
 end
 
+-- Only carried gear can change a comparison's stored-set options. Compare
+-- links without bag positions so looting supplies and sorting bags are cheap.
+local function BagEquipment()
+    local bags = C_Container
+    local instant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+    if not (bags and bags.GetContainerNumSlots and bags.GetContainerItemID and bags.GetContainerItemLink and instant) then return end
+    local links = {}
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4 do
+        for slot = 1, bags.GetContainerNumSlots(bag) or 0 do
+            local id = bags.GetContainerItemID(bag, slot)
+            if issecretvalue and issecretvalue(id) then return end
+            if id then
+                local _, _, _, loc = instant(id)
+                if loc ~= "" then
+                    local link = bags.GetContainerItemLink(bag, slot)
+                    if issecretvalue and issecretvalue(link) then return end
+                    links[#links + 1] = link or tostring(id)
+                end
+            end
+        end
+    end
+    table.sort(links)
+    return table.concat(links, "\n")
+end
+
 -- Bound the work of a frame even when Gearwise needs several tooltip reads.
 local function Batches(scan, list, visit, done, prioritize)
     local index = 1
     local function step()
         if E.scan ~= scan then return end
-        if scan.visible and not scan.visible() then E:CancelUpgrades(); return end
-        if InCombatLockdown() then E:CancelUpgrades(); scan.finished(); return end
+        if scan.visible and not scan.visible() then scan.nextBatch = step; return end
+        if InCombatLockdown() then scan.nextBatch = step; scan.finished(); return end
         if prioritize and prioritize(step) then return end
         local start = debugprofilestop and debugprofilestop()
         local last, scored = math.min(index + 95, #list), 0
@@ -198,12 +292,20 @@ function E:StartUpgrades(slot, finished, visible)
     player.level, player.faction = UnitLevel("player"), UnitFactionGroup("player")
     player.classID = select(3, UnitClass("player"))
     player.raceID = UnitRace and select(3, UnitRace("player"))
+    player.requirements = self:Data("gearRequirements") or { items = {}, quests = {}, vendors = {} }
+    player.reputation = {}
     local index = IndexForLevel(items, player.level)
     local localResults, regionalBySlot, hasLocalSource, quests = {}, {}, {}, {}
     local readyLocal = 0
-    local scan = { mapID = player.mapID, slot = slot, profile = Gearwise.profile, pending = {}, ready = {}, equipped = {},
+    local scan = { zone = player.zone, slot = slot, profile = Gearwise.profile, pending = {}, ready = {}, equipped = {},
         visible = visible, finished = finished, running = true, setOptions = {}, procOptions = {} }
     self.scan = scan
+    local bagEquipment = BagEquipment()
+    function scan:BagEquipmentChanged()
+        if not self.checkBags then return false end
+        self.checkBags = nil
+        return bagEquipment == nil or bagEquipment ~= BagEquipment()
+    end
     if GetInventoryItemID then
         for inventorySlot = 1, 19 do
             local id = GetInventoryItemID("player", inventorySlot)
@@ -212,7 +314,9 @@ function E:StartUpgrades(slot, finished, visible)
     end
 
     local function completed(id)
-        if quests[id] == nil then quests[id] = QuestFlag(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, id) end
+        if quests[id] == nil then
+            quests[id] = QuestFlag(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted, id)
+        end
         return quests[id]
     end
     local function score(candidate)
@@ -260,7 +364,13 @@ function E:StartUpgrades(slot, finished, visible)
     end
     -- Item data can arrive while another batch is still being scored. Keep
     -- those arrivals and revisit only comparisons whose inputs just loaded.
-    function scan:retry()
+    function scan:resume()
+        if (visible and not visible()) or InCombatLockdown() then return end
+        if self.nextBatch then
+            C_Timer.After(0, self.nextBatch)
+            self.nextBatch = nil
+            return
+        end
         if self.running or self.retryQueued or not next(self.ready) then return end
         self.retryQueued = true
         C_Timer.After(0.2, function()
@@ -277,13 +387,16 @@ function E:StartUpgrades(slot, finished, visible)
         if hasLocalSource[id] then return false end
         local compare = Gearwise.Compare
         if compare.MayFit and not compare:MayFit(id, slot) then return false end
+        if not MeetsRequirements(player.requirements.items[id], player) then return false end
         local candidate = BestSource(items[id], id, player, completed, localOnly)
+        -- Older local gear can fall outside the regional level window. Keep
+        -- its reachable alternative when the nearby source is locked.
+        if localOnly and (not candidate or candidate.note) then
+            local other = BestSource(items[id], id, player, completed, false)
+            if other and (not candidate or not other.note) then candidate = other end
+        end
         if candidate then
             if localOnly then hasLocalSource[id] = true end
-            if localOnly and candidate.note then
-                local other = BestSource(items[id], id, player, completed, false)
-                if other and not other.note then candidate = other end
-            end
             score(candidate)
         end
         return candidate ~= nil
@@ -315,5 +428,5 @@ function E:UpgradeItemArrived(id)
     else
         return
     end
-    scan:retry()
+    scan:resume()
 end

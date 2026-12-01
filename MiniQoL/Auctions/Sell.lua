@@ -9,6 +9,14 @@ A.SellView = Sell
 local BAGS_W, FORM_H, TABS_H = 320, 224, 28
 local LABEL_X, FIELD_X = 16, 118
 
+local function canVendor(row)
+    return not row.hasNoValue and (row.key.battlePetSpeciesID or 0) == 0
+end
+
+local function vendorMarkHint()
+    GameTooltip:AddLine(("%s + Right-click to toggle the vendor mark."):format(ModifierKey or "CTRL"), 0.8, 0.8, 0.8)
+end
+
 function Sell:Build()
     local tb = self.toolbar
     self.settings = self:SettingsButton()
@@ -22,19 +30,41 @@ function Sell:Build()
     bags:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
     bags:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 0, 0)
     bags:SetWidth(BAGS_W)
+    local peddler = MiniQoLRuntime and MiniQoLRuntime.namespaces.Peddler
     self.bags = UI.Table(bags, { headings = true, rowHeight = 22,
         columns = {
-            { title = "Item", icon = true, draw = UI.Cells.Item },
+            { title = "Item", icon = true, draw = function(cell, row)
+                UI.Cells.Item(cell, row)
+                if peddler and canVendor(row) and A:StillInBag(row) and peddler.isBagItemMarked(row.bag, row.slot) then
+                    cell.text:SetText("|TInterface\\AddOns\\MiniQoL\\Modules\\Peddler\\coins:13:13|t " .. row.name)
+                end
+            end },
             { title = "Qty", width = 42, align = "RIGHT", draw = UI.Cells.Number("count") },
             { title = "Auction", width = 84, align = "RIGHT",
               draw = function(cell, row) cell.text:SetText(UI.Money(A:PriceOf(row.id))) end },
         },
-        onClick = function(row) self:Select(row) end,
-        onEnter = UI.ItemTooltip,
+        onClick = function(row, button)
+            if peddler and peddler.isMarkClick(button) then
+                if not A:Resolve(row) then self:PaintBags(); return end
+                if canVendor(row) then peddler.toggleBagMark(row.bag, row.slot) end
+            else
+                self:Select(row)
+            end
+        end,
+        onEnter = function(frame, row)
+            ns.Theme:SetItemTooltipHint(frame, peddler and canVendor(row) and vendorMarkHint or nil)
+            UI.ItemTooltip(frame, row)
+        end,
+        highlight = function(row) return A:HighlightSellItem(row) end,
         selected = function(row) return self.item ~= nil and row.id == self.item.id end,
         empty = "Nothing in your bags can be sold here." })
     self.bags:SetPoint("TOPLEFT", 4, -4)
     self.bags:SetPoint("BOTTOMRIGHT", -4, 4)
+    if peddler then
+        hooksecurefunc(peddler, "toggleBagMark", function()
+            if self:IsVisible() then self.bags:Repaint() end
+        end)
+    end
 
     self:BuildForm()
 
@@ -93,10 +123,22 @@ function Sell:BuildForm()
     form:SetHeight(FORM_H)
     self.form = form
 
-    self.icon = form:CreateTexture(nil, "ARTWORK")
-    self.icon:SetSize(40, 40)
-    self.icon:SetPoint("TOPLEFT", 16, -14)
-    self.iconBorder = form:CreateTexture(nil, "OVERLAY")
+    local iconFrame = CreateFrame("Frame", nil, form)
+    self.iconFrame = iconFrame
+    iconFrame:SetSize(40, 40)
+    iconFrame:SetPoint("TOPLEFT", 16, -14)
+    iconFrame:EnableMouse(true)
+    iconFrame:SetScript("OnEnter", function(frame)
+        if self.item then UI.ItemTooltip(frame, self.item) end
+    end)
+    local function hideTooltip(frame)
+        if GameTooltip:IsOwned(frame) then GameTooltip:Hide() end
+    end
+    iconFrame:SetScript("OnLeave", hideTooltip)
+    iconFrame:SetScript("OnHide", hideTooltip)
+    self.icon = iconFrame:CreateTexture(nil, "ARTWORK")
+    self.icon:SetAllPoints()
+    self.iconBorder = iconFrame:CreateTexture(nil, "OVERLAY")
     self.iconBorder:SetTexture("Interface\\Common\\WhiteIconFrame")
     self.iconBorder:SetAllPoints(self.icon)
     self.name = UI.Text(form, "GameFontNormalLarge")
@@ -186,6 +228,7 @@ function Sell:Closed()
     self.search:ClearFocus()
     self.money:ClearFocus()
     self.pendingNext = nil
+    if self.vendorDialog then self.vendorDialog:Hide(); self.vendorDialog = nil end
 end
 
 function Sell:PaintBags()
@@ -305,8 +348,7 @@ end
 function Sell:Paint()
     local item = self.item
     local has = item ~= nil
-    self.icon:SetShown(has)
-    self.iconBorder:SetShown(has)
+    self.iconFrame:SetShown(has)
     if has then
         self.icon:SetTexture(item.icon or 134400)
         local c = UI.QualityColor(item.quality)
@@ -357,12 +399,27 @@ function Sell:Paint()
     self.post:SetEnabled(ok or false)
 end
 
-function Sell:Post()
+function Sell:Post(acceptedDeposit, acceptedVendorTotal)
     local item = self.item
     if not item or not self.post:IsEnabled() then return end
-    local qty, price = self.qty:GetNumber(), self.money:GetValue()
+    local qty, price, duration = self.qty:GetNumber(), self.money:GetValue(), self.duration
     self.money:ClearFocus()
-    if A:Post(item, qty, price, self.duration) then
+    local posted, reason, deposit, vendorTotal = A:Post(item, qty, price, duration, acceptedDeposit, acceptedVendorTotal)
+    if reason == "belowVendor" then
+        local buyout = qty * price
+        local text = ("Total buyout  %s\nDeposit  %s\nVendor value  %s\nPost for %s less than vendor?")
+            :format(UI.Money(buyout), UI.Money(deposit), UI.Money(vendorTotal), UI.Money(vendorTotal - (buyout - deposit)))
+        self.vendorDialog = A:Confirm(AuctionHouseFrame, text, function()
+            if not self:IsVisible() or self.stale then return end
+            if self.item ~= item or self.qty:GetNumber() ~= qty or self.money:GetValue() ~= price or self.duration ~= duration then
+                self:Status("The listing changed. Review it and click Post again.", UI.RED)
+                return
+            end
+            self:Post(deposit, vendorTotal)
+        end)
+    elseif reason == "vendorPending" then
+        self:Status("Loading the vendor price. Click Post again in a moment.")
+    elseif posted then
         self:Status(("Posted %s x%d at %s each."):format(item.name, qty, UI.Money(price)))
         local nextRow = A:Pricing().nextItem and self:NextRow(item.id)
         self.pendingNext = nextRow and nextRow.id or nil

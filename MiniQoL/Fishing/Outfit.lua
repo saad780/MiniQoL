@@ -204,25 +204,30 @@ local function PaintTile(tile)
     tile:SetBackdropBorderColor(T.Color(tile:IsMouseOver() and T.BORDER_HI or tile.border))
 end
 
+local function TileHint(tile)
+    local value = Fishing:GearSlotValue(tile.slot)
+    if value and value ~= EMPTY and not Fishing:IsCarried(value) then Line("Not in your bags, so the swap will skip it.", T.BAD) end
+    Line("Click to choose  \194\183  Right-click to leave it alone", T.MUTED)
+end
+
 local function TileTooltip(tile)
     GameTooltip:SetOwner(tile, "ANCHOR_RIGHT")
     local value = Fishing:GearSlotValue(tile.slot)
     if value and value ~= EMPTY then
         GameTooltip:SetHyperlink(Hyperlink(value))
-        if not Fishing:IsCarried(value) then Line("Not in your bags, so the swap will skip it.", T.BAD) end
     else
         GameTooltip:SetText(Fishing.SLOT_NAMES[tile.slot], T.Color(T.GOLD))
         Line(value == EMPTY and "Taken off while you fish, and put back afterwards."
             or "Not part of the outfit. Whatever you have on here stays on.", T.TEXT)
+        TileHint(tile)
     end
-    Line(" ", T.MUTED)
-    Line("Click to choose  \194\183  Right-click to leave it alone", T.MUTED)
     GameTooltip:Show()
 end
 
 local function CreateTile(parent, slot)
     local tile = CreateFrame("Button", nil, parent, "BackdropTemplate")
     tile.slot = slot
+    T:SetItemTooltipHint(tile, TileHint)
     tile:SetSize(TILE_W, TILE_H)
     tile:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     T:Chrome(tile, T.BG_CARD, IDLE_BORDER)

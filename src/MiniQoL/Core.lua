@@ -96,7 +96,7 @@ ns.modules = {
     { id = "auctions", label = "Auction House", group = "Bags & mail", key = "Auctions",
       icon = "Interface\\Icons\\INV_Misc_Coin_02",
       summary = "Shopping lists, undercut pricing and an undercut scan",
-      description = "Adds QoL Buy, QoL Sell and QoL Cancel tabs to the auction house: shopping lists, prices that undercut by your rule, an undercut scan for your own auctions, full scans, and auction prices in tooltips.",
+      description = "Adds QoL Buy, QoL Sell and QoL Cancel tabs, refreshes auction prices when you visit the auction house, and shows auction and vendor prices in item tooltips.",
       start = function() if ns.Auctions then ns.Auctions:Start() end end },
     { id = "mail", label = "Mail", group = "Bags & mail", key = "Mail",
       icon = "Interface\\Icons\\INV_Letter_15",
@@ -247,7 +247,7 @@ end
 -- are still loading, which is when Alt Mail asks.
 function ns:ModuleOn(key)
     local saved = self.db and self.db.modules
-    return not (saved and saved[key] == false)
+    return not saved or saved[key] ~= false
 end
 
 function ns:SwitchFeature(module)

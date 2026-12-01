@@ -51,7 +51,7 @@ local function Login(saved)
     for _, f in ipairs(frames) do
         if f.handlers.OnEvent then f.handlers.OnEvent(f, "ADDON_LOADED", "Peddler") end
     end
-    return function(id) return ns.itemIsToBeSold(id, id, false) and true or false end
+    return function(id) return ns.itemIsToBeSold(id, id, false) and true or false end, ns
 end
 
 -- A brand-new character: nothing saved yet.
@@ -146,7 +146,8 @@ local function bagButton(slot)
         end,
     }
 end
-sells = Login({ ItemsToSell = { [4540] = 1 }, UnmarkedItems = {}, AutoSellGreyItems = true })
+local module
+sells, module = Login({ ItemsToSell = { [4540] = 1 }, UnmarkedItems = {}, AutoSellGreyItems = true })
 for _, f in ipairs(frames) do if f.handlers.OnEvent then listener = f end end
 callbacks.BagShow()
 flushFrame() -- no buttons yet
@@ -164,6 +165,27 @@ listener.handlers.OnEvent(listener, "GET_ITEM_INFO_RECEIVED", 3300, true)
 listener.handlers.OnEvent(listener, "ITEM_DATA_LOAD_RESULT", 4540, true)
 flushFrame()
 assert(scans == 3 and grey.coins and grey.coins.visible and bread.coins.visible, "late item data updates the open bags")
+assert(module.isMarkClick("RightButton") and not module.isMarkClick("LeftButton"))
+ModifierKey = "ALT"
+assert(not module.isMarkClick("RightButton"), "the sell list gesture follows the character's configured modifier")
+ModifierKey = "CTRL"
+assert(module.isBagItemMarked(0, 2))
+module.toggleBagMark(0, 2)
+assert(not module.isBagItemMarked(0, 2) and UnmarkedItems[3300] and not grey.coins.visible,
+    "toggling an automatic mark uses Peddler's exception and repaints the bags")
+module.toggleBagMark(0, 2)
+assert(module.isBagItemMarked(0, 2) and grey.coins.visible)
+local slotInfo = C_Container.GetContainerItemInfo
+C_Container.GetContainerItemInfo = function(bag, slot)
+    local info = slotInfo(bag, slot)
+    if slot == 1 then info.hyperlink = "item:4540::::::-27" end
+    return info
+end
+assert(not module.isBagItemMarked(0, 1), "a marked base item does not mark another variant")
+module.toggleBagMark(0, 1)
+assert(ItemsToSell["4540-27"] and ItemsToSell[4540], "the sell-list mark uses Peddler's exact suffix key")
+module.toggleBagMark(0, 1)
+C_Container.GetContainerItemInfo = slotInfo
 
 local item = { GetBagAndSlot = function() return 0, 1 end }
 handlePeddlerItemClick(bread, item, "RightButton")

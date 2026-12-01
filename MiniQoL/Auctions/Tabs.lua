@@ -211,6 +211,45 @@ function View:SettingsButton()
     return b
 end
 
+-- The scan belongs to the auction house. Keep its progress visible even
+-- when the player stays on a Blizzard tab or switches tabs mid-scan.
+function A:PaintScan(scan, complete)
+    if not AuctionHouseFrame then return end
+    local bar = self.scanBar
+    if not bar then
+        bar = CreateFrame("StatusBar", nil, AuctionHouseFrame)
+        bar:SetSize(200, 18)
+        bar:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "TOPRIGHT", -6, 2)
+        bar:SetClampedToScreen(true)
+        bar:SetFrameLevel(AuctionHouseFrame:GetFrameLevel() + 8)
+        bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+        bar:SetStatusBarColor(0.43, 0.32, 0.13)
+        bar:SetMinMaxValues(0, 100)
+        local bg = bar:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.08, 0.07, 0.06, 0.95)
+        bar.label = UI.Text(bar, "GameFontHighlightSmall", nil, "CENTER")
+        bar.label:SetPoint("CENTER")
+        self.scanBar = bar
+    end
+    local percent = complete and 100 or (scan.total and scan.total > 0 and math.floor(scan.index * 100 / scan.total)) or 0
+    bar:SetValue(percent)
+    bar.label:SetText(scan.total and ("Full scan  %d%%"):format(percent) or "Full scan  0% · Waiting for listings")
+    bar:Show()
+end
+
+function A:ScanFinished(scan, complete, items)
+    if complete then
+        self:PaintScan(scan, true)
+        C_Timer.After(2, function() if not self.scan and self.scanBar then self.scanBar:Hide() end end)
+    elseif self.scanBar then self.scanBar:Hide() end
+    local text = complete and ("Full scan complete. Prices for %s items."):format(BreakUpLargeNumbers(items))
+        or "The full scan stopped before it finished."
+    if ns.Print then ns:Print(text) end
+    if self.buyView then self.buyView:PaintControls() end
+    if complete and self.sellView and self.sellView:IsVisible() then self.sellView.bags:Repaint() end
+end
+
 function A:Attach()
     if self.attached or not AuctionHouseFrame or not AuctionHouseFrame.Tabs then return end
     self.attached = true
@@ -222,30 +261,76 @@ function A:Attach()
     self.buyView = self:NewView("Buy", "QoL Buy", A.BuyView, "Mini QoL - Buy")
     self.sellView = self:NewView("Sell", "QoL Sell", A.SellView, "Mini QoL - Sell")
     self.cancelView = self:NewView("Cancel", "QoL Cancel", A.CancelView, "Mini QoL - Your auctions")
+    if self.scan then self:PaintScan(self.scan) end
+end
+
+-- Some addons with auction tools use a broader category or omit it entirely.
+local auctionAddons = {
+    Auctionator = "Auctionator", AHledger = "AHledger", MarketeerForever = "Marketeer",
+    Mastercraft = "Mastercraft", TradeSkillMaster = "TradeSkillMaster",
+    ["Auc-Advanced"] = "Auctioneer", Auctioneer = "Auctioneer", ["aux-addon"] = "aux",
+}
+
+function A:CheckAuctionAddon(name)
+    if name == "MiniQoL" or name:match("^Blizzard_") then return end
+    local title = auctionAddons[name]
+    if not title then
+        local category = C_AddOns.GetAddOnMetadata(name, "Category-enUS") or C_AddOns.GetAddOnMetadata(name, "Category")
+        if category ~= "Auctions" and category ~= "Auction House" then return end
+        title = name
+    end
+    if self.warnedAddons[title] then return end
+    self.warnedAddons[title] = true
+    if not self.newAuctionAddons then
+        self.newAuctionAddons = {}
+        C_Timer.After(0, function()
+            local names = self.newAuctionAddons
+            self.newAuctionAddons = nil
+            table.sort(names)
+            ns:Print(("Auction features may overlap with %s. You can turn off Mini QoL's Auction House module in /mqol auctions."):format(table.concat(names, ", ")))
+        end)
+    end
+    table.insert(self.newAuctionAddons, title)
 end
 
 function A:Start()
     if self.listener or not AH then return end
     self:Pricing()
     self:HookTooltips()
+    self.warnedAddons = {}
+    for i = 1, C_AddOns.GetNumAddOns() do
+        local name = C_AddOns.GetAddOnInfo(i)
+        if name and ns:Loaded(name) then self:CheckAuctionAddon(name) end
+    end
     self.listener = CreateFrame("Frame")
     self.listener:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
     self.listener:RegisterEvent("ADDON_LOADED")
+    self.listener:RegisterEvent("AUCTION_HOUSE_SHOW")
     self.listener:RegisterEvent("AUCTION_HOUSE_CLOSED")
     self.listener:SetScript("OnEvent", function(_, event, arg)
-        if event == "REPLICATE_ITEM_LIST_UPDATE" or event == "AUCTION_HOUSE_CLOSED" then
-            self:ScanEvent(event)
-            -- Live listings are not worth keeping between visits.
-            if event == "AUCTION_HOUSE_CLOSED" then
-                for _, view in ipairs(self.views or {}) do view.stale = true end
+        if event == "AUCTION_HOUSE_SHOW" then
+            if not self.atAuctionHouse then
+                self.atAuctionHouse = true
+                self:ScheduleAutoScan()
             end
             return
         end
+        if event == "REPLICATE_ITEM_LIST_UPDATE" or event == "AUCTION_HOUSE_CLOSED" then
+            -- Live listings are not worth keeping between visits.
+            if event == "AUCTION_HOUSE_CLOSED" then
+                self.atAuctionHouse = false
+                self:ScheduleAutoScan()
+                if self.scanBar then self.scanBar:Hide() end
+                for _, view in ipairs(self.views or {}) do view.stale = true end
+            end
+            self:ScanEvent(event)
+            return
+        end
+        if event == "ADDON_LOADED" then self:CheckAuctionAddon(arg) end
         if (event == "ADDON_LOADED" and arg == "Blizzard_AuctionHouseUI")
             or (event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and arg == Enum.PlayerInteractionType.Auctioneer) then
             self:Attach()
             if self.attached then
-                self.listener:UnregisterEvent("ADDON_LOADED")
                 self.listener:UnregisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
             end
         end
@@ -253,7 +338,6 @@ function A:Start()
     if AuctionHouseFrame then
         self:Attach()
         if self.attached then
-            self.listener:UnregisterEvent("ADDON_LOADED")
             self.listener:UnregisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
         end
     end

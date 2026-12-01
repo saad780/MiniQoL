@@ -305,8 +305,17 @@ end
 
 local function Remember(slot)
     local link = GetInventoryItemLink("player", slot)
-    if not link then return EMPTY end
-    return { link = link, id = ItemID(link), guid = WornGUID(slot) }
+    local id = ItemID(link) or GetInventoryItemID("player", slot)
+    if not id then return EMPTY end
+    return { link = link or ("item:" .. id), id = id, guid = WornGUID(slot) }
+end
+
+-- Older failed swaps could save the outfit's own pole and empty off hand
+-- as the way back. Keep any armour in that record and leave both hands alone.
+local function SavedOutfitPole(previous)
+    local main = previous and Want(previous[MAIN_HAND] or previous[tostring(MAIN_HAND)])
+    return type(main) == "table" and main.id == ItemID(Fishing:GearSlotValue(MAIN_HAND))
+        and Fishing:IsPoleItem(main.id)
 end
 
 local function Holds(slot, want)
@@ -334,7 +343,7 @@ local function FindInBags(want, claimed)
             local key = bag .. ":" .. index
             local link = not claimed[key] and Container.GetContainerItemLink(bag, index)
             if link and ItemID(link) == want.id then
-                if want.guid and BagGUID(bag, index) == want.guid then return bag, index, key end
+                if want.guid and BagGUID(bag, index) == want.guid then return bag, index, key, true end
                 if link == want.link and not sameLink then sameLink = { bag, index, key } end
                 sameID = sameID or { bag, index, key }
             end
@@ -352,6 +361,16 @@ function Fishing:FindWornElsewhere(want, slot, targets)
             return other
         end
     end
+end
+
+local function SlotReady(slot, want, targets)
+    if Holds(slot, want) then return true end
+    -- A replacement copy is fine only if the original is actually gone.
+    -- The secure combat macro may have equipped two identical daggers in
+    -- the opposite hands. Finish the swap by GUID outside combat.
+    if want == EMPTY or not want.guid or GetInventoryItemID("player", slot) ~= want.id then return false end
+    local _, _, _, exact = FindInBags(want, {})
+    return not exact and not Fishing:FindWornElsewhere(want, slot, targets)
 end
 
 -- An empty slot in a plain bag (profession bags only take their own kind).
@@ -415,6 +434,7 @@ end
 function Fishing:SetSwapRecord(record)
     self:SwapRecord()
     self.db.gear.worn[CharacterKey()] = record
+    self:RefreshGearMacro()
 end
 
 function Fishing:WearingGear()
@@ -425,44 +445,40 @@ end
 -- its item is locked (the server hasn't confirmed the last move yet), and the
 -- off hand waits for the main hand, so a two-handed pole is out of the way
 -- first. In combat only weapons can change; the rest waits for combat to end.
-function Fishing:StartSwap(job)
+function Fishing:StartSwap(job, enteringCombat)
     job.failed, job.tries, job.deadline, job.waitingForCombat = {}, {}, GetTime() + TIMEOUT, nil
     job.before = job.before or {}
     for slot, want in pairs(job.targets) do
-        if job.before[slot] == nil then job.before[slot] = Holds(slot, want) end
+        if job.before[slot] == nil then job.before[slot] = SlotReady(slot, want, job.targets) end
     end
     self.job = job
     if not self.swapTicker then
         self.swapTicker = C_Timer.NewTicker(TICK, Guarded(function() self:RunSwap() end, "Fishing outfit swap"))
     end
-    self:RunSwap()
+    self:RunSwap(enteringCombat)
 end
 
 function Fishing:StopSwapTicker()
     if self.swapTicker then self.swapTicker:Cancel(); self.swapTicker = nil end
 end
 
-function Fishing:RunSwap()
+function Fishing:RunSwap(enteringCombat)
     local job = self.job
     if not job then self:StopSwapTicker(); return end
-    local combat = InCombatLockdown()
+    local lockdown = InCombatLockdown()
+    local combat = enteringCombat or lockdown
     if combat and job.kind == "outfit" then
-        -- Never keep dressing for fishing once a fight starts.
-        self.job = nil
-        self:StopSwapTicker()
-        ns:Print("Combat started, so the fishing outfit stopped going on. Use it again to change back.")
-        self:Fire("GEAR_CHANGED")
-        return
+        return self:SwapBack(true)
     end
-    local targets, claimed, busy, deferred = job.targets, {}, false, false
+    local targets, claimed, busy = job.targets, {}, false
+    local cursorBusy = (GetCursorInfo and GetCursorInfo() ~= nil) or CursorHasItem()
     for _, slot in ipairs(self.GEAR_SLOTS) do
         local want = targets[slot]
-        if want ~= nil and not job.failed[slot] and not Holds(slot, want) then
+        if not lockdown and (not combat or WEAPON_SLOTS[slot]) and want ~= nil
+            and not job.failed[slot] and not SlotReady(slot, want, targets) then
             local mainFirst = slot == OFF_HAND and targets[MAIN_HAND] ~= nil and not job.failed[MAIN_HAND]
-                and not Holds(MAIN_HAND, targets[MAIN_HAND])
-            if combat and not WEAPON_SLOTS[slot] then
-                deferred = true
-            elseif mainFirst or IsInventoryItemLocked(slot) then
+                and not SlotReady(MAIN_HAND, targets[MAIN_HAND], targets)
+            if cursorBusy or mainFirst or IsInventoryItemLocked(slot) then
                 busy = true
             elseif (job.tries[slot] or 0) >= MAX_TRIES then
                 job.failed[slot] = "the game would not put it on"
@@ -475,50 +491,49 @@ function Fishing:RunSwap()
                     job.failed[slot] = "no room in your bags"
                 end
             else
-                local bag, index, key = FindInBags(want, claimed)
-                local from = not bag and self:FindWornElsewhere(want, slot, targets)
-                if bag then
-                    claimed[key], busy = true, true
-                    if not BagLocked(bag, index) then
-                        job.tries[slot] = (job.tries[slot] or 0) + 1
-                        EquipFromBag(bag, index, slot)
-                    end
-                elseif from then
+                local bag, index, key, exact = FindInBags(want, claimed)
+                local from = (not bag or (want.guid and not exact)) and self:FindWornElsewhere(want, slot, targets)
+                if from then
                     busy = true
                     if not IsInventoryItemLocked(from) then
                         job.tries[slot] = (job.tries[slot] or 0) + 1
                         MoveWorn(from, slot)
                     end
-                elseif ItemID(GetInventoryItemLink("player", slot)) ~= want.id then
-                    -- (A copy of it already in the slot is good enough.)
+                elseif bag then
+                    claimed[key], busy = true, true
+                    if not BagLocked(bag, index) then
+                        job.tries[slot] = (job.tries[slot] or 0) + 1
+                        EquipFromBag(bag, index, slot)
+                    end
+                else
                     job.failed[slot] = "not in your bags"
                 end
             end
         end
     end
-    if busy and GetTime() < job.deadline then return end
-    self:StopSwapTicker()
-    if deferred then
-        -- Weapons are done; armour can't change until the fight is over.
-        if not job.waitingForCombat then
-            job.waitingForCombat = true
-            ns:Print("Weapons are back. The rest goes back on when combat ends.")
+    if combat then
+        -- The combat-start event may allow one last weapon swap. Once locked
+        -- down, only the player's secure macro can equip them. Keep the
+        -- snapshot even if an earlier move hasn't reached the client yet.
+        self:StopSwapTicker()
+        job.waitingForCombat = true
+        if self:Get("announceGear") then
+            ns:Print("If your weapons are still off, press MiniQoL Fish. Your gear will finish changing back when combat ends.")
         end
-        self:Fire("GEAR_CHANGED")
         return
     end
+    if busy and GetTime() < job.deadline then return end
+    self:StopSwapTicker()
     self.job = nil
     local changed, problems = 0, {}
     for _, slot in ipairs(self.GEAR_SLOTS) do
         local want = targets[slot]
         if want ~= nil then
-            if Holds(slot, want) then
+            if SlotReady(slot, want, targets) then
                 if not job.before[slot] then changed = changed + 1 end
-            elseif want ~= EMPTY and not (want.id and ItemID(GetInventoryItemLink("player", slot)) == want.id) then
-                local name = self.LinkName(want.link) or self.SLOT_NAMES[slot]
+            else
+                local name = want ~= EMPTY and self.LinkName(want.link) or self.SLOT_NAMES[slot]
                 problems[#problems + 1] = ("%s (%s)"):format(name, job.failed[slot] or "timed out")
-            elseif want == EMPTY then
-                problems[#problems + 1] = ("%s (%s)"):format(self.SLOT_NAMES[slot], job.failed[slot] or "timed out")
             end
         end
     end
@@ -530,16 +545,21 @@ function Fishing:RunSwap()
 end
 
 function Fishing:SwapToGear()
+    if self:WearingGear() then return false end
     if InCombatLockdown() then ns:Print("The fishing outfit can't go on during combat."); return false end
     if not self:HasGearSet() then
         ns:Print("No fishing outfit yet. Type /mqol fish gear to choose one.")
         return false
     end
     local set = self.db.gear.set
+    if self:HasPole() and self:IsPoleItem(ItemID(set[MAIN_HAND])) then
+        ns:Print("Equip your usual weapons once, then use MiniQoL Fish to remember them before fishing.")
+        return false
+    end
     -- A two-handed pole pushes the off hand into the bags, so remember that
     -- too, or swapping back would leave the shield there.
     local guardOffHand = set[OFF_HAND] == nil and set[MAIN_HAND] ~= nil and set[MAIN_HAND] ~= EMPTY
-        and EquipLoc(set[MAIN_HAND]) == "INVTYPE_2HWEAPON"
+        and (self:IsPoleItem(ItemID(set[MAIN_HAND])) or EquipLoc(set[MAIN_HAND]) == "INVTYPE_2HWEAPON")
     -- Remember exactly what is on now, before anything moves and including
     -- the slots that are bare, so swapping back restores the outfit rather
     -- than approximating it.
@@ -558,8 +578,7 @@ function Fishing:SwapToGear()
     return true
 end
 
--- Allowed in combat: weapons go back straight away, armour once it ends.
-function Fishing:SwapBack()
+function Fishing:SwapBack(enteringCombat)
     local previous = self:SwapRecord()
     if type(previous) ~= "table" or next(previous) == nil then
         self:SetSwapRecord(nil)
@@ -572,12 +591,19 @@ function Fishing:SwapBack()
         slot = tonumber(slot)
         if slot then targets[slot] = Want(value) end
     end
-    self:StartSwap({ kind = "back", targets = targets, finish = function(changed)
+    local missingWeapons = SavedOutfitPole(previous)
+    if missingWeapons then
+        targets[MAIN_HAND], targets[OFF_HAND] = nil, nil
+        if self:HasPole() then ns:Print("Your earlier swap only recorded the pole. Equip your usual weapons once before fishing again.") end
+    end
+    previous.restoring = true
+    self:StartSwap({ kind = "back", targets = targets, finish = function(changed, problems)
+        if #problems > 0 then return end -- keep the original slots for the next press
         self:SetSwapRecord(nil)
-        if self:Get("announceGear") then
+        if self:Get("announceGear") and not (missingWeapons and self:HasPole()) then
             ns:Print(("Back in your own gear (%s changed)."):format(Describe(changed)))
         end
-    end })
+    end }, enteringCombat)
     self:Fire("GEAR_CHANGED")
     return true
 end
@@ -585,6 +611,7 @@ end
 -- One action for a key, a macro or a button: out of your gear and into the
 -- fishing outfit, then back again.
 function Fishing:ToggleGear()
+    if self.job and self.job.waitingForCombat and InCombatLockdown() then return true end
     if self:WearingGear() then return self:SwapBack() end
     return self:SwapToGear()
 end
@@ -599,22 +626,50 @@ Fishing.MACRO_NAME = "MiniQoL Fish"
 local MACRO_ICON = "INV_Fishingpole_02"
 local MACRO_BODY = "/mqol fish"
 
+-- Native equip commands run on the action-bar press, even in lockdown.
+-- Write them while the original weapons are still equipped. Item IDs stay
+-- valid when the bags are sorted or the character levels up.
+local function GearMacroBody(previous)
+    -- Editing a running macro can change its remaining lines. Keep the toggle
+    -- at the same offset in both versions so one press can only run it once.
+    local lines = { MACRO_BODY }
+    local first = SavedOutfitPole(previous) and 18 or MAIN_HAND
+    for slot = first, 18 do
+        local want = previous and Want(previous[slot] or previous[tostring(slot)])
+        if type(want) == "table" and want.id then
+            lines[#lines + 1] = ("/equipslot [combat] %d item:%d"):format(slot, want.id)
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
 function Fishing:GearMacroIndex()
     if not GetMacroIndexByName then return nil end
     local index = GetMacroIndexByName(self.MACRO_NAME)
     return index ~= 0 and index or nil
 end
 
+function Fishing:RefreshGearMacro(replace)
+    if InCombatLockdown() then return end
+    local index = self:GearMacroIndex()
+    if index and EditMacro then
+        local body = GearMacroBody(self:SwapRecord())
+        local current = GetMacroBody and GetMacroBody(index)
+        local owned = not current or current:gsub("\n/equipslot %[combat%] 1[678] item:%d+", "") == MACRO_BODY
+        if current ~= body and (owned or replace) then
+            local ok = pcall(EditMacro, index, nil, nil, body)
+            if not ok then ns:Print("Couldn't update MiniQoL Fish. Pick it up again from the Fishing settings.") end
+        end
+    end
+    return index
+end
+
 function Fishing:EnsureGearMacro()
     if InCombatLockdown() then ns:Print("Macros cannot be made during combat."); return nil end
-    local index = self:GearMacroIndex()
-    if index then
-        -- Keep the body current without disturbing an icon the player chose.
-        if EditMacro then pcall(EditMacro, index, self.MACRO_NAME, nil, MACRO_BODY) end
-        return index
-    end
+    local index = self:RefreshGearMacro(true)
+    if index then return index end
     if not CreateMacro then return nil end
-    local ok, created = pcall(CreateMacro, self.MACRO_NAME, MACRO_ICON, MACRO_BODY)
+    local ok, created = pcall(CreateMacro, self.MACRO_NAME, MACRO_ICON, GearMacroBody(self:SwapRecord()))
     if not ok or not created then
         ns:Print("No free macro slot. Free one in the macro window, or use /mqol fish directly.")
         return nil
@@ -632,11 +687,21 @@ function Fishing:PickupGearMacro()
 end
 
 function Fishing:SetupGear()
-    -- Armour that couldn't go back during a fight goes back once it ends.
     local events = CreateFrame("Frame")
+    events:RegisterEvent("PLAYER_ENTERING_WORLD")
+    events:RegisterEvent("PLAYER_REGEN_DISABLED")
     events:RegisterEvent("PLAYER_REGEN_ENABLED")
-    events:SetScript("OnEvent", function()
-        local job = self.job
-        if job and job.waitingForCombat then self:StartSwap(job) end
+    events:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_REGEN_DISABLED" then
+            if self:WearingGear() then self:SwapBack(true) end
+        elseif event == "PLAYER_ENTERING_WORLD" then
+            self:RefreshGearMacro()
+            local previous = self:SwapRecord()
+            if previous and (previous.restoring or InCombatLockdown()) then self:SwapBack() end
+        else
+            local job = self.job
+            if job and job.waitingForCombat then self:StartSwap(job) end
+            self:RefreshGearMacro()
+        end
     end)
 end

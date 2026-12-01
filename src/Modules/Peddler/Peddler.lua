@@ -272,7 +272,7 @@ end
 
 local pendingItemInfo = {}
 
-local function displayCoins(itemID, uniqueItemID, itemButton, isSoulbound)
+local function itemMark(itemID, uniqueItemID, isSoulbound)
   local marked, waiting
   if uniqueItemID then
     marked, waiting = Peddler.itemIsToBeSold(itemID, uniqueItemID, isSoulbound)
@@ -280,6 +280,15 @@ local function displayCoins(itemID, uniqueItemID, itemButton, isSoulbound)
       marked = ItemsToSell[uniqueItemID]
     end
   end
+  return marked, waiting
+end
+
+function Peddler.isBagItemMarked(bag, slot)
+  return itemMark(getUniqueItemID(bag, slot))
+end
+
+local function displayCoins(itemID, uniqueItemID, itemButton, isSoulbound)
+  local marked, waiting = itemMark(itemID, uniqueItemID, isSoulbound)
   if marked then
     showCoinTexture(itemButton)
   elseif itemButton.coins then
@@ -808,12 +817,9 @@ function clickedWithPeddlerCombo(mouseButton)
   return usingPeddler
 end
 
-function handlePeddlerItemClick(self, item, mouseButton)
-  if not clickedWithPeddlerCombo(mouseButton) then
-    return
-  end
+Peddler.isMarkClick = clickedWithPeddlerCombo
 
-  local bagNumber, slotNumber = item:GetBagAndSlot()
+function Peddler.toggleBagMark(bagNumber, slotNumber)
   local itemID, uniqueItemID, isSoulbound = getUniqueItemID(bagNumber, slotNumber)
 
   -- Empty bag slots cannot be sold, silly!
@@ -824,6 +830,12 @@ function handlePeddlerItemClick(self, item, mouseButton)
   toggleItemPeddling(itemID, uniqueItemID, isSoulbound)
 
   markWares()
+end
+
+function handlePeddlerItemClick(self, item, mouseButton)
+  if clickedWithPeddlerCombo(mouseButton) then
+    Peddler.toggleBagMark(item:GetBagAndSlot())
+  end
 end
 
 -- Quest Reward handling.

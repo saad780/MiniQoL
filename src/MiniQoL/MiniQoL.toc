@@ -2,7 +2,7 @@
 ## Title: Mini QoL
 ## Notes: Compact controls for your WoW Forever addon setup.
 ## Author: saad780
-## Version: 1.3.0
+## Version: 1.4.0
 ## X-License: GPL-3.0-only
 ## SavedVariables: MiniQoLDB
 ## IconTexture: Interface\AddOns\MiniQoL\Media\Logo

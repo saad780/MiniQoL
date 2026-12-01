@@ -34,13 +34,13 @@ function Buy:Build()
     self.favorites:SetPoint("LEFT", tb, "LEFT", 0, 0)
     UI.Tip(self.favorites, "Favorites", "Search for the items you have marked as favorites.")
     self.settings = self:SettingsButton()
-    self.scanButton = UI.Button(tb, "Full scan", 88, function() self:FullScan() end)
+    self.scanButton = UI.Button(tb, "Full scan", 88, function() A:FullScan() end)
     self.scanButton:SetPoint("RIGHT", self.settings, "LEFT", -4, 0)
     UI.Tip(self.scanButton, "Full scan", function()
         local wait = A:ScanWait()
         if A.scan then return "A scan is running." end
         if wait > 0 then return ("Records the lowest price of everything for sale. Available again in %s."):format(SecondsToTime(wait)) end
-        return "Records the lowest price of everything for sale, for tooltips, pricing history and bag values. Allowed every 15 minutes."
+        return "Checks every listing for the lowest buyout per item. Scans run automatically when prices are over 24 hours old. You can also scan every 15 minutes."
     end)
     self.go = UI.Button(tb, "Search", 80, function() self:Search() end)
     self.go:SetPoint("RIGHT", self.scanButton, "LEFT", -14, 0)
@@ -413,23 +413,6 @@ function Buy:StopList()
     self:CancelQueries()
     self.rowsAll, self.full = run.rows, true
     self:Status(("Stopped after %d of %d searches."):format(math.max(0, run.index - 1), #run.list.terms))
-    self:PaintControls()
-end
-
-function Buy:FullScan()
-    local started = A:FullScan(function(done, total)
-        self:Status(("Reading the full scan: %d%%"):format(math.floor(done * 100 / math.max(1, total))))
-    end, function(complete, items)
-        local text = complete and ("Full scan done: prices for %s items."):format(BreakUpLargeNumbers and BreakUpLargeNumbers(items) or items)
-            or "The full scan stopped before it finished."
-        self:Status(text, not complete and UI.RED or nil)
-        -- In chat too, in case another tab is showing by then.
-        if ns.Print then ns:Print(text) end
-        local sell = A.sellView
-        if complete and sell and sell:IsVisible() then sell.bags:Repaint() end
-        self:PaintControls()
-    end)
-    if started then self:Status("Full scan started. This can take a minute.") end
     self:PaintControls()
 end
 

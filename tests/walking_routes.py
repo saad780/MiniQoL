@@ -1,4 +1,5 @@
 from base64 import b64decode
+from pathlib import Path
 from xml.etree import ElementTree
 from zlib import decompress
 
@@ -72,4 +73,6 @@ def check_walking_routes(package):
         assert(distances.fastest < distances.balanced and distances.balanced < distances.roads,
             "the bundled router should produce three distinct walking routes")
     ''', wayfinder)
+    hillsbrad = Path(__file__).with_name("quest_route_hillsbrad.lua")
+    lua.execute(hillsbrad.read_bytes(), wayfinder, module.as_posix().encode())
     print("Standalone walking pack: three covered maps and three distinct route styles without Polestar passed")

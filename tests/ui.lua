@@ -39,7 +39,10 @@ function methods:GetVerticalScroll() return self.offset or 0 end
 function methods:GetFrameLevel() return 1 end
 function methods:GetEffectiveScale() return 1 end
 function methods:GetCenter() return 1800, 900 end
-function methods:RegisterEvent() end
+function methods:RegisterEvent(event)
+    self.events = self.events or {}
+    self.events[event] = true
+end
 function methods:GetStringHeight()
     local lines = 1
     for _ in tostring(self.value or ""):gmatch("\n") do lines = lines + 1 end
@@ -107,7 +110,7 @@ assert(loadfile(root .. "/Core.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Menus.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Theme.lua"))("MiniQoL", ns)
 ns:Initialize()
-for _, file in ipairs({ "Core", "Search", "Upgrades", "Page", "PrepData", "PrepRoute", "PrepPage" }) do
+for _, file in ipairs({ "Core", "Search", "Upgrades", "SourceDetails", "Page", "PrepData", "PrepRoute", "PrepPage" }) do
     assert(loadfile(root .. "/Explorer/" .. file .. ".lua"))("MiniQoL", ns)
 end
 assert(loadfile(root .. "/Integrations.lua"))("MiniQoL", ns)
@@ -124,6 +127,12 @@ for _, page in ipairs(ns.pages) do ns:ShowPage(page.id); assert(ns.db.page == pa
 
 -- Every module has a page, a sidebar entry and a card on the Overview.
 assert(ns:Module("auctions") and #ns.modules == 13, "thirteen modules including the auction house")
+assert(ns:ModuleWanted(ns:Module("auctions")), "the auction house starts enabled by default")
+ns.db.modules.Auctions = false
+assert(not ns:ModuleWanted(ns:Module("auctions")), "a saved auction house opt-out is respected")
+ns.db.modules.Auctions = true
+assert(ns:ModuleWanted(ns:Module("auctions")), "a saved auction house opt-in is respected")
+ns.db.modules.Auctions = nil
 ns:ShowPage("home")
 for _, module in ipairs(ns.modules) do
     assert(ns:Page(module.id) == module, module.id .. " has a page")
@@ -420,12 +429,14 @@ print("Panel navigation, modules, tabs, search, favorites, minimap controls and 
 
 -- Exercise both new pages through their slash commands using two zones and
 -- multiple sources for the same item and NPC.
-local timers = {}
+local timers, now, playerMap = {}, 10, 1
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
-function GetTime() return 10 end
+C_Timer.NewTimer = function(delay, fn) C_Timer.After(delay, fn); return {} end
+function GetTime() return now end
 function UnitFactionGroup() return "Horde" end
-local maps = { [1] = { name = "Barrens", mapType = 3 }, [2] = { name = "Durotar", mapType = 3 } }
-C_Map = { GetMapInfo = function(id) return maps[id] end, GetBestMapForUnit = function() return 1 end,
+local maps = { [1] = { name = "Barrens", mapType = 3 }, [2] = { name = "Durotar", mapType = 3 },
+    [3] = { name = "Barrens cave", mapType = 4, parentMapID = 1 } }
+C_Map = { GetMapInfo = function(id) return maps[id] end, GetBestMapForUnit = function() return playerMap end,
     GetPlayerMapPosition = function() return { GetXY = function() return 0.4, 0.4 end } end }
 C_QuestLog = { IsQuestFlaggedCompleted = function(id) return id == 77 end }
 local pin
@@ -442,7 +453,7 @@ end
 ns.Explorer.loaders.gear = function()
     return { items = {
         [123] = { "Local Blade", 57, 60, { { "vendor", 2, 0.5, 0.5, "Remote Vendor" },
-            { "quest", 1, 0.3, 0.3, "Done Quest", 58, nil, 77 }, { "drop", 1, 0.6, 0.6, "Local Mob" } } },
+            { "quest", 1, 0.3, 0.3, "Done Quest", 58, nil, 77 }, { "drop", 1, 0.6, 0.6, "Local Mob" } }, { [3] = 1250 } },
         [456] = { "Regional Ring", 58, 62, { { "vendor", 2, 0.5, 0.5, "Remote Vendor" } } },
         [789] = { "Enemy Blade", 57, 60, { { "vendor", 1, 0.5, 0.5, "Enemy Vendor", nil, "Alliance" } } },
     } }
@@ -463,6 +474,8 @@ SlashCmdList.MINIQOL("nearby")
 while #timers > 0 do table.remove(timers, 1)() end
 local nearby = ns.rows["explorer.gear.local.1"].result
 assert(nearby.name == "Local Blade" and nearby.source[1] == "drop", "nearby gear retains a viable same-zone source")
+assert(ns.rows["explorer.gear.local.1"].terms:GetText():find("12%.5%% per kill"))
+assert(ns.rows["explorer.gear.outside.1"].terms:GetText() == "Price unknown")
 assert(ns.rows["explorer.gear.outside.1"].result.slot == 11, "a regional fallback combines equivalent ring slots")
 
 -- An equipped item can also be the missing input for a candidate. Deliver
@@ -477,21 +490,80 @@ gear.Compare.Get = function(self, link)
 end
 local function drain() while #timers > 0 do table.remove(timers, 1)() end end
 local explorer = ns.Explorer
+local bagItems = { 9100, 9200 }
+C_Container = { GetContainerNumSlots = function(bag) return bag == 0 and #bagItems or 0 end,
+    GetContainerItemID = function(_, slot) return bagItems[slot] end,
+    GetContainerItemLink = function(_, slot) return "item:" .. bagItems[slot] end }
+function GetItemInfoInstant(id) return id, nil, nil, id == 9100 and "INVTYPE_NECK" or "" end
 explorer:CancelUpgrades()
 ns:Render()
 drain()
 assert(explorer.scan.pending[123] and #explorer.scan.nearby == 0)
+ns:Toggle()
 equippedReady = true
 explorer:UpgradeItemArrived(555)
 explorer:UpgradeItemArrived(555)
 drain()
+assert(calls["item:123"] == 1, "a closed panel defers pending comparisons")
+ns:Toggle()
+drain()
 assert(calls["item:123"] == 2 and calls["item:456"] == 1, "retry pending gear once without rescanning resolved items")
 assert(#explorer.scan.nearby == 1 and not next(explorer.scan.pending))
-explorer:CancelUpgrades()
-ns:Render()
-ns:ShowPage("home")
-drain()
-assert(not explorer.scan and calls["item:123"] == 2, "leaving the page cancels scheduled comparisons")
+do
+    local events, refresh
+    for _, obj in ipairs(objects) do
+        if obj.events and obj.events.ITEM_DATA_LOAD_RESULT and obj.events.MERCHANT_SHOW then events = obj end
+        if obj.parent == ns.rows["explorer.gear.controls"] and obj.label and obj.label:GetText() == "Refresh" then refresh = obj end
+    end
+    local function fire(event) events.scripts.OnEvent(events, event) end
+    local saved = explorer.scan
+    ns:Toggle()
+    now, playerMap, bagItems = now + 600, 3, { 9201, 9100 }
+    fire("ZONE_CHANGED_INDOORS")
+    fire("BAG_UPDATE_DELAYED")
+    ns:Toggle()
+    assert(explorer.scan == saved and ns.rows["explorer.gear.local.1"].result == saved.nearby[1])
+    drain()
+    assert(calls["item:123"] == 2 and calls["item:456"] == 1, "time, subzones, supplies and bag sorting preserve results")
+
+    refresh.scripts.OnClick(refresh)
+    local interrupted = explorer.scan
+    assert(interrupted and interrupted ~= saved, "Refresh starts a new search")
+    ns:ShowPage("home")
+    drain()
+    assert(explorer.scan == interrupted and calls["item:123"] == 2, "the first batch pauses while browsing other pages")
+    ns:ShowPage("nearby")
+    table.remove(timers, 1)()
+    assert(interrupted.checkingElsewhere and calls["item:123"] == 3)
+    ns:Toggle()
+    drain()
+    ns:Toggle()
+    drain()
+    assert(explorer.scan == interrupted and calls["item:123"] == 3 and calls["item:456"] == 2,
+        "reopening resumes the regional phase without repeating local comparisons")
+
+    ns:Toggle()
+    bagItems = { 9201 }
+    fire("BAG_UPDATE_DELAYED")
+    ns:Toggle()
+    drain()
+    assert(explorer.scan ~= interrupted, "a carried gear change invalidates stored-set comparisons")
+    saved = explorer.scan
+    ns:Toggle()
+    playerMap = 2
+    fire("ZONE_CHANGED_NEW_AREA")
+    ns:Toggle()
+    drain()
+    assert(explorer.scan ~= saved and explorer.scan.zone == 2, "a different zone starts a new local search")
+    saved = explorer.scan
+    ns:Toggle()
+    fire("UPDATE_FACTION")
+    ns:Toggle()
+    drain()
+    assert(explorer.scan ~= saved, "reputation changes while hidden invalidate eligibility")
+    playerMap, C_Container, GetItemInfoInstant = 1, nil, nil
+    explorer:CancelUpgrades()
+end
 
 -- The first local pass saw six uncached pieces. If those resolve before the
 -- regional batch, it should publish the six locals without touching remote gear.
@@ -584,7 +656,7 @@ do
     assert(not found[15866] and not found[106], "enforce class and race restrictions on the quest")
     assert(found[101] and not found[101].note, "an accepted quest overrides estimated difficulty and prerequisites")
     assert(found[102] and not found[102].note, "check signed group prerequisites by their positive quest ID")
-    assert(found[103].note == "Check quest eligibility" and found[107], "qualify missing records and allow repeatables")
+    assert(not found[103] and found[107], "hide unverified quests and allow eligible repeatables")
     local oldScan = explorer.scan
     gear.profile = { key = "test", weights = { agi = 1 } }
     ns:Render()
@@ -602,18 +674,23 @@ do
     assert(found[105] and found[106], "support high race bits and old faction-wide race masks")
     C_QuestLog = nil
     found = scan()
-    assert(found[102].note == "Check quest eligibility", "missing quest APIs leave the result unconfirmed")
+    assert(not found[102], "missing quest APIs must not qualify a reward")
     assert(found[104] and found[104].mapID == 2, "an inaccessible quest cannot hide a reachable alternate drop")
     C_QuestLog = log
     local locked = {}
     for id = 1, 7 do locked[id] = { "Locked reward", 0, 0, { source(91, 20, { 8 }) } } end
     locked[7][4][2] = drop(2)
+    locked[7][4][1][6] = 12 -- too old for the ordinary regional index
     locked[8] = { "Distant ring", 24, 26, { drop(2) } }
     explorer.gear = { items = locked }
     found = scan()
-    assert(#explorer.scan.nearby == 6 and found[1].note == "Earlier quest required")
+    assert(#explorer.scan.nearby == 0 and not found[1], "hide rewards behind unfinished prerequisites")
     assert(found[7] and found[7].mapID == 2 and not found[7].note,
         "six locked sources cannot suppress a usable regional alternate for an older reward")
+    local future = source(91, 26)
+    future[9] = level + 1
+    explorer.gear = { items = { [1] = { "Future reward", 0, 26, { future } } } }
+    assert(not scan()[1], "a quest just one level above the character is locked")
 end
 print("Nearby upgrade level coverage, quest eligibility, score ranking and build changes passed")
 

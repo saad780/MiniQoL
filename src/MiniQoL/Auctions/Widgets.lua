@@ -250,7 +250,7 @@ end
 ---------------------------------------------------------------------------
 -- spec.columns: { title, width (nil fills the rest), align, font, icon,
 --   sort = function(row) -> value, draw = function(cell, row) }
--- spec.onClick(row, button), spec.onEnter(frame, row), spec.selected(row),
+-- spec.onClick(row, button), spec.onEnter(frame, row), spec.selected(row), spec.highlight(row),
 -- spec.empty (text with no rows), spec.headings (rows with .heading are
 -- section titles and the order is kept), spec.noHeader, spec.rowHeight.
 local Table = {}
@@ -353,6 +353,11 @@ function Table:InitRow(row, data)
         row.stripe = row:CreateTexture(nil, "BACKGROUND")
         row.stripe:SetAtlas("auctionhouse-rowstripe-1")
         row.stripe:SetAllPoints()
+        if self.spec.highlight then
+            row.tint = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+            row.tint:SetColorTexture(0.12, 0.65, 0.28, 0.32)
+            row.tint:SetAllPoints()
+        end
         row.select = row:CreateTexture(nil, "BORDER")
         row.select:SetAtlas("auctionhouse-ui-row-select")
         row.select:SetAllPoints()
@@ -392,6 +397,7 @@ function Table:Fill(row)
     row.heading:SetShown(heading)
     row.heading:SetText(data.heading or "")
     row.stripe:SetShown(not heading and (data._i or 0) % 2 == 1)
+    if row.tint then row.tint:SetShown(not heading and self.spec.highlight(data)) end
     row.select:SetShown(not heading and self.spec.selected ~= nil and self.spec.selected(data) or false)
     row:EnableMouse(not heading)
     for i, col in ipairs(self.columns) do

@@ -152,7 +152,9 @@ local function wear(slot)
         end
     end
 end
+local combatCursorCalls = 0
 function PickupInventoryItem(slot)
+    if COMBAT then combatCursorCalls = combatCursorCalls + 1; error("cursor pickup during lockdown") end
     if CURSOR then wear(slot)
     elseif EQUIPPED[slot] then CURSOR = { link = EQUIPPED[slot], slot = slot }; EQUIPPED[slot] = nil end
 end
@@ -172,6 +174,7 @@ C_Container = {
         return free, 0
     end,
     PickupContainerItem = function(bag, index)
+        if COMBAT then combatCursorCalls = combatCursorCalls + 1; error("bag pickup during lockdown") end
         if CURSOR then
             local here = bagItem(bag, index)
             setBagItem(bag, index, cursorLink())
@@ -220,8 +223,16 @@ function GetLootSlotInfo(slot) return 1, nil, LOOT[slot] and LOOT[slot].quantity
 LOOT, FISHING_LOOT = {}, false
 function GetRealZoneText() return ZONE or "Elwynn Forest" end
 function GetSubZoneText() return SUBZONE or "Crystal Lake" end
-function GetMacroIndexByName() return 0 end
-function CreateMacro() return 1 end
+-- The existing addon macro is already on an action bar before the upgrade.
+local gearMacro = "/mqol fish"
+function GetMacroIndexByName(name) return name == "MiniQoL Fish" and gearMacro and 1 or 0 end
+function GetMacroBody() return gearMacro end
+function EditMacro(index, _, icon, body)
+    assert(not COMBAT and index == 1 and not icon, "edit the existing action in place outside lockdown")
+    gearMacro = body
+    return index
+end
+function CreateMacro(_, _, body) gearMacro = body; return 1 end
 function PickupMacro() PICKED_UP = true end
 
 local ns = { db = {} }
@@ -262,6 +273,31 @@ local function settle()
 end
 local function equal(actual, expected, label)
     assert(actual == expected, (label or "value") .. ": " .. tostring(actual) .. " ~= " .. tostring(expected))
+end
+
+-- Only native /equipslot lines on a player press may equip during lockdown.
+local function pressCombatMacro()
+    assert(COMBAT)
+    local toggle, commands = gearMacro:match("^([^\n]+)\n(.*)$")
+    equal(toggle, "/mqol fish", "original toggle executes once before native commands")
+    F:ToggleGear()
+    for line in commands:gmatch("[^\n]+") do
+        local target, item = line:match("^/equipslot %[combat%] (%d+) item:(%d+)$")
+        assert(target and item, "unexpected combat command: " .. line)
+        target, item = tonumber(target), tonumber(item)
+        if GetInventoryItemID("player", target) ~= item then
+            for bag = 0, 4 do
+                for index = 1, bagSize(bag) do
+                    local link = bagItem(bag, index)
+                    if id(link) == item then
+                        CURSOR = { link = link, bag = bag, index = index }
+                        wear(target)
+                        break
+                    end
+                end
+            end
+        end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -326,9 +362,11 @@ COMBAT = false
 print("-- changing back during combat --")
 F:ToggleGear()
 settle()
+assert(gearEvents.events.PLAYER_REGEN_DISABLED, "listens for the attack")
 COMBAT = true
-F:ToggleGear()
-settle()
+gearEvents:Fire("PLAYER_REGEN_DISABLED")
+assert(F.job and F.job.waitingForCombat and not F.swapTicker, "restore is queued during lockdown")
+pressCombatMacro()
 equal(id(EQUIPPED[16]), 216, "the weapon comes back mid-fight")
 equal(EQUIPPED[5], link(105), "armour has to wait for the fight to end")
 equal(F:WearingGear(), true, "the outfit counts as on until it is all off")
@@ -339,15 +377,17 @@ settle()
 equal(EQUIPPED[5], link(205), "the chest goes back once combat ends")
 equal(EQUIPPED[15], link(215), "and the cloak")
 equal(F:WearingGear(), false, "back in your own gear")
+equal(gearMacro, "/mqol fish", "the action bar forgets the old weapons")
 
 print("-- a fight starting while the outfit goes on --")
 F:ToggleGear()
+-- The event can arrive before lockdown, while the outfit ticker is still live.
+gearEvents:Fire("PLAYER_REGEN_DISABLED")
+equal(id(EQUIPPED[16]), 216, "combat start immediately restores the sword when allowed")
+equal(EQUIPPED[5], link(105), "armour stays put at combat start")
 COMBAT = true
 settle()
-assert(PRINTED:find("Combat started"), "dressing for fishing stops")
-equal(F:WearingGear(), true, "and the button changes back from there")
-F:ToggleGear()
-settle()
+assert(F.job and F.job.kind == "back", "the unfinished outfit was replaced by a restore")
 COMBAT = false
 gearEvents:Fire("PLAYER_REGEN_ENABLED")
 settle()
@@ -390,6 +430,93 @@ F:SwapBack()
 settle()
 equal(EQUIPPED[16], link(216), "the sword is back")
 equal(EQUIPPED[17], link(217), "and so is the shield")
+
+-- A pole-only outfit still has two weapon targets, even if the equip
+-- location isn't available when the character clicks the button.
+EQUIP_LOC[777] = nil
+F:ToggleGear()
+EQUIP_LOC[777] = "INVTYPE_2HWEAPON"
+setBagItem(0, 2, EQUIPPED[17]); EQUIPPED[17] = nil
+settle()
+assert(gearMacro:find("/equipslot [combat] 17 item:217", 1, true), "the secure macro remembers the off hand")
+local saved = F:SwapRecord()
+COMBAT = true
+gearEvents:Fire("PLAYER_REGEN_DISABLED")
+pressCombatMacro()
+equal(EQUIPPED[16], link(216), "the combat macro restores the main hand")
+equal(EQUIPPED[17], link(217), "the combat macro restores the off hand")
+equal(F:SwapRecord(), saved, "combat never replaces the snapshot")
+equal(combatCursorCalls, 0, "no addon cursor moves under lockdown")
+COMBAT = false
+gearEvents:Fire("PLAYER_REGEN_ENABLED")
+settle()
+equal(EQUIPPED[16], link(216), "combat ending leaves the weapon in hand")
+equal(F:SwapRecord(), nil, "restore verified both slots")
+
+-- Manually recovering one hand during the fight must not lose the other.
+F:ToggleGear()
+settle()
+saved = F:SwapRecord()
+COMBAT = true
+gearEvents:Fire("PLAYER_REGEN_DISABLED")
+COMBAT = false
+C_Container.PickupContainerItem(0, 1); EquipCursorItem(16)
+setBagItem(0, 2, nil) -- the off hand is temporarily unavailable
+gearEvents:Fire("PLAYER_REGEN_ENABLED")
+settle()
+equal(EQUIPPED[16], link(216), "the manual equip stays in place")
+equal(F:SwapRecord(), saved, "a missing off hand leaves the original restore available")
+assert(PRINTED:find("Couldn't put back"), "partial restore reports the missing item")
+setBagItem(0, 4, link(217))
+F:ToggleGear()
+settle()
+equal(EQUIPPED[16], link(216), "retry does not put the pole back on")
+equal(EQUIPPED[17], link(217), "retry returns the off hand to its slot")
+equal(F:WearingGear(), false, "retry finishes the restore")
+
+-- An older installation may already have lost the snapshot while the pole is on.
+C_Container.PickupContainerItem(0, 1); EquipCursorItem(16)
+equal(F:ToggleGear(), false, "the current pole cannot become the saved combat weapon")
+equal(F:SwapRecord(), nil, "no invented weapon snapshot")
+EQUIPPED[16], EQUIPPED[17] = link(216), link(217)
+F:SetSwapRecord({ [16] = link(777), [17] = "empty", [5] = link(205) })
+equal(gearMacro, "/mqol fish", "an old record containing the outfit pole never arms a combat equip")
+setBagItem(0, 3, link(205))
+gearEvents:Fire("PLAYER_REGEN_DISABLED")
+gearEvents:Fire("PLAYER_REGEN_ENABLED")
+settle()
+equal(EQUIPPED[16], link(216), "an old pole snapshot preserves the manually recovered main hand")
+equal(EQUIPPED[17], link(217), "and the manually recovered off hand")
+equal(EQUIPPED[5], link(205), "valid armour from the old snapshot still goes back")
+
+-- A reload in combat must resume the pending restore. Two copies of the
+-- same dagger can have the right item IDs and still be in the wrong hands.
+local first, second, spare = link(310), relink(310), "|Hitem:310::::::::20|h[spare]|h"
+ItemLocation = {
+    CreateFromEquipmentSlot = function(_, slot) return EQUIPPED[slot] end,
+    CreateFromBagAndSlot = function(_, bag, index) return bagItem(bag, index) end,
+}
+C_Item.DoesItemExist = function(location) return location ~= nil end
+C_Item.GetItemGUID = function(location) return location end
+EQUIPPED = { [16] = first, [17] = second }
+BAG_ITEMS = { [0] = { link(777), spare } }
+F:ToggleGear()
+settle()
+COMBAT = true
+gearEvents:Fire("PLAYER_REGEN_DISABLED")
+F.job, F.swapTicker = nil, nil -- volatile state is lost on reload
+gearEvents:Fire("PLAYER_ENTERING_WORLD")
+assert(F.job and F.job.waitingForCombat, "login recovers the interrupted restore")
+-- The secure item-ID commands picked the two matching copies in reverse.
+EQUIPPED = { [16] = second, [17] = first }
+BAG_ITEMS = { [0] = { link(777), spare } }
+COMBAT = false
+gearEvents:Fire("PLAYER_REGEN_ENABLED")
+settle()
+equal(EQUIPPED[16], first, "the original main-hand copy returns even with a spare in the bag")
+equal(EQUIPPED[17], second, "the original off-hand copy returns")
+equal(F:SwapRecord(), nil, "identical weapons verified in the correct slots")
+ItemLocation = nil
 F.db.gear.set = outfitBefore
 BAG_SIZE, BAG_ITEMS = {}, {}
 

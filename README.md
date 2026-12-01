@@ -230,7 +230,7 @@ one, and the **Mini QoL** page turns them off.
 
 ## Download and install
 
-Download **MiniQoL-1.3.0.zip** from the [latest release](https://github.com/saad780/MiniQoL/releases/latest).
+Download **MiniQoL-1.4.0.zip** from the [latest release](https://github.com/saad780/MiniQoL/releases/latest).
 
 1. Exit WoW and back up your addon settings.
 2. Extract the `MiniQoL` folder into your game's `Interface/AddOns` directory.
@@ -317,8 +317,10 @@ search (with its filters) on the list, **Search list** runs every search on it
 in turn and gathers the results, and right-clicking a search moves, edits or
 removes it. The list menu makes, renames and deletes lists, and copies your
 Auctionator shopping lists across. **Recent** keeps your last twenty searches.
-**Full scan** reads the whole auction house at once (every 15 minutes) and
-records each item's lowest price.
+**Full scan** checks every listing and records the lowest buyout per unit for
+each item. The auction window shows the percentage read. Opening the auction
+house starts a scan if there is no completed scan for your realm and faction,
+or if the last one is more than 24 hours old. Manual scans have a 15-minute cooldown.
 
 **QoL Sell** lists your bags by item type, stacks counted together, with each
 item's last known auction price. Pick one and it fills in the whole stack, your
@@ -337,9 +339,19 @@ undercut it by a percentage, or by a fixed amount (typing in a box picks that
 rule). With no buyouts listed, price at a multiple of the vendor price (twice
 by default) or leave it to you. It also sets the default duration, whether to
 keep your price when your own auction is already the cheapest, whether to move
-to the next item after posting, and auction prices in item tooltips (left to
-Auctionator while it is loaded). The module switch is under **Auction House**
-in `/mqol`.
+to the next item after posting, and whether to show auction and vendor sell
+prices per item. Prices appear under **Mini QoL** in item tooltips, alongside
+any gear advice. **Auction House** and its tooltip prices are on by default.
+Mini QoL names other active auction addons in chat when it detects them.
+You can switch the module off in `/mqol auctions` and reload.
+
+In **QoL Sell**, green rows mark items whose recorded auction price is at least
+5% above vendor by default. In **Auction settings**, check a percentage, a
+coin amount per item, or both. An item must meet every checked minimum.
+Clearing both boxes turns the highlight off. With the Vendor module enabled,
+hold your Peddler marking modifier (Ctrl by default) and right-click an item
+in the Sell list to toggle its vendor mark. A coin beside its name shows
+that Peddler will sell it at a vendor.
 
 ## Build and validation
 

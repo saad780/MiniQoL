@@ -129,6 +129,11 @@ end
 -- from the current player position. Dense fields keep their best camp even
 -- when there are several more isolated camps much closer to the player.
 local function d2(a, b) return (a.x - b.x)^2 + (a.y - b.y)^2 end
+local function inTown(c, point)
+	for _, town in ipairs(c.towns) do
+		if d2(point, town) < town.radius^2 then return true end
+	end
+end
 local function nearer(a, b)
 	if a.rank ~= b.rank then return a.rank < b.rank end
 	if a.x ~= b.x then return a.x < b.x end
@@ -147,7 +152,7 @@ local function nearest(c, points, anchor)
 	for i, p in ipairs(points) do
 		if i % 64 == 0 then c.tick() end
 		local candidate = { x = p.x, y = p.y, name = p.name, rank = d2(p, anchor) }
-		keepNearest(choices, candidate, 6)
+		if not inTown(c, p) then keepNearest(choices, candidate, 6) end
 	end
 	return choices
 end
@@ -178,9 +183,17 @@ local function outline(c, camp)
 end
 local function campChoices(c, row, left)
 	local choices, densest = {}, row.densest
+	if inTown(c, densest) then
+		densest = nil
+		for i, camp in ipairs(row.camps) do
+			if i % 48 == 0 then c.tick() end
+			if (not densest or camp.weight > densest.weight) and not inTown(c, camp) then densest = camp end
+		end
+		if not densest then return choices end
+	end
 	for i, camp in ipairs(row.camps) do
 		if i % 48 == 0 then c.tick() end
-		if left <= 1 or camp.weight >= math.min(left, densest.weight * 0.36) then
+		if (left <= 1 or camp.weight >= math.min(left, densest.weight * 0.36)) and not inTown(c, camp) then
 			local penalty = QW.CampCost(camp, left, camp.x, camp.y)
 			local candidate = { x = camp.x, y = camp.y, penalty = penalty,
 				rank = math.sqrt(d2(camp, c.origin)) + penalty, camp = camp }
@@ -240,7 +253,12 @@ local function objectives(c, quest, display, cache, after, optional)
 			missing = label .. (row.outside and " is outside this zone" or " has no visible local spawn")
 			return
 		end
-		local t = task(c, quest, role, "objective", label, campChoices(c, row, left), after, optional)
+		local choices = campChoices(c, row, left)
+		if #choices == 0 then
+			missing = label .. " is inside an enemy town"
+			return
+		end
+		local t = task(c, quest, role, "objective", label, choices, after, optional)
 		if got and need and need > 0 then t.progress = ("%d/%d"):format(got, need) end
 		tasks[#tasks + 1] = t
 	end
@@ -305,7 +323,8 @@ local function addQuest(c, result, quest, display, pickup, complete)
 			if pickup and #deps == 0 then deps[1] = pickup.key end
 			finisher = task(c, quest, "end", "turnin", "Turn in " .. quest.name, candidates, deps, optional)
 		else
-			result.why[#result.why + 1] = quest.name .. " — turn-in outside this zone or unknown"
+			result.why[#result.why + 1] = quest.name .. (#cache.finish > 0 and " — turn-in inside an enemy town"
+				or " — turn-in outside this zone or unknown")
 			if optional then return end
 		end
 	end
@@ -357,27 +376,63 @@ local function addOffer(c, result, id)
 	end
 	if not why and c.db.IsDoable and call(c.db.IsDoable, id) ~= true then why = "Questie reports unmet requirements" end
 	if why then result.why[#result.why + 1] = quest.name .. " — " .. why; return end
-	local pickup = task(c, quest, "start", "pickup", "Pick up " .. quest.name, nearest(c, points, c.origin), {}, true)
+	local choices = nearest(c, points, c.origin)
+	if #choices == 0 then
+		result.why[#result.why + 1] = quest.name .. " — pickup inside an enemy town"
+		return
+	end
+	local pickup = task(c, quest, "start", "pickup", "Pick up " .. quest.name, choices, {}, true)
 	addQuest(c, result, quest, quest, pickup, false)
+end
+
+-- Enclose all guard posts belonging to the same settlement, including gates
+-- away from the inn. Only nearby towns belong in the zone's visibility graph.
+local function guardTowns(c, enemy)
+	local map = ns.Walking and ns.Walking.PathData and ns.Walking.PathData[c.origin.cont]
+	local rect = map and ns.GetMapRect(c.mapID)
+	local towns = {}
+	if not rect then return towns end
+	for _, hub in ipairs(map.hubs or empty) do
+		if hub.side == enemy and hub.disks[1] then
+			local minX, maxX, minY, maxY = math.huge, -math.huge, math.huge, -math.huge
+			for _, disk in ipairs(hub.disks) do
+				local x, y, r = unpack(disk)
+				minX, maxX = math.min(minX, x-r), math.max(maxX, x+r)
+				minY, maxY = math.min(minY, y-r), math.max(maxY, y+r)
+			end
+			local x, y = (minX+maxX)/2, (minY+maxY)/2
+			local radius = 0
+			for _, disk in ipairs(hub.disks) do
+				radius = math.max(radius, ns.Distance(x, y, disk[1], disk[2]) + disk[3])
+			end
+			radius = radius + 35 -- clearance beyond the outermost guard's reach
+			if x+radius >= rect.top-rect.height and x-radius <= rect.top
+				and y+radius >= rect.left-rect.width and y-radius <= rect.left then
+				towns[#towns+1] = {x=x, y=y, radius=radius}
+			end
+			c.tick()
+		end
+	end
+	return towns
 end
 
 local function hostileTowns(c)
 	local module = c.modules.Townsfolk
 	local groups = module and module.townsfolk
-	if not groups or not groups.Innkeeper then return {} end
-	if c.cache.towns then return c.cache.towns end
-	local faction = c.modules.QuestiePlayer.faction
-	local enemy = faction == "Alliance" and "H" or faction == "Horde" and "A"
-	if not enemy then return {} end
+	local faction = c.modules.QuestiePlayer.faction or call(UnitFactionGroup, "player")
+	local enemy = faction == "Alliance" and "Horde" or faction == "Horde" and "Alliance"
+	if not enemy then return end
+	if c.cache.towns and c.cache.enemy == enemy and c.cache.services == groups then return c.cache.towns end
+	local towns = guardTowns(c, enemy)
+	local enemyCode = enemy:sub(1,1)
 	local ids = {}
-	for _, category in ipairs({"Flight Master", "Innkeeper", "Banker", "Auctioneer"}) do
-		for _, id in ipairs(groups[category] or empty) do ids[id] = true end
+	for _, category in ipairs({"Innkeeper", "Banker", "Auctioneer"}) do
+		for _, id in ipairs(groups and groups[category] or empty) do ids[id] = true end
 	end
-	local towns = {}
-	for _, id in ipairs(sortedKeys(ids)) do
+	local function addService(id, friendlyFlights)
 		c.tick()
 		local get = c.db.QueryNPCSingle
-		if get(id, "friendlyToFaction") == enemy then
+		if get(id, "friendlyToFaction") == enemyCode then
 			local points = readSpawns(c, {{Spawns = get(id, "spawns")}})
 			for _, p in ipairs(points) do
 				local closest, best = nil, 170^2
@@ -386,11 +441,31 @@ local function hostileTowns(c)
 					if d < best then closest, best = town, d end
 				end
 				if closest then closest.radius = math.max(closest.radius, math.sqrt(best) + 95)
-				else towns[#towns + 1] = {x=p.x, y=p.y, radius=95} end
+				else
+					local shared = false
+					for _, flight in ipairs(friendlyFlights or empty) do
+						if d2(flight,p) <= 200^2 then shared = true; break end
+					end
+					if not shared then towns[#towns + 1] = {x=p.x, y=p.y, radius=95} end
+				end
 			end
 		end
 	end
-	c.cache.towns = towns
+	for _, id in ipairs(sortedKeys(ids)) do addService(id) end
+	-- Neutral ports can have separate flight masters for each faction.
+	-- Their flight point alone does not make the surrounding town hostile.
+	local flights, friendlyFlights = groups and groups["Flight Master"] or empty, {}
+	for _, id in ipairs(flights) do
+		c.tick()
+		local get = c.db.QueryNPCSingle
+		if c.db.IsFriendlyToPlayer(get(id, "friendlyToFaction")) then
+			for _, p in ipairs(readSpawns(c, {{Spawns=get(id, "spawns")}})) do friendlyFlights[#friendlyFlights+1] = p end
+		end
+	end
+	for _, id in ipairs(flights) do
+		if not ids[id] then addService(id, friendlyFlights) end
+	end
+	c.cache.towns, c.cache.enemy, c.cache.services = towns, enemy, groups
 	return towns
 end
 
@@ -474,6 +549,11 @@ function Data:Collect(mapID, origin, opts, tick)
 		end
 	end
 	local result = {tasks={}, why={}, towns={}, slots=0, activeIDs={}, availableIDs={}}
+	if c.opts.avoidTowns then
+		result.towns = hostileTowns(c)
+		if not result.towns then return nil, "Waiting for your faction to avoid enemy towns" end
+	end
+	c.towns = result.towns
 	local active = modules.ActiveQuests.GetAll()
 	local ids = sortedKeys(active)
 	-- Snapshot map membership before yielding. Questie replaces its active
@@ -494,7 +574,6 @@ function Data:Collect(mapID, origin, opts, tick)
 			if not result.activeIDs[id] then addOffer(c, result, id) end
 		end
 	end
-	if c.opts.avoidTowns then result.towns = hostileTowns(c) end
 	result.levels = levelRange(c)
 	return result
 end

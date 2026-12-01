@@ -1,4 +1,4 @@
-local root, dumpPath = ...
+local root, dumpPath, vendorDisabled = ...
 strmatch = string.match
 local noop = function() end
 
@@ -150,8 +150,17 @@ FrameUtil = {
 }
 local timers = {}
 C_Timer = { After = function(_, f) timers[#timers + 1] = f end }
+function C_Timer.NewTimer(delay, fn)
+    local timer = { delay = delay, Cancel = function(self) self.cancelled = true end }
+    C_Timer.After(delay, function() if not timer.cancelled then fn() end end)
+    return timer
+end
 local function runTimers() local list = timers; timers = {}; for _, f in ipairs(list) do f() end end
 GameTooltip = widget("GameTooltip")
+function GameTooltip:SetOwner(frame) self.owner = frame end
+function GameTooltip:IsOwned(frame) return self.owner == frame end
+function GameTooltip:SetHyperlink(link) self.link = link end
+function GameTooltip:SetItemKey(id, level, suffix) self.itemKey = { id, level, suffix } end
 function GameTooltip:AddDoubleLine(left, right) self.lines = self.lines or {}; table.insert(self.lines, { left, right }) end
 function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 function wipe(t) for k in pairs(t) do t[k] = nil end; return t end
@@ -187,11 +196,21 @@ local swordRows = { { auctionID = 70, buyoutAmount = 1000, quantity = 1, contain
     { auctionID = 71, buyoutAmount = 1280, quantity = 2 }, { auctionID = 72, minBid = 800, quantity = 1 } }
 local oreRows = {}
 local bag = {
-    { itemName = "Herb", stackCount = 4, key = herb, guid = "H1", iconFileID = 11 },
+    { itemName = "Herb", stackCount = 4, key = herb, guid = "H1", iconFileID = 11, hyperlink = "|Hitem:1|h[Herb]|h" },
     { itemName = "Sword", stackCount = 1, key = sword, guid = "S", iconFileID = 22, quality = 2 },
     { itemName = "Herb", stackCount = 6, key = herb, guid = "H2", iconFileID = 11 },
     { itemName = "Ore", stackCount = 20, key = ore, guid = "O", iconFileID = 33 },
 }
+local modified, vendorMarks = false, {}
+local peddler = {
+    isMarkClick = function(button) return modified and button == "RightButton" end,
+    isBagItemMarked = function(_, slot) return vendorMarks[bag[slot].key] end,
+    toggleBagMark = function(_, slot)
+        local key = bag[slot].key
+        vendorMarks[key] = not vendorMarks[key]
+    end,
+}
+MiniQoLRuntime = { namespaces = { Peddler = not vendorDisabled and peddler or nil } }
 local classes = { [1] = 7, [2] = 2, [3] = 7 }
 ItemLocation = { CreateFromBagAndSlot = function(_, b, s) return { bag = b, slot = s } end }
 C_Item = {
@@ -263,7 +282,19 @@ C_WowTokenUI = { ShouldDisplayInAuctionHouse = function() return false end }
 
 local ns = { db = { auctionPricing = { mode = "match", percent = 6, fixed = 1, fallback = "vendor", multiplier = 2 },
     auctionSearches = { "Herbs" } }, RegisterFeature = noop }
-function ns:Loaded(name) return name == self.loadedAddon end
+local addonList = { "MiniQoL", "Blizzard_AuctionHouseUI", "MarketeerMarketSnapshots", "MarketeerForever",
+    "Auctionator", "AHledger", "OtherAuctionTools" }
+local activeAddons = { MiniQoL = true, Blizzard_AuctionHouseUI = true, MarketeerMarketSnapshots = true,
+    MarketeerForever = true, Auctionator = true, OtherAuctionTools = true }
+local addonCategories = { MiniQoL = "Auctions", Blizzard_AuctionHouseUI = "Auctions", OtherAuctionTools = "Auctions" }
+C_AddOns = {
+    GetNumAddOns = function() return #addonList end,
+    GetAddOnInfo = function(i) return addonList[i] end,
+    GetAddOnMetadata = function(name, field) if field == "Category-enUS" then return addonCategories[name] end end,
+}
+function ns:Loaded(name) return activeAddons[name] == true end
+local notices = {}
+function ns:Print(message) notices[#notices + 1] = message end
 local lastMenu
 local function menuRoot()
     local menu = { entries = {} }
@@ -279,6 +310,7 @@ function ns.SetupDropdown(d, generator)
         self.entries = menu.entries
         for _, e in ipairs(menu.entries) do if e.kind == "radio" and e.a() then self.text = e.text end end
     end
+    d:GenerateMenu() -- Blizzard evaluates the selected radios during SetupMenu.
 end
 function ns.ContextMenu(owner, generator) local menu = menuRoot(); generator(owner, menu); lastMenu = menu.entries end
 local function pick(entries, text)
@@ -290,6 +322,7 @@ end
 local function choose(dropdown, text) dropdown:GenerateMenu(); pick(dropdown.entries, text) end
 
 local function loadAddon(file) assert(loadfile(root .. "/" .. file))("MiniQoL", ns) end
+loadAddon("Theme.lua")
 loadAddon("Vendor/LibAHTab/LibStub.lua")
 loadAddon("Vendor/LibAHTab/LibAHTab.lua")
 for _, file in ipairs({ "Market", "Data", "Widgets", "Search", "Settings", "Tabs", "Buy", "Sell", "Cancel" }) do
@@ -301,6 +334,10 @@ local A = ns.Auctions
 -- Settings migrate; tabs attach
 ---------------------------------------------------------------------------
 A:Start()
+runTimers()
+assert(#notices == 1 and notices[1]:find("Auctionator, Marketeer, OtherAuctionTools", 1, true)
+    and not notices[1]:find("AHledger") and not notices[1]:find("MarketSnapshots") and not notices[1]:find("Blizzard_"),
+    "one notice names loaded auction providers and skips disabled addons, Blizzard UI and price data packs")
 assert(not A.attached)
 assert(A:Pricing().mode == "percent" and A:Pricing().percent == 6, "a percentage that was set but never used is switched on")
 assert(A:Pricing().duration == 2 and A:Pricing().nextItem and A:Pricing().keepOwn)
@@ -331,6 +368,13 @@ AuctionHouseFrame.CommoditiesSellFrame = { CachePendingPost = cachePost("confirm
 local tabs = LibStub("LibAHTab-1-0")
 tabs:CreateTab("OtherAddon", widget("Frame"), "Other")
 A.listener:Fire("OnEvent", "ADDON_LOADED", "Blizzard_AuctionHouseUI")
+assert(A.listener.registered.ADDON_LOADED)
+A.listener:Fire("OnEvent", "ADDON_LOADED", "Auctionator")
+activeAddons.AHledger = true
+A.listener:Fire("OnEvent", "ADDON_LOADED", "AHledger")
+runTimers()
+assert(#notices == 2 and notices[2]:find("AHledger") and not notices[2]:find("Auctionator") and A.attached,
+    "a newly loaded provider gets one warning even after the auction tabs attach")
 assert(A.attached and #tabs.internalState.Tabs == 4)
 local buy, sell, cancel = A.buyView, A.sellView, A.cancelView
 do
@@ -460,7 +504,7 @@ assert(not A:FindList("Mats"))
 -- Filters: validation, categories, flags, a price limit and exact names.
 click(buy.filterButton)
 local filters = buy.filterDialog
-assert(filters.shown and filters.shield.shown)
+assert(filters.shown and filters.shield.shown and filters.sort.text == "Lowest price first")
 type_(filters.min, "40"); type_(filters.max, "20"); click(filters.apply)
 assert(filters.shown and filters.error:GetText() ~= "")
 type_(filters.min, "10"); type_(filters.max, "25")
@@ -476,7 +520,12 @@ local query = last("browse")[2]
 assert(query.searchString == "" and query.minLevel == 10 and query.maxLevel == 25)
 assert(query.itemClassFilters == slotFilters and #query.filters == 2 and query.sorts[1].reverseSort)
 assert(buy.filterButton:GetText() == "Filters (6)")
-click(buy.filterButton); click(filters.reset); click(filters.apply)
+click(buy.filterButton)
+assert(filters.sort.text == "Highest price first" and categories[3].text == "Chest")
+click(filters.reset); click(filters.close)
+click(buy.filterButton)
+assert(filters.sort.text == "Highest price first" and categories[3].text == "Chest", "closing discards draft changes")
+click(filters.reset); click(filters.apply)
 assert(buy.queued and last("browse")[2] == query, "a new search waits for the last reply")
 event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 assert(last("browse")[2].minLevel == nil, "then runs")
@@ -498,6 +547,7 @@ assert(not buy.request and buy.note:GetText():find("failed"))
 click(buy.settings)
 local settings = A.settingsDialogs[AuctionHouseFrame]
 assert(settings.shown and settings.modes.percent.checked and settings.percent:GetText() == "6")
+assert(settings.highlightSell.checked and settings.vendorPremium:GetText() == "5", "existing profiles get the default Sell highlight")
 settings.modes.match:Click()
 assert(A:Pricing().mode == "match" and not settings.modes.percent.checked)
 type_(settings.percent, "150"); assert(A:Pricing().percent == 6 and settings.error:GetText() ~= "")
@@ -519,10 +569,83 @@ assert(not buy.shown and not next(buy.registered))
 local bagRows = sell.bags.shown
 assert(bagRows[1].heading == "Trade Goods" and bagRows[4].heading == "Weapons" and bagRows[5].name == "Sword")
 assert(bagRows[2].name == "Herb" and bagRows[2].count == 10 and bagRows[3].name == "Ore", "stacks counted together")
+if not vendorDisabled then
+    local herbRow = rows(sell.bags)[2]
+    local callsBefore = #calls
+    modified = true
+    local swordInBag = bag[2]
+    bag[2] = nil
+    rows(sell.bags)[5]:Click("RightButton")
+    assert(not next(vendorMarks) and #calls == callsBefore, "a vanished item cannot mark a replacement")
+    bag[2] = swordInBag
+    sell:PaintBags()
+    bag[1], bag[4] = bag[4], bag[1]
+    herbRow:Click("RightButton")
+    assert(vendorMarks[herb] and not vendorMarks[ore] and not sell.item and #calls == callsBefore,
+        "the mark follows a moved stack without selecting or posting it")
+    assert(herbRow.cells[1].text:GetText():find("coins", 1, true), "a marked item shows Peddler's coin")
+    herbRow:Click("RightButton")
+    assert(not vendorMarks[herb] and herbRow.cells[1].text:GetText() == "Herb", "the same gesture removes the mark")
+    peddler.toggleBagMark(0, 3)
+    assert(herbRow.cells[1].text:GetText():find("coins", 1, true), "bag-side changes also repaint the sell list")
+    peddler.toggleBagMark(0, 3)
+    bag[1], bag[4] = bag[4], bag[1]
+    modified = false
+    sell:PaintBags()
+end
+do
+    local herbRow, oreRow = rows(sell.bags)[2], rows(sell.bags)[3]
+    vendorValue = 100
+    A:RecordPrice("1", 105)
+    A:RecordPrice("3", 104)
+    sell.bags:Repaint()
+    assert(herbRow.tint:IsShown() and not oreRow.tint:IsShown() and not rows(sell.bags)[1].tint:IsShown(),
+        "exactly 5% above vendor highlights the item; one copper below and headings stay plain")
+    click(sell.settings)
+    type_(settings.vendorPremium, "4")
+    assert(oreRow.tint:IsShown(), "the changed threshold repaints visible rows immediately")
+    type_(settings.vendorPremium, "")
+    assert(A:Pricing().vendorPremium == 4 and settings.error:GetText() ~= "")
+    click(settings.highlightSell)
+    assert(not herbRow.tint:IsShown() and not settings.vendorPremium:IsEnabled())
+    click(settings.done); click(sell.settings)
+    assert(settings.vendorPremium:GetText() == "4" and not settings.highlightSell.checked, "highlight preferences survive reopening")
+    assert(not settings.highlightSellAmount.checked and not settings.vendorPremiumAmount.gold:IsEnabled())
+    click(settings.highlightSellAmount)
+    assert(settings.vendorPremiumAmount:GetValue() == 100 and not herbRow.tint:IsShown(), "the initial amount is one silver per item")
+    type_(settings.vendorPremiumAmount.gold, "1"); type_(settings.vendorPremiumAmount.silver, "2")
+    type_(settings.vendorPremiumAmount.copper, "3")
+    assert(A:Pricing().vendorPremiumAmount == 10203, "gold, silver and copper set the per-item margin")
+    type_(settings.vendorPremiumAmount.gold, "0")
+    type_(settings.vendorPremiumAmount.silver, "0")
+    type_(settings.vendorPremiumAmount.copper, "5")
+    assert(herbRow.tint:IsShown() and not oreRow.tint:IsShown(), "amount-only includes the exact threshold")
+    type_(settings.vendorPremiumAmount.copper, "4")
+    click(settings.highlightSell); type_(settings.vendorPremium, "5")
+    assert(herbRow.tint:IsShown() and not oreRow.tint:IsShown(), "both checked requires the percentage too")
+    type_(settings.vendorPremium, "4"); type_(settings.vendorPremiumAmount.copper, "5")
+    assert(herbRow.tint:IsShown() and not oreRow.tint:IsShown(), "both checked requires the amount too")
+    click(settings.done); click(sell.settings)
+    assert(settings.highlightSell.checked and settings.highlightSellAmount.checked and settings.vendorPremiumAmount:GetValue() == 5)
+    click(settings.highlightSellAmount); click(settings.highlightSell)
+    click(settings.highlightSell); type_(settings.vendorPremium, "5"); click(settings.done)
+    for _, missing in ipairs({ false, 0 }) do
+        vendorValue = missing
+        sell.bags:Repaint()
+        assert(not herbRow.tint:IsShown(), "unknown and zero vendor values have no percentage premium")
+    end
+    vendorValue = 100
+    assert(not A:HighlightSellItem({ id = "unpriced", key = herb }), "an unknown auction price never highlights")
+    vendorValue = 15
+end
 type_(sell.search, "her"); assert(visibleRows(sell.bags) == 2)
 type_(sell.search, "")
 rows(sell.bags)[2]:Click()
 assert(sell.item.name == "Herb" and sell.qty:GetText() == "10", "the whole stack by default")
+sell.iconFrame:Fire("OnEnter")
+assert(GameTooltip:IsOwned(sell.iconFrame) and GameTooltip:IsShown() and GameTooltip.link == bag[1].hyperlink)
+sell.iconFrame:Fire("OnLeave")
+assert(not GameTooltip:IsShown(), "leaving the selected icon hides its item tooltip")
 assert(sell.duration == 1 and sell.durations[1].checked, "the default duration from settings")
 event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
 assert(sell.money:GetValue() == 12 and sell.reason:GetText():find("own"), "keeps your own cheapest price")
@@ -537,13 +660,37 @@ type_(sell.qty, "11"); assert(not sell.post.enabled, "more than you have")
 type_(sell.qty, "10")
 cash = 3; event(sell, "PLAYER_MONEY"); assert(not sell.post.enabled, "the deposit is more than you have")
 cash = 90000; event(sell, "PLAYER_MONEY")
+before = #calls
+vendorValue = nil
 click(sell.post)
+assert(#calls == before and sell.item and sell.note:GetText():find("vendor price"), "uncached vendor data keeps the listing for review")
+vendorValue = 15
+type_(sell.money.copper, "16"); click(sell.durations[2])
+click(sell.post)
+local warning = sell.vendorDialog
+assert(warning:IsShown() and warning.title:GetText():find(GetMoneyString(160), 1, true)
+    and warning.title:GetText():find(GetMoneyString(20), 1, true)
+    and warning.title:GetText():find(GetMoneyString(150), 1, true)
+    and warning.title:GetText():find(GetMoneyString(10), 1, true), "the deposit alone can put a stack below vendor")
+click(warning.no)
+assert(not warning:IsShown() and sell.item and #calls == before and #A:Postings("1") == 0, "declining leaves the post untouched")
+click(sell.post)
+type_(sell.qty, "9"); click(warning.yes)
+assert(sell.item and #calls == before and sell.note:GetText():find("changed"), "an old confirmation cannot post a changed listing")
+click(sell.durations[1]); type_(sell.qty, "10"); click(sell.useSuggested)
+click(sell.post)
+assert(warning:IsShown() and #calls == before, "the suggested undercut also needs confirmation")
+vendorValue = 16; click(warning.yes)
+assert(warning:IsShown() and warning.title:GetText():find(GetMoneyString(160), 1, true) and #calls == before,
+    "a changed vendor value requires a fresh confirmation")
+click(warning.yes); vendorValue = 15
 c = calls[#calls - 1]
 assert(c[1] == "post commodity" and c[3] == 1 and c[4] == 10 and c[5] == 11)
 last("confirm commodity")
 assert(A:Postings("1")[1].p == 11 and A:Postings("1")[1].q == 10, "posting remembered")
 assert(not sell.item and sell.pendingNext == "3", "the next item waits for the bags to update")
 assert(not sell.post.enabled, "double click cannot repost")
+assert(not sell.iconFrame:IsShown(), "the empty form has no item hover target")
 AuctionHouseFrame:SetDialogOverlayShown(false)
 assert(not AuctionHouseFrame.CommoditiesSellFrame.pendingPost, "dismissed warning cannot confirm an old sale")
 bag[1], bag[3] = nil, nil
@@ -557,6 +704,9 @@ A:Pricing().fallback = "vendor"
 click(sell.skip)
 assert(sell.item and sell.item.name == "Sword", "skip moves on")
 assert(sell.item.name == "Sword" and sell.qty:GetText() == "1" and not sell.qty.enabled)
+sell.iconFrame:Fire("OnEnter")
+assert(GameTooltip.itemKey[1] == 2 and GameTooltip.itemKey[3] == 37, "the selected gear tooltip retains its suffix without a link")
+sell.iconFrame:Fire("OnLeave")
 event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
 assert(sell.money:GetValue() == 1203, "6% under the cheapest buyout that is not yours")
 bag[2].guid = "replacement"; bag[2].key = key(2, 99)
@@ -572,6 +722,17 @@ assert(sell.prices.shown and visibleRows(sell.prices) == 1, "price history for t
 sell.histTabs:Select(3)
 assert(visibleRows(sell.posts) == 0)
 sell.histTabs:Select(1)
+event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
+sell.money.gold:SetText("0"); sell.money.silver:SetText("0"); type_(sell.money.copper, "19"); click(sell.post)
+assert(warning:IsShown(), "gear uses its own quoted deposit")
+tabs:SetSelected("MiniQoLBuy")
+assert(not warning:IsShown(), "leaving the sell tab dismisses the warning")
+tabs:SetSelected("MiniQoLSell")
+event(sell, "ITEM_SEARCH_RESULTS_UPDATED", sword)
+sell.money.gold:SetText("0"); sell.money.silver:SetText("0"); type_(sell.money.copper, "20"); click(sell.post)
+assert(not warning:IsShown() and not sell.item, "a buyout minus deposit equal to vendor posts directly")
+last("confirm item")
+AuctionHouseFrame:SetDialogOverlayShown(false)
 
 ---------------------------------------------------------------------------
 -- Cancelling
@@ -616,14 +777,19 @@ last("owned")
 tabs:SetSelected("MiniQoLBuy")
 replicate = { { id = 1, count = 20, buyout = 200 }, { id = 1, count = 5, buyout = 45 },
     { id = 2, count = 1, buyout = 5000, link = "|cff1eff00|Hitem:2::::::37::60|h[Sword]|h|r" } }
-for i = 4, 1203 do replicate[i] = { id = 9, count = 1, buyout = 100 + i } end
+for i = 4, 1202 do replicate[i] = { id = 9, count = 1, buyout = 100 + i } end
+replicate[1203] = { id = 10, count = 2, buyout = 7 }
 click(buy.scanButton)
 last("replicate")
 assert(not buy.scanButton.enabled)
+assert(A.scanBar:IsVisible() and A.scanBar.label:GetText():find("0%%") and A.scanBar.label:GetText():find("Waiting"))
+tabs:SetSelected("MiniQoLSell")
 A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
 assert(A.scan and A.scan.index == 1000, "a thousand a frame")
+assert(A.scanBar:IsVisible() and A.scanBar.label:GetText():find("83%%"), "progress stays visible across tabs")
 runTimers()
 assert(not A.scan and A:PriceOf("1") == 9 and A:PriceOf("2:37") == 5000 and A:PriceOf("9") == 104)
+assert(A:PriceOf("10") == 4 and A.scanBar.label:GetText():find("100%%"), "reads the last listing before completing")
 assert(A:ScanWait() > 0 and not buy.scanButton.enabled, "fifteen minutes between scans")
 assert(A:LinkKey("|Hitem:2::::::37::60|h") == "2:37" and A:LinkKey("|Hitem:5:0:0:0:0:0:0:0|h") == "5")
 assert(A:LinkKey("|Hbattlepet:1234:25|h") == "p1234")
@@ -635,14 +801,60 @@ local tip = widget("GameTooltip")
 tip.lines = nil
 tip.GetItem = function() return "Sword", "|Hitem:2::::::37|h" end
 tip.AddDoubleLine = GameTooltip.AddDoubleLine
+tip.AddLine = function(self, text) self:AddDoubleLine(text) end
 tooltipCalls[1](tip)
-assert(tip.lines and tip.lines[1][1] == "Auction" and tip.lines[1][2] == GetMoneyString(5000))
-ns.loadedAddon = "Auctionator"; tip.lines = nil; tooltipCalls[1](tip)
-assert(tip.lines == nil, "Auctionator shows its own")
-ns.loadedAddon = nil
+assert(tip.lines[2][1] == "Mini QoL" and tip.lines[3][1] == "Vendor" and tip.lines[3][2] == GetMoneyString(vendorValue))
+assert(tip.lines[4][1] == "Auction" and tip.lines[4][2] == GetMoneyString(5000))
+assert(ns:Loaded("Auctionator")); tip.lines = nil; tooltipCalls[1](tip)
+assert(tip.lines[4][2] == GetMoneyString(5000), "enabled Mini QoL prices also work alongside Auctionator")
+ns.Theme:RegisterItemTooltip(function(t, data, header)
+    if data and data.gear then header(); t:AddLine("Gear") end
+end)
+assert(#tooltipCalls == 1, "all Mini QoL sections share the same post-call")
+tip.lines = nil; tooltipCalls[1](tip, { gear = true })
+assert(#tip.lines == 5 and tip.lines[5][1] == "Gear", "one header for gear and prices together")
+tip.GetItem = function() return "New item", "|Hitem:999|h" end
+tip.lines = nil; tooltipCalls[1](tip)
+assert(#tip.lines == 3 and tip.lines[3][1] == "Vendor", "vendor price works without an auction listing")
+vendorValue = 0
+tip.lines = nil; tooltipCalls[1](tip)
+assert(not tip.lines, "no empty header for items with no prices")
+vendorValue = 15
+click(settings.tooltip); tip.lines = nil; tooltipCalls[1](tip)
+assert(not tip.lines, "the price switch hides both rows"); click(settings.tooltip)
 
 A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
 assert(buy.stale and sell.stale and cancel.stale)
+local completed = A:LastScan()
+now = completed + 86400
+A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
+assert(not A.scan and A.scanTimer.delay == 1, "prices exactly one day old are still fresh")
+now = now + 1
+runTimers()
+local auto = A.scan
+assert(auto and A.scanBar:IsShown(), "a stale full scan refreshes from any tab")
+A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
+assert(A.scan == auto and not A:FullScan(), "only one scan per request")
+replicate[1] = { id = 66, count = 1, buyout = 6 }
+A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
+A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
+assert(A:LastScan() == completed and not A:PriceOf("66") and not A.scanBar:IsShown(), "closing discards partial prices")
+A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
+assert(not A.scan and A:ScanWait() == 900, "the server cooldown also applies to interrupted requests")
+now = now + 900; runTimers()
+assert(A.scan and not A.scan.total, "an open auction house retries when the cooldown ends")
+replicate = {}
+A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
+assert(A:LastScan() == now and A.scanBar.label:GetText():find("100%%"), "an empty market completes")
+A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
+ns.db.auctionScans = nil
+A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
+assert(A.scan, "the first visit starts a scan without previous prices")
+runTimers()
+assert(not A.scan and not A:LastScan(), "a timeout never marks prices fresh")
+A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
+now = now + 900; runTimers()
+assert(not A.scan, "a scheduled retry cannot start after leaving the auction house")
 AuctionHouseFrame:SetDisplayMode({ "BrowseResultsFrame" })
 print("Auction tabs: buying, shopping lists and Auctionator import, filters, settings and their migration, selling with stacks, durations and next item, undercut scan and cancelling, full scans, price history and tooltips passed")
 

@@ -15,9 +15,9 @@ assert(data:Collect(106, origin, opts) == nil)
 local function where(x, area) return {[area or 6]={{x,20}}} end
 local npcs = {
 	[1]={name="Guide", spawns=where(10)}, [2]={name="Cook", spawns=where(20)},
-	[3]={name="Foreign mayor", spawns=where(3), friendlyToFaction="H"},
+	[3]={name="Foreign mayor", spawns={[6]={{3,75}}}, friendlyToFaction="H"},
 	[4]={name="Border agent", spawns=where(80,9)},
-	[5]={name="Hostile flight master", spawns=where(5), friendlyToFaction="H"},
+	[5]={name="Hostile flight master", spawns={[6]={{5,75}}}, friendlyToFaction="H"},
 	[6]={name="Banker",spawns=where(40),friendlyToFaction="A"},
 	[7]={name="Wolves",spawns={[6]={{5,10,7},{30,30},{30.2,30},{30.4,30}},[9]={{90,1}}}}
 }
@@ -67,6 +67,10 @@ local db = {QueryNPCSingle=get(npcs),QueryObjectSingle=get(objects),QueryQuestSi
 	IsDoable=function(id) return id~=96 end,IsFriendlyToPlayer=function(f) return f~="H" end,
 	GetItem=function() return {Sources={{Type="object",Id=5}}} end}
 local service = {townsfolk={Innkeeper={3},["Flight Master"]={5},Banker={6},Auctioneer={}}}
+npcs[8]={name="Rival flight master in a neutral port",spawns=where(76),friendlyToFaction="H"}
+table.insert(service.townsfolk["Flight Master"],8)
+npcs[9]={name="Friendly flight master in the port",spawns=where(78),friendlyToFaction="A"}
+table.insert(service.townsfolk["Flight Master"],9)
 local m={QuestieDB=db,ActiveQuests={GetAll=function() return active end},AvailableQuests={__availableQuests=available},
 	QuestiePlayer={GetPlayerLevel=function() return 20 end, faction="Alliance"},
 	Phasing={IsSpawnVisible=function(p) return p~=7 end},Townsfolk=service,
@@ -116,4 +120,26 @@ assert(calls>before and not rows["81:o1:106"].progress and rows["81:o1:106"].lab
 opts.pickups,opts.turnins=false,false
 r,rows=collect()
 assert(not rows["90:start:106"] and not rows["83:end:106"] and rows["81:o1:106"])
+
+-- The densest camp and nearest pickup are guarded. A safe alternative must
+-- survive both the density cutoff and the limit on retained candidates.
+opts.avoidTowns, opts.pickups = true, true
+m.Townsfolk = service
+m.QuestiePlayer.faction = "Alliance"
+local spawns = {{3,75},{3.4,75},{3.6,75},{3.8,75},{50,45}}
+local alt = quest(101,"Choose a camp",{{Type="monster",Id=7}})
+alt.Objectives={{NativeIndex=1,Needed=10,spawnList={{Spawns={[6]=spawns}}}}}
+local trapped = quest(102,"Guarded camp",{{Type="event",Coordinates={[6]={{3,75}}}}})
+trapped.Objectives=trapped.ObjectiveData
+local pickup = quest(103,"Recover the satchel",{},true)
+pickup.startedBy={nil,{8}}
+objects[8]={name="Satchel",spawns={[6]={{1,75},{2,75},{3,75},{4,75},{5,75},{6,75},{60,75}}}}
+origin.x,origin.y=30,750
+r,rows=collect()
+assert(#rows["101:o1:106"].candidates==1 and rows["101:o1:106"].candidates[1].x==500)
+assert(not rows["102:o1:106"] and table.concat(r.why," "):find("inside an enemy town"))
+assert(rows["103:start:106"].candidates[1].x==600)
+opts.avoidTowns=false
+r,rows=collect()
+assert(rows["102:o1:106"], "turning avoidance off restores the guarded objective")
 print("Quest route data: local camps, progress, outside work, special objectives, real log slots, filters and hostile towns passed")

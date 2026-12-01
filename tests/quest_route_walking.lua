@@ -38,6 +38,9 @@ local inside = p(418,64)
 local toInside = walk:Line(b,inside)
 assert(#toInside >= 2 and toInside[#toInside]==inside, "quest giver inside a town remains reachable")
 avoids(toInside,{towns[2],towns[3]})
+local escape = walk:Line(inside,p(250,50))
+assert(#escape > 2, "leave by the near edge instead of walking deeper through the starting town")
+assert(not Walker.ClearSegment(towns,100,50,400,50,inside), "starting in town cannot authorize re-entry later")
 
 local requests, callbacks = {}, 0
 local function done() callbacks=callbacks+1 end
@@ -80,6 +83,7 @@ walk=Walker.New(1,2)
 walk:SetTowns(towns)
 engine.Find = function(_,from,to,reply) reply({p(400,50),p(to.x,to.y)},nil,{}); return {} end
 walk:Measure(a,b,done)
+while #timers>0 do table.remove(timers,1)() end
 assert(not walk:MeasuredPath(a,b) and walk:Estimate(a,b) >= 3*norm(a,b))
 avoids(walk:Line(a,b),towns)
 

@@ -307,21 +307,26 @@ local function Line(text, color)
     GameTooltip:AddLine(text, r, g, b, true)
 end
 
-local function SlotTooltip(slot)
+local function SlotHint(slot)
     local record = AltGear:Viewing()
     if not record then return end
+    Line(("%s's gear, saved %s."):format(record.name or "?", Ago(record.saved)), T.MUTED)
+    if slot.link then Line("Shift-click to link it  \194\183  Ctrl-click to try it on", T.MUTED) end
+end
+
+local function SlotTooltip(slot)
+    if not AltGear:Viewing() then return end
     GameTooltip:SetOwner(slot, "ANCHOR_RIGHT")
     if slot.link then
         if not pcall(GameTooltip.SetHyperlink, GameTooltip, Hyperlink(slot.link)) then
             GameTooltip:SetText(LinkName(slot.link) or slot.info.name, T.Color(T.GOLD))
+            SlotHint(slot)
         end
     else
         GameTooltip:SetText(slot.info.name, T.Color(T.GOLD))
         Line("Nothing worn here.", T.TEXT)
+        SlotHint(slot)
     end
-    Line(" ", T.MUTED)
-    Line(("%s's gear, saved %s."):format(record.name or "?", Ago(record.saved)), T.MUTED)
-    if slot.link then Line("Shift-click to link it  \194\183  Ctrl-click to try it on", T.MUTED) end
     GameTooltip:Show()
 end
 
@@ -338,6 +343,7 @@ local function CreateSlot(parent, real, info)
     slot.icon:SetPoint("BOTTOMRIGHT", -2, 2)
     slot.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     slot:SetScript("OnEnter", SlotTooltip)
+    T:SetItemTooltipHint(slot, SlotHint)
     slot:SetScript("OnLeave", function() GameTooltip:Hide() end)
     slot:SetScript("OnClick", function(self, button)
         if button == "RightButton" then AltGear:OpenMenu(self); return end

@@ -16,7 +16,8 @@ A.SameKey = sameKey
 -- below). fallback: with no buyout at all, a vendor-price multiple or manual.
 -- duration: 1-3, the game's short, medium and long auction lengths.
 local DEFAULTS = { mode = "match", fixed = 1, percent = 5, fallback = "vendor", multiplier = 2,
-    keepOwn = true, nextItem = true, tooltip = true }
+    keepOwn = true, nextItem = true, tooltip = true, highlightSell = true, vendorPremium = 5,
+    highlightSellAmount = false, vendorPremiumAmount = 100 }
 A.DEFAULTS = DEFAULTS
 
 function A:Pricing()
@@ -49,6 +50,23 @@ function A:Tick()
     return AH.SupportsCopperValues() and 1 or 100
 end
 
+local function vendorPrice(item)
+    if item.hasNoValue or (item.key.battlePetSpeciesID or 0) > 0 then return 0 end
+    return select(11, C_Item.GetItemInfo(item.link or item.key.itemID))
+end
+
+function A:HighlightSellItem(item)
+    local rules = self:Pricing()
+    if not rules.highlightSell and not rules.highlightSellAmount then return false end
+    local auction = self:PriceOf(item.id)
+    if not auction then return false end
+    local vendor = vendorPrice(item)
+    if not vendor or vendor <= 0 then return false end
+    local premium = auction - vendor
+    return (not rules.highlightSell or premium * 100 >= vendor * rules.vendorPremium)
+        and (not rules.highlightSellAmount or premium >= rules.vendorPremiumAmount)
+end
+
 -- competitor and owned are the cheapest unit buyouts seen for this exact item.
 -- With keepOwn, a player who already has the cheapest tier keeps that price.
 function A:SuggestedPrice(item, competitor, owned, complete)
@@ -71,9 +89,9 @@ function A:SuggestedPrice(item, competitor, owned, complete)
     end
     if not complete then return nil, "Load more listings to check for a buyout." end
     if rules.fallback ~= "vendor" then return nil, "No buyouts listed. Enter a price." end
-    local name, _, _, _, _, _, _, _, _, _, vendor = C_Item.GetItemInfo(item.link or item.key.itemID)
-    if not name then return nil, "Waiting for the item's vendor price." end
-    if not vendor or vendor <= 0 then return nil, "No vendor price and no buyouts. Enter a price." end
+    local vendor = vendorPrice(item)
+    if not vendor then return nil, "Waiting for the item's vendor price." end
+    if vendor <= 0 then return nil, "No vendor price and no buyouts. Enter a price." end
     local price = math.ceil(vendor * rules.multiplier / tick) * tick
     if price > (MAXIMUM_BID_PRICE or 99999999999) then return nil, "The vendor suggestion is over the auction limit." end
     return math.max(tick, price), ("No buyouts listed: %s x vendor price"):format(rules.multiplier)
@@ -110,7 +128,7 @@ function A:Bags(filter)
                         else
                             local _, _, _, _, _, classID = instant(key.itemID)
                             row = { name = name, icon = info.iconFileID, link = info.hyperlink, key = key, id = id,
-                                count = info.stackCount or 1, quality = info.quality, loc = loc,
+                                count = info.stackCount or 1, quality = info.quality, hasNoValue = info.hasNoValue, loc = loc,
                                 guid = C_Item.GetItemGUID(loc), bag = bag, slot = slot, classID = classID or 15 }
                             byKey[id] = row
                             rows[#rows + 1] = row
@@ -296,10 +314,17 @@ local function cacheConfirmation(frame, ...)
     A.pendingFrame, A.pendingArgs = frame, frame.pendingPost
 end
 
-function A:Post(item, quantity, price, duration)
+function A:Post(item, quantity, price, duration, acceptedDeposit, acceptedVendorTotal)
     if self.pendingFrame and self.pendingArgs == self.pendingFrame.pendingPost then return false end
     local deposit, commodity = self:SellTerms(item, quantity, price, duration)
     if not deposit or deposit > GetMoney() then return false end
+    local vendor = vendorPrice(item)
+    if not vendor then return false, "vendorPending" end
+    local vendorTotal = vendor * quantity
+    if price * quantity - deposit < vendorTotal
+        and (deposit ~= acceptedDeposit or vendorTotal ~= acceptedVendorTotal) then
+        return false, "belowVendor", deposit, vendorTotal
+    end
     -- Some postings need a second server-requested confirmation. Supply the
     -- original arguments to the same confirmation path as the stock Sell tab.
     if commodity then

@@ -215,7 +215,7 @@ function Fishing:RegisterPage()
     feature({ id = "fishing.gearMacro", group = "Swapping", label = "Action bar button",
         kind = "action", button = "Pick up", available = ready,
         run = function() Fishing:PickupGearMacro() end,
-        tooltip = "Puts a \"MiniQoL Fish\" macro on your cursor. Drop it on any action bar: click it to change into the outfit, click again to change back. /mqol fish does the same." })
+        tooltip = "Drop MiniQoL Fish on your action bar. Click to change into your fishing outfit or back again. If combat interrupts fishing and your pole is still equipped, press it to put your weapons back. Any remaining gear goes back on after the fight." })
     checkbox("announceGear", "Swapping", "Say in chat when it swaps",
         "Prints a line each time you change in or out of the outfit, so you know it took.")
 

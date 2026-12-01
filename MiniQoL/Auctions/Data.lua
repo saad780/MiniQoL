@@ -37,7 +37,7 @@ function A:LinkKey(link)
 end
 
 local function readable(value)
-    return value ~= nil and not (issecretvalue and issecretvalue(value))
+    return not (issecretvalue and issecretvalue(value)) and value ~= nil
 end
 
 ---------------------------------------------------------------------------
@@ -62,10 +62,10 @@ function A:PriceDB() return bucket("auctionPrices", self:Realm()) end
 
 function A:Today() return math.floor(GetServerTime() / DAY) end
 
-function A:RecordPrice(id, price, day)
+function A:RecordPrice(id, price, day, db)
     if not id or type(price) ~= "number" or price <= 0 then return end
     day = day or self:Today()
-    local db = self:PriceDB()
+    db = db or self:PriceDB()
     local entry = db[id]
     if not entry then entry = { h = {} }; db[id] = entry end
     if not entry.d or day >= entry.d then entry.p, entry.d = price, day end
@@ -117,9 +117,24 @@ end
 function A:LastScan() return bucket("auctionScans", "time")[self:Realm()] end
 
 function A:ScanWait()
-    local last = self:LastScan()
-    if not last then return 0 end
+    local requested = bucket("auctionScans", "requested")[self:Realm()]
+    local last = math.max(requested or 0, self:LastScan() or 0)
     return math.max(0, last + self.SCAN_COOLDOWN - GetServerTime())
+end
+
+function A:ScheduleAutoScan()
+    if self.scanTimer then self.scanTimer:Cancel(); self.scanTimer = nil end
+    if not self.atAuctionHouse or self.scan then return end
+    local last, wait = self:LastScan(), self:ScanWait()
+    if last then wait = math.max(wait, last + DAY + 1 - GetServerTime()) end
+    if wait > 0 then
+        self.scanTimer = C_Timer.NewTimer(wait, function()
+            self.scanTimer = nil
+            self:ScheduleAutoScan()
+        end)
+    else
+        self:FullScan()
+    end
 end
 
 function A:ScanEvent(event)
@@ -146,8 +161,12 @@ function A:ScanBatch()
         end
     end
     scan.index = stop
-    if scan.progress then scan.progress(stop, scan.total) end
-    if stop >= scan.total then self:FinishScan(true) else C_Timer.After(0, function() self:ScanBatch() end) end
+    if stop >= scan.total then
+        self:FinishScan(true)
+    else
+        self:PaintScan(scan)
+        C_Timer.After(0, function() if self.scan == scan then self:ScanBatch() end end)
+    end
 end
 
 function A:FinishScan(complete)
@@ -156,20 +175,28 @@ function A:FinishScan(complete)
     self.scan = nil
     self.listener:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     local items = 0
-    for id, price in pairs(scan.mins or {}) do
-        self:RecordPrice(id, price)
-        items = items + 1
+    if complete then
+        local day, db = self:Today(), self:PriceDB()
+        for id, price in pairs(scan.mins) do
+            self:RecordPrice(id, price, day, db)
+            items = items + 1
+        end
+        bucket("auctionScans", "time")[self:Realm()] = GetServerTime()
     end
-    if complete then bucket("auctionScans", "time")[self:Realm()] = GetServerTime() end
-    if scan.done then scan.done(complete, items) end
+    self:ScanFinished(scan, complete, items)
+    self:ScheduleAutoScan()
 end
 
-function A:FullScan(progress, done)
+function A:FullScan()
     if self.scan or not AH.ReplicateItems or self:ScanWait() > 0 then return false end
-    self.scan = { progress = progress, done = done }
+    local scan = { index = 0 }
+    self.scan = scan
+    if self.scanTimer then self.scanTimer:Cancel(); self.scanTimer = nil end
+    bucket("auctionScans", "requested")[self:Realm()] = GetServerTime()
     self.listener:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+    self:PaintScan(scan)
+    if self.buyView then self.buyView:PaintControls() end
     AH.ReplicateItems()
-    local scan = self.scan
     C_Timer.After(90, function()
         if self.scan == scan and not scan.total then self:FinishScan(false) end
     end)
@@ -340,22 +367,28 @@ end
 ---------------------------------------------------------------------------
 -- Tooltips
 ---------------------------------------------------------------------------
--- Auctionator adds its own price lines, so these stay out while it is loaded.
-function A:TooltipLine(tooltip)
-    if not self:Pricing().tooltip or ns:Loaded("Auctionator") or not tooltip.GetItem then return end
-    local ok, _, link = pcall(tooltip.GetItem, tooltip)
-    if not ok or not readable(link) then return end
-    local price, day = self:PriceOf(self:LinkKey(link))
-    if not price then return end
-    local ago = self:Today() - day
-    local label = ago <= 0 and "Auction" or ("Auction (%dd ago)"):format(ago)
-    tooltip:AddDoubleLine(label, GetMoneyString(price, true), 1, 0.82, 0, 1, 1, 1)
+function A:TooltipLine(tooltip, data, header)
+    if not self:Pricing().tooltip then return end
+    local link = data and data.hyperlink
+    if not readable(link) and tooltip.GetItem then link = select(2, tooltip:GetItem()) end
+    if not readable(link) then link = nil end
+    local itemID = data and data.id
+    local id = self:LinkKey(link) or (readable(itemID) and tostring(itemID))
+    if not id then return end
+    local price, day = self:PriceOf(id)
+    local vendor = id:sub(1, 1) ~= "p" and select(11, C_Item.GetItemInfo(link or itemID))
+    if readable(vendor) and type(vendor) == "number" and vendor > 0 then
+        header()
+        tooltip:AddDoubleLine("Vendor", GetMoneyString(vendor, true), 0.75, 0.75, 0.75, 1, 1, 1)
+    end
+    if price then
+        local ago = self:Today() - day
+        local label = ago <= 0 and "Auction" or ("Auction (%dd ago)"):format(ago)
+        header()
+        tooltip:AddDoubleLine(label, GetMoneyString(price, true), 0.75, 0.75, 0.75, 1, 1, 1)
+    end
 end
 
 function A:HookTooltips()
-    if self.tooltipsHooked or not (TooltipDataProcessor and Enum.TooltipDataType) then return end
-    self.tooltipsHooked = true
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
-        pcall(self.TooltipLine, self, tooltip)
-    end)
+    ns.Theme:RegisterItemTooltip(function(tooltip, data, header) self:TooltipLine(tooltip, data, header) end)
 end

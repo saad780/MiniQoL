@@ -201,7 +201,8 @@ feature({ id = "wayfinder.questRouteLevelWindow", page = "maps", group = "Zone q
 wayfinderSlider("questRouteAbove", "Zone quest route", "Levels above me", nil, 0, 10, 1)
 wayfinderSlider("questRouteBelow", "Zone quest route", "Levels below me", nil, 0, 20, 1)
 wayfinder("questRouteWalk", "Zone quest route", "Follow walking paths")
-wayfinder("questRouteAvoidTowns", "Zone quest route", "Avoid enemy towns")
+wayfinder("questRouteAvoidTowns", "Zone quest route", "Avoid enemy towns",
+    "Route around enemy guards. If a quest stop has no location outside town, /mqol route why explains the omission.")
 wayfinder("questRouteRoads", "Zone quest route", "Prefer roads for quest routes")
 wayfinder("questRouteDry", "Zone quest route", "Prefer dry ground")
 wayfinder("questRouteArrow", "Zone quest route", "Point the arrow at the next stop")

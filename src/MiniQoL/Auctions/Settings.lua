@@ -111,8 +111,41 @@ local function settingsDialog(owner)
     f.nextItem:SetPoint("TOPLEFT", X, y)
     y = y - 34
 
+    heading("Highlight Sell items that meet every checked minimum")
+    f.highlightSell = UI.Check(f, "Percentage above vendor", function(_, on)
+        A:Pricing().highlightSell = on; changed()
+    end)
+    f.highlightSell:SetPoint("TOPLEFT", X, y)
+    f.vendorPremium = UI.Input(f, 46, 4)
+    f.vendorPremium:SetPoint("TOPLEFT", X + 193, y - 2)
+    local aboveVendor = UI.Text(f, "GameFontHighlight", "%")
+    aboveVendor:SetPoint("LEFT", f.vendorPremium, "RIGHT", 6, 0)
+    f.vendorPremium:SetScript("OnTextChanged", function(box, user)
+        if not user then return end
+        local value = tonumber(box:GetText())
+        if value and value >= 0 and value <= 9999 and value == math.floor(value) then
+            A:Pricing().vendorPremium = value
+            f.error:SetText("")
+            changed()
+        else
+            f.error:SetText("Enter a whole percentage from 0 to 9999.")
+        end
+    end)
+    y = y - 26
+    f.highlightSellAmount = UI.Check(f, "Amount above vendor", function(_, on)
+        A:Pricing().highlightSellAmount = on; changed()
+    end)
+    f.highlightSellAmount:SetPoint("TOPLEFT", X, y)
+    f.vendorPremiumAmount = UI.MoneyInput(f, function(money, user)
+        if not user then return end
+        A:Pricing().vendorPremiumAmount = money:GetValue()
+        changed()
+    end)
+    f.vendorPremiumAmount:SetPoint("TOPLEFT", X + 188, y - 2)
+    y = y - 32
+
     heading("Prices")
-    f.tooltip = UI.Check(f, "Show auction prices in item tooltips", function(_, on) A:Pricing().tooltip = on; changed() end)
+    f.tooltip = UI.Check(f, "Show auction and vendor prices in item tooltips", function(_, on) A:Pricing().tooltip = on; changed() end)
     f.tooltip:SetPoint("TOPLEFT", X, y)
     y = y - 26
     f.scanInfo = UI.Text(f, "GameFontHighlightSmall", "")
@@ -142,12 +175,16 @@ local function settingsDialog(owner)
         for i, b in ipairs(self.durations) do b:SetChecked(rules.duration == i) end
         self.keepOwn:SetChecked(rules.keepOwn)
         self.nextItem:SetChecked(rules.nextItem)
+        self.highlightSell:SetChecked(rules.highlightSell)
+        self.vendorPremium:SetEnabled(rules.highlightSell)
+        self.highlightSellAmount:SetChecked(rules.highlightSellAmount)
+        self.vendorPremiumAmount:SetEnabled(rules.highlightSellAmount)
         self.tooltip:SetChecked(rules.tooltip)
         local items = 0
         for _ in pairs(A:PriceDB()) do items = items + 1 end
         local last = A:LastScan()
         local scan = last and ("Last full scan: %s ago."):format(SecondsToTime(math.max(60, GetServerTime() - last), true))
-            or "No full scan yet: use Full scan on QoL Buy."
+            or "Prices will be scanned on your next visit to the auction house."
         self.scanInfo:SetText(("Prices known for %s items on this realm. %s"):format(
             BreakUpLargeNumbers and BreakUpLargeNumbers(items) or items, scan))
     end
@@ -156,6 +193,8 @@ local function settingsDialog(owner)
         self.percent:SetText(tostring(rules.percent))
         self.fixed:SetValue(rules.fixed)
         self.multiplier:SetText(tostring(rules.multiplier))
+        self.vendorPremium:SetText(tostring(rules.vendorPremium))
+        self.vendorPremiumAmount:SetValue(rules.vendorPremiumAmount)
         self:Paint()
     end
     return f

@@ -75,6 +75,7 @@ function ns.Navigation:RemoveWaypoint(rec)
     ns:Fire("WAYPOINT_REMOVED",rec)
 end
 local reads, dropped, ready, waiting, requestedWalks = 0,false,false,false,0
+local towns = {}
 local function t(k,kind,id,wx,after)
     return {key=k,kind=kind,questID=id,quest="Quest "..id,label=kind.." "..id,
         after=after or {},candidates={{x=wx,y=0}}}
@@ -86,7 +87,7 @@ function ns.QuestRouteData:Collect(id,origin,opts,tick)
     local tasks={t("camp","objective",1,350),t("return","turnin",1,270,{"camp"}),t("near","objective",2,22)}
     if ready then tasks={t("return","turnin",1,270),tasks[3]} end
     if dropped then table.remove(tasks) end
-    return {tasks=tasks,activeIDs={[1]=true,[2]=not dropped},towns={},slots=2,why={"A quest outside this zone"}}
+    return {tasks=tasks,activeIDs={[1]=true,[2]=not dropped},towns=towns,slots=2,why={"A quest outside this zone"}}
 end
 ns.Walking = { Compat={GetPlayerFaction=function() return "Horde" end},Nav={Path={
     Find=function(_,a,b,cb)
@@ -115,6 +116,10 @@ local before=reads
 for i=1,12 do event("QUEST_LOG_UPDATE") end
 advance(0.75); assert(reads==before)
 advance(0.4); assert(reads==before+1)
+towns={{x=180,y=0,radius=30}}
+event("QUEST_LOG_UPDATE"); advance(2)
+assert(r:GetView()~=view and r:GetView().towns==towns, "new town evidence must replan an unchanged quest log")
+towns={}; event("QUEST_LOG_UPDATE"); advance(2)
 r:Click("return","next")
 advance(1)
 assert(r:GetView().stops[1].task.key=="camp" and r:GetView().stops[2].task.key=="return")

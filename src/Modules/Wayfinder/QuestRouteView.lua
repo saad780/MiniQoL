@@ -328,30 +328,53 @@ local function Legs(s, view, project, wx, wy)
             local mode = i == 1 and "first" or "later"
             local path = view.paths and view.paths[i]
             local start = 1
+            local lastX, lastY = from.x, from.y
+            local towns = view.towns
+            local function clear(x, y, xx, yy, source)
+                return not towns or #towns == 0 or ns.QuestRouteWalking.ClearSegment(towns, x, y, xx, yy, source)
+            end
             if i == 1 and wx then
                 ax, ay = project(wx, wy)
+                lastX, lastY = wx, wy
                 if path and #path > 0 then
                     local jx, jy
                     start, jx, jy = Join(path, from, wx, wy)
                     local x, y = project(jx, jy)
-                    Clip(s, ax, ay, x, y, mode)
-                    ax, ay = x, y
+                    if clear(wx, wy, jx, jy, {x=wx,y=wy}) then Clip(s, ax, ay, x, y, mode) end
+                    ax, ay, lastX, lastY = x, y, jx, jy
                 end
+            end
+            local nextDetail = start
+            local function connect(x, y, bx, by, j)
+                if clear(lastX, lastY, x, y, from) then
+                    Clip(s, ax, ay, bx, by, mode)
+                else
+                    -- At low zoom a sampled chord can cut across a town.
+                    -- Draw the original bends for just this stretch.
+                    for k = nextDetail, j do
+                        local xx, yy = XY(path[k])
+                        local px, py = project(xx, yy)
+                        if clear(lastX, lastY, xx, yy, from) then Clip(s, ax, ay, px, py, mode) end
+                        ax, ay, lastX, lastY = px, py, xx, yy
+                    end
+                    if clear(lastX, lastY, x, y, from) then Clip(s, ax, ay, bx, by, mode) end
+                end
+                ax, ay, lastX, lastY, nextDetail = bx, by, x, y, j+1
             end
             if path and quota > 1 then
                 local stride = max(1, ceil((#path-start+1) / (quota-1)))
                 for j=start, #path, stride do
-                    local x, y = project(XY(path[j]))
-                    if (x-ax)^2 + (y-ay)^2 > 9 then
-                        Clip(s, ax, ay, x, y, mode)
-                        ax, ay = x, y
+                    local x, y = XY(path[j])
+                    local bx, by = project(x, y)
+                    if (bx-ax)^2 + (by-ay)^2 > 9 then
+                        connect(x, y, bx, by, j)
                     end
                 end
             end
             -- An empty path means the town bypass found no safe connection.
             if not path or #path > 0 then
-                local x, y = project(target.x, target.y)
-                Clip(s, ax, ay, x, y, mode)
+                local bx, by = project(target.x, target.y)
+                connect(target.x, target.y, bx, by, path and #path or 0)
             end
         end
         from = target

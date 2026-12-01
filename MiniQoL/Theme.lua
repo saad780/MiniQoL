@@ -88,6 +88,49 @@ function T:Rule(parent, alpha)
     return line
 end
 
+-- Draw all additions to an item's tooltip in one post-call, so other addons
+-- can't insert their section between our gear advice, prices and hover hints.
+local itemWriters, ownerWriters = {}, setmetatable({}, { __mode = "k" })
+local itemTooltipsHooked = false
+local function DrawItemSection(tooltip, data)
+    if tooltip.IsForbidden and tooltip:IsForbidden() then return end
+    local added = false
+    local function header()
+        if added then return end
+        added = true
+        tooltip:AddLine(" ")
+        tooltip:AddLine("Mini QoL", unpack(T.GOLD))
+    end
+    for _, write in ipairs(itemWriters) do write(tooltip, data, header) end
+    if tooltip == GameTooltip and tooltip.GetOwner then
+        local owner = tooltip:GetOwner()
+        local write = owner and ownerWriters[owner]
+        if write then header(); write(owner) end
+    end
+end
+
+local function HookItemTooltips()
+    if itemTooltipsHooked then return end
+    if TooltipDataProcessor and Enum and Enum.TooltipDataType then
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, DrawItemSection)
+    else
+        for _, tip in ipairs({ GameTooltip, ItemRefTooltip }) do
+            if tip.HookScript then tip:HookScript("OnTooltipSetItem", DrawItemSection) end
+        end
+    end
+    itemTooltipsHooked = true
+end
+
+function T:RegisterItemTooltip(write)
+    itemWriters[#itemWriters + 1] = ns.Guarded and ns.Guarded(write, "Item tooltip") or write
+    HookItemTooltips()
+end
+
+function T:SetItemTooltipHint(owner, write)
+    ownerWriters[owner] = write
+    HookItemTooltips()
+end
+
 function T:Tip(frame, title, body, anchor)
     frame:HookScript("OnEnter", function(self)
         local text = type(title) == "function" and title(self) or title

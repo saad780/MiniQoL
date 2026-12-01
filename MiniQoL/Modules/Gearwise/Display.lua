@@ -60,7 +60,7 @@ local function TooltipLink(tooltip, data)
 	if tooltip.GetItem then local _, link = tooltip:GetItem(); if ns.Text(link) then return link end end
 end
 
-function Display:Tooltip(tooltip, data)
+function Display:Tooltip(tooltip, data, header)
 	if not ns.db or not ns.db.tooltips or not ns.profile or self.inTooltip then return end
 	if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
 	local link = TooltipLink(tooltip, data)
@@ -72,7 +72,7 @@ function Display:Tooltip(tooltip, data)
 	tooltip.gearwiseAdded = true
 	tooltip.gearwiseLink = link
 	tooltip.gearwiseRevision = ns.revision
-	tooltip:AddLine(" ")
+	if header then header() else tooltip:AddLine(" ") end
 	local color, verdict = "|cffadb6c2", "Similar stats"
 	local owner = tooltip.GetOwner and tooltip:GetOwner()
 	local name = owner and owner.GetName and owner:GetName()
@@ -407,7 +407,9 @@ function Display:Init()
 			tip.gearwiseAdded, tip.gearwiseLink, tip.gearwiseRevision = nil, nil, nil
 		end)
 	end
-	if TooltipDataProcessor and Enum and Enum.TooltipDataType then
+	if MiniQoL and MiniQoL.Theme then
+		MiniQoL.Theme:RegisterItemTooltip(function(tip, data, header) self:Tooltip(tip, data, header) end)
+	elseif TooltipDataProcessor and Enum and Enum.TooltipDataType then
 		TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tip, data) self:Tooltip(tip, data) end)
 	else
 		for _, tooltip in ipairs({ GameTooltip, ItemRefTooltip }) do

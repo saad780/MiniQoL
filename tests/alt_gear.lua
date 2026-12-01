@@ -133,7 +133,12 @@ CLASS_ICON_TCOORDS = { SHAMAN = { 0.25, 0.49, 0.25, 0.5 }, MAGE = { 0.25, 0.49, 
 
 GameTooltip = { lines = {} }
 function GameTooltip:SetOwner(owner) self.owner, self.lines, self.title, self.hyperlink = owner, {}, nil, nil end
-function GameTooltip:SetHyperlink(value) self.hyperlink = value end
+function GameTooltip:GetOwner() return self.owner end
+function GameTooltip:HookScript(event, fn) self[event] = fn end
+function GameTooltip:SetHyperlink(value)
+    self.hyperlink = value
+    if self.OnTooltipSetItem then self:OnTooltipSetItem() end
+end
 function GameTooltip:SetText(text) self.title = text end
 function GameTooltip:AddLine(text) self.lines[#self.lines + 1] = text end
 GameTooltip.Show, GameTooltip.Hide = noop, noop
@@ -430,6 +435,7 @@ assert(not details:find("Realm", 1, true), "your own realm goes without saying")
 head.scripts.OnEnter(head)
 equal(GameTooltip.hyperlink, "item:201::::::::60:::::", "hovering shows the item's own tooltip")
 assert(TooltipSays("Thrall's gear, saved 3 hours ago."), "and whose it is")
+equal(GameTooltip.lines[2], "Mini QoL", "the gear note has the addon header")
 click(head)
 equal(modified, thrall.items[1], "a click goes to the game's link and try-on handling")
 shirt.scripts.OnEnter(shirt)

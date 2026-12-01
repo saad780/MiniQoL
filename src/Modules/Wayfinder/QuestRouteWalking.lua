@@ -17,24 +17,34 @@ local function squared(a, b)
     return (a.x - b.x)^2 + (a.y - b.y)^2
 end
 
-local function clear(a, b, towns, source, destination)
-    local dx, dy = b.x - a.x, b.y - a.y
+-- A player already in a town may leave it. Only an outward segment from
+-- inside qualifies; being the starting town never opens it to re-entry.
+function Walk.ClearSegment(towns, ax, ay, bx, by, source, destination)
+    local dx, dy = bx - ax, by - ay
     local span = dx*dx + dy*dy
     for _, c in ipairs(towns) do
         local r2 = c.radius*c.radius
-        if not (source and squared(source,c) < r2 or destination and squared(destination,c) < r2) then
-            local t = span > 0 and ((c.x-a.x)*dx + (c.y-a.y)*dy) / span or 0
-            t = max(0, min(1, t))
-            if (a.x - c.x + t*dx)^2 + (a.y - c.y + t*dy)^2 < r2 then return false end
+        local x, y = ax-c.x, ay-c.y
+        local dot = x*dx + y*dy
+        local t = span > 0 and max(0, min(1, -dot / span)) or 0
+        if (x+t*dx)^2 + (y+t*dy)^2 < r2 then
+            local leaving = dot >= 0 and x*x+y*y < r2 and source and squared(source,c) < r2
+            local entering = dot+span <= 0 and (bx-c.x)^2+(by-c.y)^2 < r2
+                and destination and squared(destination,c) < r2
+            if not leaving and not entering then return false end
         end
     end
     return true
+end
+local function clear(a, b, towns, source, destination)
+    return Walk.ClearSegment(towns, a.x, a.y, b.x, b.y, source, destination)
 end
 
 local function geometry(towns, tick)
     local points, edges = {}, {}
     for _, c in ipairs(towns) do
-        local radius = c.radius / math.cos(math.pi/8) + 2
+        -- Leave room for the terrain path to bend between successive turns.
+        local radius = (c.radius + 40) / math.cos(math.pi/8)
         for i = 1, 8 do
             local angle = i * math.pi / 4
             local p = { x = c.x + radius*math.cos(angle), y = c.y + radius*math.sin(angle) }
@@ -83,6 +93,7 @@ function Walk:SetTowns(towns, tick)
     self.busy, self.job = false, nil
     if job and self.engine then self.engine.Cancel(job) end
     self.legs, self.keys, self.cursor, self.samples, self.ratio = {}, {}, 1, 0, 1
+    return true
 end
 
 local function obstacles(self)
@@ -104,10 +115,12 @@ end
 
 -- One shortest-path tree per source candidate serves all of its obstructed
 -- outgoing legs. Direct, unobstructed legs never need this search.
-local function treeFrom(index, source, tick)
-    if index.trees[source] then return index.trees[source] end
+local function treeFrom(index, source, tick, omit)
+    if not omit and index.trees[source] then return index.trees[source] end
     local distance, prev, done = {}, {}, {}
-    for _, portal in ipairs(access(index, source, tick)) do distance[portal[1]] = portal[2] end
+    for _, portal in ipairs(access(index, source, tick)) do
+        if not (omit and omit[index.points[portal[1]]]) then distance[portal[1]] = portal[2] end
+    end
     while true do
         local nextVertex, best
         for i = 1, #index.points do
@@ -118,22 +131,24 @@ local function treeFrom(index, source, tick)
         done[nextVertex] = true
         for _, edge in ipairs(index.edges[nextVertex]) do
             local v, d = edge[1], best + edge[2]
-            if not distance[v] or d < distance[v] then distance[v], prev[v] = d, nextVertex end
+            if not (omit and omit[index.points[v]]) and (not distance[v] or d < distance[v]) then
+                distance[v], prev[v] = d, nextVertex
+            end
         end
         tick()
     end
     local tree = {distance=distance, prev=prev}
-    index.trees[source] = tree
+    if not omit then index.trees[source] = tree end
     return tree
 end
 
-local function bypass(self, a, b, needPath)
+local function bypass(self, a, b, needPath, omit)
     local index = obstacles(self)
     if #index.towns == 0 or clear(a, b, index.towns, a, b) then
         return length(a, b), needPath and {a, b}
     end
     local tick = self.tick or noop
-    local tree = treeFrom(index, a, tick)
+    local tree = treeFrom(index, a, tick, omit)
     local cost, last
     for _, endpoint in ipairs(access(index, b, tick)) do
         local d = tree.distance[endpoint[1]]
@@ -242,36 +257,56 @@ function Walk:Measure(a, b, notify)
     local engine = ns.Walking and ns.Walking.Nav.Path
     if not engine or known or self.busy or self.cancelled then return false end
     self.engine, self.busy = engine, true
-    local estimated, fallback = bypass(self, a, b, true)
     -- A candidate may own thousands of spawns. The measured cache needs its
     -- position only, even after the player switches quests or levels up.
     a, b = {x=a.x, y=a.y, z=a.z}, {x=b.x, y=b.y, z=b.z}
-    local path, cost, index, epoch = {a}, 0, 1, self.epoch
-    local function cancelled() return self.cancelled or self.epoch ~= epoch end
-    local function finish(ok)
-        if cancelled() then return end
+    local rawGhost = UnitIsGhost and UnitIsGhost("player")
+    local options = Walk.Options(self.mapID, ns.Readable(rawGhost) and rawGhost == true)
+    self:FindPath(a, b, options, self, function(path, cost, estimated)
         self.busy, self.job = false, nil
         local old = self.keys[self.cursor]
         if old then self.legs[old] = nil end
         self.keys[self.cursor] = k
         self.cursor = self.cursor % 384 + 1
-        self.legs[k] = { from = a, to = b, cost = ok and cost or 3 * estimated, points = ok and path or nil }
-        if ok and estimated > 5 then
+        self.legs[k] = { from = a, to = b, cost = path and cost or 3 * estimated, points = path }
+        if path and estimated > 5 then
             self.samples = min(32, self.samples + 1)
             self.ratio = self.ratio + (max(1, min(4, cost / estimated)) - self.ratio) / self.samples
         end
         self.revision = self.revision + 1
         notify()
-    end
+    end)
+    return true
+end
+
+-- The arrow and the optimizer use the same terrain searches and check every
+-- returned segment, including the bridges to the router's snapped endpoints.
+function Walk:FindPath(a, b, options, search, done)
+    local estimated, fallback = bypass(self, a, b, true)
     if #fallback < 2 then
-        estimated = length(a,b)
-        finish(false)
-        return true
+        done(nil, nil, length(a,b))
+        return
     end
-    fallback[1], fallback[#fallback] = a, b
-    local rawGhost = UnitIsGhost and UnitIsGhost("player")
-    local options = Walk.Options(self.mapID, ns.Readable(rawGhost) and rawGhost == true)
-    local function nextPart()
+    local engine = ns.Walking.Nav.Path
+    local path, cost, index, epoch = {a}, 0, 1, self.epoch
+    local retries, tryOtherSide = 0, #fallback > 2
+    local function cancelled() return search.cancelled or self.cancelled or self.epoch ~= epoch end
+    local nextPart
+    local function finish(ok)
+        if not ok and tryOtherSide then
+            -- A ridge or river can make the nearer side of town impassable.
+            local omit = {}
+            for i=2,#fallback-1 do omit[fallback[i]] = true end
+            local _, other = bypass(self, a, b, true, omit)
+            if #other >= 2 then
+                fallback, path, cost, index, retries, tryOtherSide = other, {a}, 0, 1, 0, false
+                C_Timer.After(0, nextPart)
+                return
+            end
+        end
+        done(ok and path or nil, cost, estimated)
+    end
+    nextPart = function()
         if cancelled() then return end
         local start, goal = fallback[index], fallback[index + 1]
         if not goal then finish(true); return end
@@ -286,14 +321,27 @@ function Walk:Measure(a, b, notify)
         local answered = false
         local function result(points, _, job)
             if answered or cancelled() then return end
-            answered, self.job = true, nil
+            answered, search.job = true, nil
             if not points or #points == 0 or (job and job.reached) then finish(false); return end
+            local previous = start
+            local safe = true
             for _, p in ipairs(points) do
-                if not clear(path[#path], p, self.towns, a, b) then finish(false); return end
+                if not clear(previous, p, self.towns, a, b) then safe = false; break end
+                previous = p
+            end
+            if not safe or not clear(previous, goal, self.towns, a, b) then
+                -- The terrain search sometimes rejoins a road inside town.
+                -- Give it an intermediate target on the safe side of the bend.
+                if retries >= 2 or length(start, goal) < 40 then finish(false); return end
+                retries = retries + 1
+                table.insert(fallback, index+1, {x=(start.x+goal.x)/2, y=(start.y+goal.y)/2})
+                C_Timer.After(0, nextPart)
+                return
+            end
+            for _, p in ipairs(points) do
                 cost = cost + length(path[#path], p)
                 path[#path + 1] = p
             end
-            if not clear(path[#path], goal, self.towns, a, b) then finish(false); return end
             cost = cost + length(path[#path], goal)
             path[#path + 1] = goal
             index = index + 1
@@ -301,9 +349,11 @@ function Walk:Measure(a, b, notify)
         end
         local ok, handle = pcall(engine.Find, self.cont, start, goal, result, options)
         if not answered then
-            if ok and handle then self.job = handle else result(nil) end
+            if ok and handle then
+                search.job = handle
+                if search.urgent then handle.urgent = true end
+            else result(nil) end
         end
     end
     nextPart()
-    return true
 end

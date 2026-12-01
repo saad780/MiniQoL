@@ -23,7 +23,9 @@ local function SingleLine(parent, font, color, width, point, x, y)
 end
 
 local function ResultRow(key, y, result)
-    local row = ns:Row("explorer." .. key, 46)
+    local terms, explanation = E:SourceDetails(result)
+    local height = terms and 62 or 46
+    local row = ns:Row("explorer." .. key, height)
     if not row.name then
         T:Chrome(row, T.BG_CARD, T.RULE)
         local icon = CreateFrame("Button", nil, row)
@@ -43,6 +45,7 @@ local function ResultRow(key, y, result)
         end)
         row.name = SingleLine(row, "GameFontHighlight", T.TEXT, 345, "TOPLEFT", 46, -7)
         row.detail = SingleLine(row, "GameFontDisableSmall", T.MUTED, 452, "BOTTOMLEFT", 46, 7)
+        row.terms = SingleLine(row, "GameFontHighlightSmall", T.TEXT, 452, "BOTTOMLEFT", 46, 7)
         row.gain = SingleLine(row, "GameFontHighlightSmall", T.GOOD, 105, "TOPLEFT", 395, -8)
         row.gain:SetJustifyH("RIGHT")
         row.waypoint = T:Button(row, "Waypoint", 103, 24, function() E.Waypoint(row.result) end)
@@ -51,7 +54,10 @@ local function ResultRow(key, y, result)
     row.result = result
     row:SetPoint("TOPLEFT", 0, -y)
     row.name:SetPoint("TOPLEFT", result.itemID and 46 or 10, -7)
-    row.detail:SetPoint("BOTTOMLEFT", result.itemID and 46 or 10, 7)
+    row.detail:SetPoint("BOTTOMLEFT", result.itemID and 46 or 10, terms and 23 or 7)
+    row.terms:SetText(terms or "")
+    row.terms:SetShown(terms ~= nil)
+    row.explanation = explanation
     row.item:SetShown(result.itemID ~= nil)
     if result.itemID then
         local getIcon = C_Item and C_Item.GetItemIconByID or GetItemIcon
@@ -74,6 +80,8 @@ local function ResultRow(key, y, result)
     if not row.hasTip then
         T:Tip(row, function() return row.result.name end, function()
             local item, text = row.result, row.detail:GetText()
+            if row.terms:IsShown() then text = text .. "\n" .. row.terms:GetText() end
+            if row.explanation then text = text .. "\n" .. row.explanation end
             if item.planOnly or item.breakEven then text = text .. ("\nCurrent estimate %+.1f score."):format(item.delta)
             elseif item.empty then text = text .. "\nFills an empty slot."
             elseif item.percent then text = text .. ("\n%.1f%% above the equipped slot score."):format(item.percent) end
@@ -83,7 +91,7 @@ local function ResultRow(key, y, result)
         end)
         row.hasTip = true
     end
-    return y + 50
+    return y + height + 4
 end
 
 local function ResetScroll()
@@ -167,47 +175,56 @@ function E:RenderSearch(y)
     return y
 end
 
+local function NearbyVisible() return Visible("nearby") end
+
+local function RefreshNearby()
+    if NearbyVisible() then ns:Refresh() end
+end
+
 local refreshTimer
 local function RefreshGearSoon()
-    if refreshTimer then return end
+    if refreshTimer or not NearbyVisible() then return end
     refreshTimer = C_Timer.NewTimer(0.45, function()
         refreshTimer = nil
-        E:CancelUpgrades()
-        if Visible("nearby") then ns:Refresh() end
+        RefreshNearby()
     end)
 end
 
-local function ScanFinished(scan)
-    if scan and not scan.running then
-        scan.time = GetTime()
-    end
-    if Visible("nearby") then ns:Refresh() end
-end
-
-local function NearbyVisible() return Visible("nearby") end
-
 local events = CreateFrame("Frame")
-for _, event in ipairs({ "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP",
+local merchantQueued = false
+for _, event in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP",
     "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "CHARACTER_POINTS_CHANGED",
-    "SKILL_LINES_CHANGED", "SPELLS_CHANGED", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED",
+    "SKILL_LINES_CHANGED", "UPDATE_FACTION", "SPELLS_CHANGED", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_REGEN_ENABLED",
     "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED",
-    "PLAYERBANKBAGSLOTS_CHANGED", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }) do
+    "PLAYERBANKBAGSLOTS_CHANGED", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT", "MERCHANT_SHOW", "MERCHANT_UPDATE" }) do
     pcall(events.RegisterEvent, events, event)
 end
 events:SetScript("OnEvent", function(_, event, id, success)
-    if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
+    if event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
+        if merchantQueued then return end
+        merchantQueued = true
+        C_Timer.After(0, function()
+            merchantQueued = false
+            if E:RecordMerchantPrices() and NearbyVisible() then ns:Refresh() end
+        end)
+    elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
         if success then E:UpgradeItemArrived(id) end
         local effects = Gearwise and Gearwise.Effects
         if success and effects and effects.waitingForStorage[id] then
             effects.waitingForStorage[id] = nil
-            if NearbyVisible() then RefreshGearSoon() else E:CancelUpgrades() end
+            E:CancelUpgrades()
+            RefreshGearSoon()
         end
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if NearbyVisible() then ns:Refresh() end
-    elseif Visible("nearby") then
+        RefreshNearby()
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if E.scan then E.scan.checkBags = true end
+        RefreshGearSoon()
+    elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD" then
         RefreshGearSoon()
     else
         E:CancelUpgrades()
+        RefreshGearSoon()
     end
 end)
 
@@ -271,23 +288,30 @@ function E:RenderNearby(y)
     local profile = Gearwise.profile
     row.build:SetText(profile.label and ("Score gain for " .. profile.label .. " " .. (profile.className or "")) or "Gear score gain")
     y = y + 33
-    if InCombatLockdown() then return ns:Note("nearby.status", "Gear comparisons resume after combat.", y) end
-
+    local inCombat = InCombatLockdown()
+    local zone = E.Zone(mapID)
     local scan = self.scan
-    if not scan or scan.mapID ~= mapID or scan.slot ~= gearSlot or not SameBuild(scan, Gearwise.profile)
-        or (scan.time and GetTime() - scan.time > 30) then
-        self:StartUpgrades(gearSlot, ScanFinished, NearbyVisible)
+    if scan and (scan.zone ~= zone or scan.slot ~= gearSlot or not SameBuild(scan, profile)
+        or (not inCombat and scan:BagEquipmentChanged())) then
+        self:CancelUpgrades()
+        scan = nil
+    end
+    if inCombat and (not scan or not scan.nearby or scan.checkBags) then
+        return ns:Note("nearby.status", "Gear comparisons resume after combat.", y)
+    end
+    if not scan then
+        self:StartUpgrades(gearSlot, RefreshNearby, NearbyVisible)
         scan = self.scan
     end
+    scan:resume()
     if not scan.nearby then return ns:Note("nearby.status", "Checking gear sources against your equipped items…", y) end
-    scan:retry()
     local localCount, outsideCount
-    y, localCount = RenderGearGroup("local", E.MapName(E.Zone(mapID)) or "Current zone", scan.nearby, y)
+    y, localCount = RenderGearGroup("local", E.MapName(zone) or "Current zone", scan.nearby, y)
     y, outsideCount = RenderGearGroup("outside", "Other zones · selected upgrades", scan.elsewhere, y)
     y = RenderGearGroup("sets", "Local set options with pieces you own", scan.setOptions, y)
     y = RenderGearGroup("procs", "Local on-hit effects with an unknown rate", scan.procOptions, y)
     if scan.checkingElsewhere then
-        y = ns:Note("nearby.status", "Checking other zones…", y)
+        y = ns:Note("nearby.status", inCombat and "Gear comparisons resume after combat." or "Checking other zones…", y)
     elseif localCount + outsideCount == 0 and not next(scan.pending) then
         y = ns:Note("nearby.empty", "No scored upgrades found among the known sources checked.", y)
     end

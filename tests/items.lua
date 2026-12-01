@@ -23,7 +23,7 @@ C_TooltipInfo = { GetHyperlink = function(link)
     local lines = { { leftText = "Item " .. ID(link), leftColor = WHITE } }
     for _, line in ipairs(ITEMS[ID(link)].lines) do
         if type(line) == "string" then line = { line } end
-        lines[#lines + 1] = { leftText = line[1], leftColor = line.red and RED or WHITE,
+        lines[#lines + 1] = { type = line.type, leftText = line[1], leftColor = line.red and RED or WHITE,
             rightText = line[2], rightColor = line.rightRed and RED or WHITE }
     end
     return { lines = lines }
@@ -123,6 +123,13 @@ local mail = Read("untrained armor", { lines = { { "Chest", "Mail", rightRed = t
 assert(mail.restriction == "Mail", "so is an armor type in red")
 local skilled = Read("a profession", { lines = { { "Requires Engineering (150)", red = true } } })
 assert(skilled.restriction, "and a skill you lack")
+Enum = { TooltipDataLineType = { UsageRequirement = 43 } }
+local locked = Read("localized reputation gate", { lines = { { "Arathor - Honore", type = 43, red = true } } })
+assert(locked.restriction)
+local partial = Read("inline rank", { lines = { "Requires The Defilers - |cffff2020Honored|r" } })
+assert(partial.restriction)
+local earned = Read("earned reputation", { lines = { { "Requires The Defilers - Honored", type = 43 } } })
+assert(not earned.restriction)
 
 -- 10. Item data arriving: only what was asked for counts as an answer.
 assert(not ns.Items:Arrived(424242), "an item nobody here asked about is someone else's")

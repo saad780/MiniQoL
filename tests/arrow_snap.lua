@@ -495,6 +495,44 @@ pending.done({ pending.from, { x = 200, y = 100 }, pending.to })
 Navigation:UpdateArrow()
 equal(arrow.bearingFrame, newBearing, "a late route from a retired leg cannot take the arrow back")
 
+-- The live quest arrow can start away from the optimizer's cached leg.
+-- A pending search, terrain failure, or direct mode must all respect the town.
+do
+    assert(loadfile(root .. "/Modules/Wayfinder/QuestRouteWalking.lua"))("Wayfinder", ns)
+    local w = ns.QuestRouteWalking.New(1,1429)
+    w:SetTowns({{x=px+125,y=py,radius=70}})
+    ns.QuestRoute = { GetTownWalk=function() return w end, MeasuredPath=function() end }
+    ns.db.settings.questRouteWalk, ns.db.settings.questRouteAvoidTowns = true, true
+    local rec = Navigation:PlaceSourceWaypoint("route",1,px+250,py,"Across the guarded town",1429,{focus=true})
+    Navigation:UpdateArrow()
+    local job = requests[#requests]
+    assert(job.urgent and job.to.y~=py and not arrow.head.shown and not Navigation:GetTrail())
+    local after = C_Timer.After
+    C_Timer.After = function(_,fn) fn() end
+    job.done(nil,"unreachable")
+    local other = requests[#requests]
+    assert(other ~= job and other.urgent and (other.to.y-py)*(job.to.y-py)<0)
+    other.done(nil,"unreachable")
+    C_Timer.After = after
+    advance(90,1/60)
+    local function checkDetour()
+        local _,_,_,xs,ys,i = Navigation:GetTrail()
+        assert(arrow.head.shown and arrow.bearingFrame~=0 and xs and #xs>2)
+        local x,y=px,py
+        for j=i,#xs do
+            assert(ns.QuestRouteWalking.ClearSegment(w.towns,x,y,xs[j],ys[j]), "arrow trail cut through town")
+            x,y=xs[j],ys[j]
+        end
+    end
+    checkDetour()
+    ns.db.settings.questRouteWalk = false
+    local count = #requests
+    advance(90,1/60)
+    checkDetour()
+    assert(#requests==count, "direct mode uses the town detour without a terrain search")
+    Navigation:RemoveWaypoint(rec,true)
+end
+
 -- Feed a measured heading into the real arrow frame independently of how the
 -- walking grid chose it. The waypoint starts due north, as does the first aim.
 local sampleAngle = 0
