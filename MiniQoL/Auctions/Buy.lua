@@ -34,13 +34,29 @@ function Buy:Build()
     self.favorites:SetPoint("LEFT", tb, "LEFT", 0, 0)
     UI.Tip(self.favorites, "Favorites", "Search for the items you have marked as favorites.")
     self.settings = self:SettingsButton()
-    self.scanButton = UI.Button(tb, "Full scan", 88, function() A:FullScan() end)
+    self.scanButton = UI.Button(tb, "Full scan", 132, function() A:FullScan() end)
     self.scanButton:SetPoint("RIGHT", self.settings, "LEFT", -4, 0)
+    self.scanButton:SetMotionScriptsWhileDisabled(true)
     UI.Tip(self.scanButton, "Full scan", function()
-        local wait = A:ScanWait()
-        if A.scan then return "A scan is running." end
-        if wait > 0 then return ("Records the lowest price of everything for sale. Available again in %s."):format(SecondsToTime(wait)) end
-        return "Checks every listing for the lowest buyout per item. Scans run automatically when prices are over 24 hours old. You can also scan every 15 minutes."
+        if A.scan then
+            return A.scan.total and "Reading listings to find the lowest buyouts."
+                or "Waiting for the auction house to send its listings."
+        end
+        if not AH.ReplicateItems then return "Full scans are unavailable on this client." end
+        local wait, completed = A:ScanWait()
+        if wait > 0 then
+            local result = completed and "Full scan complete." or "The last full scan did not finish."
+            return result .. " WoW limits full scans to one every 15 minutes. You can scan again when the countdown ends."
+        end
+        return "Checks every listing for the lowest buyout per item. Scans run automatically when prices are over 24 hours old."
+    end)
+    local elapsedSincePaint = 0
+    self.scanButton:SetScript("OnUpdate", function(_, elapsed)
+        elapsedSincePaint = elapsedSincePaint + elapsed
+        if elapsedSincePaint >= 1 then
+            elapsedSincePaint = 0
+            self:PaintScanButton()
+        end
     end)
     self.go = UI.Button(tb, "Search", 80, function() self:Search() end)
     self.go:SetPoint("RIGHT", self.scanButton, "LEFT", -14, 0)
@@ -294,6 +310,26 @@ function Buy:PaintLeft()
     self:PaintControls()
 end
 
+function Buy:PaintScanButton()
+    local text, enabled
+    if A.scan then
+        text, enabled = A.scan.total and "Reading listings…" or "Waiting for listings…", false
+    elseif not AH.ReplicateItems then
+        text, enabled = "Scan unavailable", false
+    else
+        local wait, completed = A:ScanWait()
+        if wait > 0 then
+            local countdown = ("%d:%02d"):format(math.floor(wait / 60), wait % 60)
+            text, enabled = (completed and "Scanned · " or "Retry in ") .. countdown, false
+        else
+            text, enabled = A:LastScan() and "Scan again" or "Full scan", true
+        end
+    end
+    local button = self.scanButton
+    if button:GetText() ~= text then button:SetText(text) end
+    if button:IsEnabled() ~= enabled then button:SetEnabled(enabled) end
+end
+
 function Buy:PaintControls()
     local spec = self:Draft()
     local count = A:FilterCount(spec)
@@ -305,7 +341,7 @@ function Buy:PaintControls()
     self.stop:SetShown(self.listRun ~= nil)
     self.more:SetShown(self.listRun == nil and self.rowsAll ~= nil and self.full == false)
     self.more:SetEnabled(not self:Busy())
-    self.scanButton:SetEnabled(A.scan == nil and A:ScanWait() == 0)
+    self:PaintScanButton()
     if self.page == "item" then self:PaintBuy() end
 end
 Buy.Paint = Buy.PaintControls

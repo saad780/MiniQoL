@@ -320,7 +320,8 @@ Auctionator shopping lists across. **Recent** keeps your last twenty searches.
 **Full scan** checks every listing and records the lowest buyout per unit for
 each item. The auction window shows the percentage read. Opening the auction
 house starts a scan if there is no completed scan for your realm and faction,
-or if the last one is more than 24 hours old. Manual scans have a 15-minute cooldown.
+or if the last one is more than 24 hours old. The button shows when a scan is
+running or complete and counts down WoW's 15-minute cooldown until you can scan again.
 
 **QoL Sell** lists your bags by item type, stacks counted together, with each
 item's last known auction price. Pick one and it fills in the whole stack, your

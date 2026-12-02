@@ -74,6 +74,7 @@ function Widget:SetEnabled(v) assert(type(v) == "boolean", "SetEnabled needs a b
 function Widget:Enable() self.enabled = true end
 function Widget:Disable() self.enabled = false end
 function Widget:IsEnabled() return self.enabled end
+function Widget:SetMotionScriptsWhileDisabled(v) self.motionWhileDisabled = v end
 function Widget:SetChecked(v) self.checked = not not v end
 function Widget:GetChecked() return self.checked end
 function Widget:CreateTexture(_, layer) local w = widget("Texture", self); w.layer = layer; return w end
@@ -817,18 +818,39 @@ replicate = { { id = 1, count = 20, buyout = 200 }, { id = 1, count = 5, buyout 
     { id = 2, count = 1, buyout = 5000, link = "|cff1eff00|Hitem:2::::::37::60|h[Sword]|h|r" } }
 for i = 4, 1202 do replicate[i] = { id = 9, count = 1, buyout = 100 + i } end
 replicate[1203] = { id = 10, count = 2, buyout = 7 }
+local requestedAt = now
 click(buy.scanButton)
 last("replicate")
-assert(not buy.scanButton.enabled)
+assert(not buy.scanButton.enabled and buy.scanButton:GetText():find("Waiting for listings", 1, true))
+assert(not A:FullScan(), "a scan waiting for its listings blocks a second request")
 assert(A.scanBar:IsVisible() and A.scanBar.label:GetText():find("0%%") and A.scanBar.label:GetText():find("Waiting"))
 tabs:SetSelected("MiniQoLSell")
+now = now + 6
 A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
 assert(A.scan and A.scan.index == 1000, "a thousand a frame")
+assert(not buy.scanButton.enabled and buy.scanButton:GetText():find("Reading listings", 1, true))
 assert(A.scanBar:IsVisible() and A.scanBar.label:GetText():find("83%%"), "progress stays visible across tabs")
 runTimers()
 assert(not A.scan and A:PriceOf("1") == 9 and A:PriceOf("2:37") == 5000 and A:PriceOf("9") == 104)
 assert(A:PriceOf("10") == 4 and A.scanBar.label:GetText():find("100%%"), "reads the last listing before completing")
-assert(A:ScanWait() > 0 and not buy.scanButton.enabled, "fifteen minutes between scans")
+assert(not buy.scanButton.enabled and buy.scanButton:GetText() == "Scanned · 14:54", "cooldown starts at request time")
+tabs:SetSelected("MiniQoLBuy")
+assert(buy.scanButton.motionWhileDisabled, "the cooldown explanation is accessible on hover")
+GameTooltip.lines = nil
+buy.scanButton:Fire("OnEnter")
+assert(GameTooltip.lines[1][1]:find("15 minutes", 1, true))
+buy.scanButton:Fire("OnLeave")
+now = requestedAt + 899
+buy.scanButton:Fire("OnUpdate", 1)
+assert(not buy.scanButton.enabled and buy.scanButton:GetText() == "Scanned · 0:01")
+now = now + 1
+buy.scanButton:Fire("OnUpdate", 1)
+assert(buy.scanButton.enabled and buy.scanButton:GetText() == "Scan again", "the button re-enables while the tab stays open")
+click(buy.scanButton)
+assert(last("replicate") and A.scan and not A.scan.total, "fresh prices do not prevent another manual scan")
+A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
+runTimers()
+assert(A:LastScan() == now and buy.scanButton:GetText() == "Scanned · 15:00")
 assert(A:LinkKey("|Hitem:2::::::37::60|h") == "2:37" and A:LinkKey("|Hitem:5:0:0:0:0:0:0:0|h") == "5")
 assert(A:LinkKey("|Hbattlepet:1234:25|h") == "p1234")
 A:RecordPrice("1", 7, A:Today() - 1)
@@ -879,6 +901,7 @@ A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
 assert(A:LastScan() == completed and not A:PriceOf("66") and not A.scanBar:IsShown(), "closing discards partial prices")
 A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
 assert(not A.scan and A:ScanWait() == 900, "the server cooldown also applies to interrupted requests")
+assert(not buy.scanButton.enabled and buy.scanButton:GetText() == "Retry in 15:00", "a stopped scan does not claim completion")
 now = now + 900; runTimers()
 assert(A.scan and not A.scan.total, "an open auction house retries when the cooldown ends")
 replicate = {}

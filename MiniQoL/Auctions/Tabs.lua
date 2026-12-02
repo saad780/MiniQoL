@@ -214,6 +214,7 @@ end
 -- The scan belongs to the auction house. Keep its progress visible even
 -- when the player stays on a Blizzard tab or switches tabs mid-scan.
 function A:PaintScan(scan, complete)
+    if self.buyView then self.buyView:PaintScanButton() end
     if not AuctionHouseFrame then return end
     local bar = self.scanBar
     if not bar then
@@ -242,11 +243,13 @@ function A:ScanFinished(scan, complete, items)
     if complete then
         self:PaintScan(scan, true)
         C_Timer.After(2, function() if not self.scan and self.scanBar then self.scanBar:Hide() end end)
-    elseif self.scanBar then self.scanBar:Hide() end
+    else
+        if self.scanBar then self.scanBar:Hide() end
+        if self.buyView then self.buyView:PaintScanButton() end
+    end
     local text = complete and ("Full scan complete. Prices for %s items."):format(BreakUpLargeNumbers(items))
         or "The full scan stopped before it finished."
     if ns.Print then ns:Print(text) end
-    if self.buyView then self.buyView:PaintControls() end
     if complete and self.sellView and self.sellView:IsVisible() then self.sellView.bags:Repaint() end
 end
 

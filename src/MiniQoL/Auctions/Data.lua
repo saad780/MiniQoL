@@ -118,8 +118,11 @@ function A:LastScan() return bucket("auctionScans", "time")[self:Realm()] end
 
 function A:ScanWait()
     local requested = bucket("auctionScans", "requested")[self:Realm()]
-    local last = math.max(requested or 0, self:LastScan() or 0)
-    return math.max(0, last + self.SCAN_COOLDOWN - GetServerTime())
+    local completed = self:LastScan()
+    -- The server's cooldown starts when the request is sent.
+    local started = requested or completed or 0
+    local wait = math.max(0, started + self.SCAN_COOLDOWN - GetServerTime())
+    return wait, completed ~= nil and completed >= started
 end
 
 function A:ScheduleAutoScan()
@@ -195,7 +198,6 @@ function A:FullScan()
     bucket("auctionScans", "requested")[self:Realm()] = GetServerTime()
     self.listener:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     self:PaintScan(scan)
-    if self.buyView then self.buyView:PaintControls() end
     AH.ReplicateItems()
     C_Timer.After(90, function()
         if self.scan == scan and not scan.total then self:FinishScan(false) end
