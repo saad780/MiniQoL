@@ -121,8 +121,9 @@ function A:ScanWait()
     local completed = self:LastScan()
     -- The server's cooldown starts when the request is sent.
     local started = requested or completed or 0
-    local wait = math.max(0, started + self.SCAN_COOLDOWN - GetServerTime())
-    return wait, completed ~= nil and completed >= started
+    local readyAt = started + self.SCAN_COOLDOWN
+    local wait = math.max(0, readyAt - GetServerTime())
+    return wait, completed ~= nil and completed >= started, readyAt
 end
 
 function A:ScheduleAutoScan()

@@ -38,6 +38,7 @@ function Widget:SetID(id) self.id = id end
 function Widget:GetID() return self.id end
 function Widget:GetHeight() return self.h or 0 end
 function Widget:Fire(key, ...)
+    if not self.enabled and not self.motionWhileDisabled and (key == "OnEnter" or key == "OnLeave") then return end
     local f = self.scripts[key]
     if f then f(self, ...) end
     for _, h in ipairs(self.hooks[key] or {}) do h(self, ...) end
@@ -164,6 +165,7 @@ GameTooltip = widget("GameTooltip")
 function GameTooltip:SetOwner(frame) self.owner = frame end
 function GameTooltip:GetOwner() return self.owner end
 function GameTooltip:IsOwned(frame) return self.owner == frame end
+function GameTooltip:ClearLines() self.lines = nil end
 function GameTooltip:SetBagItem(bagID, slot)
     local info = assert(C_Container.GetContainerItemInfo(bagID, slot))
     self.bag, self.slot, self.lines = bagID, slot, nil
@@ -180,6 +182,7 @@ function GetMoneyString(v) local n = math.floor(v); return ("%dg %ds %dc"):forma
 function BreakUpLargeNumbers(n) return tostring(n) end
 function SecondsToTime(s) return math.floor(s / 60) .. " Min" end
 local now = 20000 * 86400 + 3600
+date = os.date
 function GetServerTime() return now end
 function GetRealmName() return "Forever" end
 function UnitFactionGroup() return "Horde" end
@@ -819,6 +822,9 @@ replicate = { { id = 1, count = 20, buyout = 200 }, { id = 1, count = 5, buyout 
 for i = 4, 1202 do replicate[i] = { id = 9, count = 1, buyout = 100 + i } end
 replicate[1203] = { id = 10, count = 2, buyout = 7 }
 local requestedAt = now
+buy.scanButton:Fire("OnEnter")
+assert(GameTooltip.lines[1][2] == "No completed scan yet" and GameTooltip.lines[2][2] == "Ready now")
+buy.scanButton:Fire("OnLeave")
 click(buy.scanButton)
 last("replicate")
 assert(not buy.scanButton.enabled and buy.scanButton:GetText():find("Waiting for listings", 1, true))
@@ -835,17 +841,22 @@ assert(not A.scan and A:PriceOf("1") == 9 and A:PriceOf("2:37") == 5000 and A:Pr
 assert(A:PriceOf("10") == 4 and A.scanBar.label:GetText():find("100%%"), "reads the last listing before completing")
 assert(not buy.scanButton.enabled and buy.scanButton:GetText() == "Scanned · 14:54", "cooldown starts at request time")
 tabs:SetSelected("MiniQoLBuy")
-assert(buy.scanButton.motionWhileDisabled, "the cooldown explanation is accessible on hover")
-GameTooltip.lines = nil
 buy.scanButton:Fire("OnEnter")
-assert(GameTooltip.lines[1][1]:find("15 minutes", 1, true))
-buy.scanButton:Fire("OnLeave")
+local finishedAt = date("%Y-%m-%d %H:%M:%S", now)
+local nextScanAt = date("%Y-%m-%d %H:%M:%S", requestedAt + 900)
+assert(GameTooltip:IsOwned(buy.scanButton) and GameTooltip:IsShown(), "hover works while the scan button is disabled")
+assert(GameTooltip.lines[1][1] == "Last completed" and GameTooltip.lines[1][2] == finishedAt)
+assert(GameTooltip.lines[2][1] == "Next scan" and GameTooltip.lines[2][2] == nextScanAt .. " (14:54 remaining)")
 now = requestedAt + 899
 buy.scanButton:Fire("OnUpdate", 1)
 assert(not buy.scanButton.enabled and buy.scanButton:GetText() == "Scanned · 0:01")
+assert(#GameTooltip.lines == 2 and GameTooltip.lines[2][2] == nextScanAt .. " (0:01 remaining)", "the hovered countdown refreshes")
 now = now + 1
 buy.scanButton:Fire("OnUpdate", 1)
 assert(buy.scanButton.enabled and buy.scanButton:GetText() == "Scan again", "the button re-enables while the tab stays open")
+assert(GameTooltip.lines[1][2] == finishedAt and GameTooltip.lines[2][2] == "Ready now")
+buy.scanButton:Fire("OnLeave")
+assert(not GameTooltip:IsShown())
 click(buy.scanButton)
 assert(last("replicate") and A.scan and not A.scan.total, "fresh prices do not prevent another manual scan")
 A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
@@ -902,6 +913,10 @@ assert(A:LastScan() == completed and not A:PriceOf("66") and not A.scanBar:IsSho
 A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
 assert(not A.scan and A:ScanWait() == 900, "the server cooldown also applies to interrupted requests")
 assert(not buy.scanButton.enabled and buy.scanButton:GetText() == "Retry in 15:00", "a stopped scan does not claim completion")
+buy.scanButton:Fire("OnEnter")
+assert(GameTooltip.lines[1][2] == date("%Y-%m-%d %H:%M:%S", completed), "the last successful scan survives an interruption")
+assert(GameTooltip.lines[3][1] == "The most recent attempt did not finish.")
+buy.scanButton:Fire("OnLeave")
 now = now + 900; runTimers()
 assert(A.scan and not A.scan.total, "an open auction house retries when the cooldown ends")
 replicate = {}

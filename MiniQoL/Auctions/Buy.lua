@@ -12,6 +12,32 @@ local TIME_LEFT = { AUCTION_TIME_LEFT1 or "Short", AUCTION_TIME_LEFT2 or "Medium
     AUCTION_TIME_LEFT3 or "Long", AUCTION_TIME_LEFT4 or "Very long" }
 A.TIME_LEFT = TIME_LEFT
 
+local function scanCountdown(seconds)
+    return ("%d:%02d"):format(math.floor(seconds / 60), seconds % 60)
+end
+
+local function paintScanTooltip()
+    local last = A:LastScan()
+    GameTooltip:ClearLines()
+    GameTooltip:SetText("Full scan", 1, 1, 1)
+    GameTooltip:AddDoubleLine("Last completed", last and date("%Y-%m-%d %H:%M:%S", last) or "No completed scan yet")
+    if A.scan then
+        GameTooltip:AddLine(A.scan.total and "Reading auction listings…" or "Waiting for auction listings…")
+    elseif not AH.ReplicateItems then
+        GameTooltip:AddLine("Full scans are unavailable on this client.")
+    else
+        local wait, completed, readyAt = A:ScanWait()
+        if wait > 0 then
+            local available = ("%s (%s remaining)"):format(date("%Y-%m-%d %H:%M:%S", readyAt), scanCountdown(wait))
+            GameTooltip:AddDoubleLine("Next scan", available)
+            if not completed then GameTooltip:AddLine("The most recent attempt did not finish.") end
+        else
+            GameTooltip:AddDoubleLine("Next scan", "Ready now")
+        end
+    end
+    GameTooltip:Show()
+end
+
 function Buy:SearchText()
     local text = self.search:GetText():match("^%s*(.-)%s*$")
     return text:match("|Hitem:[^|]+|h%[(.-)%]|h") or text
@@ -37,19 +63,15 @@ function Buy:Build()
     self.scanButton = UI.Button(tb, "Full scan", 132, function() A:FullScan() end)
     self.scanButton:SetPoint("RIGHT", self.settings, "LEFT", -4, 0)
     self.scanButton:SetMotionScriptsWhileDisabled(true)
-    UI.Tip(self.scanButton, "Full scan", function()
-        if A.scan then
-            return A.scan.total and "Reading listings to find the lowest buyouts."
-                or "Waiting for the auction house to send its listings."
-        end
-        if not AH.ReplicateItems then return "Full scans are unavailable on this client." end
-        local wait, completed = A:ScanWait()
-        if wait > 0 then
-            local result = completed and "Full scan complete." or "The last full scan did not finish."
-            return result .. " WoW limits full scans to one every 15 minutes. You can scan again when the countdown ends."
-        end
-        return "Checks every listing for the lowest buyout per item. Scans run automatically when prices are over 24 hours old."
+    self.scanButton:HookScript("OnEnter", function(button)
+        GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+        paintScanTooltip()
     end)
+    local function hideScanTooltip(button)
+        if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
+    end
+    self.scanButton:HookScript("OnLeave", hideScanTooltip)
+    self.scanButton:HookScript("OnHide", hideScanTooltip)
     local elapsedSincePaint = 0
     self.scanButton:SetScript("OnUpdate", function(_, elapsed)
         elapsedSincePaint = elapsedSincePaint + elapsed
@@ -319,8 +341,7 @@ function Buy:PaintScanButton()
     else
         local wait, completed = A:ScanWait()
         if wait > 0 then
-            local countdown = ("%d:%02d"):format(math.floor(wait / 60), wait % 60)
-            text, enabled = (completed and "Scanned · " or "Retry in ") .. countdown, false
+            text, enabled = (completed and "Scanned · " or "Retry in ") .. scanCountdown(wait), false
         else
             text, enabled = A:LastScan() and "Scan again" or "Full scan", true
         end
@@ -328,6 +349,7 @@ function Buy:PaintScanButton()
     local button = self.scanButton
     if button:GetText() ~= text then button:SetText(text) end
     if button:IsEnabled() ~= enabled then button:SetEnabled(enabled) end
+    if GameTooltip:IsOwned(button) and GameTooltip:IsShown() then paintScanTooltip() end
 end
 
 function Buy:PaintControls()
