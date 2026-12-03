@@ -127,6 +127,8 @@ Auctions\Tabs.lua
 Auctions\Buy.lua
 Auctions\Sell.lua
 Auctions\Cancel.lua
+Professions\Thresholds.lua
+Professions\RecipeList.lua
 Characters.lua
 AltGear.lua
 Mail.lua

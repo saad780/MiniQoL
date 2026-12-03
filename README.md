@@ -12,6 +12,7 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | World | **Fishing** | Louder splash, one-key casting, lures, an outfit swap and a catch log |
 | Character | **Gear** | Upgrade arrows, loot prompts, quest reward advice and item scores for your build |
 | Character | **Alt Gear** | Every character's gear, viewable from the character sheet |
+| Character | **Professions** | Skill-up chances and sorting in the recipe list |
 | Character | **Regen** | A bar under the player frame that times every health and power tick |
 | Bags & mail | **Vendor** | Sells junk and marked items at any vendor |
 | Bags & mail | **Auction House** | Saved shopping searches, live price comparisons and posting from your bags |
@@ -342,8 +343,15 @@ rule). With no buyouts listed, price at a multiple of the vendor price (twice
 by default) or leave it to you. It also sets the default duration, whether to
 keep your price when your own auction is already the cheapest, whether to move
 to the next item after posting, and whether to show auction and vendor sell
-prices per item. Prices appear under **Mini QoL** in item tooltips, alongside
-any gear advice. **Auction House** and its tooltip prices are on by default.
+prices in item tooltips. Under **Mini QoL**, prices show the total value of the
+matching items in your bags. Hold **Shift** to add the price per item in
+parentheses. **Est. AH sales** uses your own Auction House scans to estimate
+units sold per day. It compares two completed full scans about 15–28 minutes
+apart and estimates sales from stock that disappeared before expiry. Stay at
+the Auction House after the first scan and Mini QoL will try a follow-up when
+the server cooldown ends. Cancellations and relistings can affect the estimate.
+The estimates are stored locally. **Auction House** and its tooltip prices are
+on by default.
 Mini QoL names other active auction addons in chat when it detects them.
 You can switch the module off in `/mqol auctions` and reload.
 
@@ -354,6 +362,14 @@ Clearing both boxes turns the highlight off. With the Vendor module enabled,
 hold your Peddler marking modifier (Ctrl by default) and right-click an item
 in the Sell list to toggle its vendor mark. A coin beside its name shows
 that Peddler will sell it at a vendor.
+
+## Professions
+
+The recipe list shows your estimated skill-up chance on each learned recipe,
+and the crafted item's tooltip shows the same estimate. **Sort**, next to the
+recipe filters, can order recipes within their categories by name, skill-up
+chance or how many you can craft. **Game order** restores the original order.
+Check **Hide categories** in the Sort menu to apply the sort across one list.
 
 ## Build and validation
 

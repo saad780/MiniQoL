@@ -894,6 +894,56 @@ vendorValue = 15
 click(settings.tooltip); tip.lines = nil; tooltipCalls[1](tip)
 assert(not tip.lines, "the price switch hides both rows"); click(settings.tooltip)
 
+do
+    local tooltipEvents
+    for _, frame in ipairs(all) do
+        if frame.registered.MODIFIER_STATE_CHANGED then tooltipEvents = frame; break end
+    end
+    assert(tooltipEvents, "price tooltips listen for Shift")
+    local slots, containerInfo = C_Container.GetContainerNumSlots, C_Container.GetContainerItemInfo
+    local stacks = {
+        [0] = { { itemID = 1, stackCount = 4 }, { itemID = 1, stackCount = 6 },
+            { itemID = 2, stackCount = 1, hyperlink = "|Hitem:2::::::37|h" },
+            { itemID = 2, stackCount = 2, hyperlink = "|Hitem:2::::::38|h" } },
+        [1] = { { itemID = 2, stackCount = 1, hyperlink = "|Hitem:2::::::37|h" } },
+        [5] = { { itemID = 1, stackCount = 3 } },
+        [6] = { { itemID = 1, stackCount = 50 } },
+    }
+    C_Container.GetContainerNumSlots = function(bagID) return #(stacks[bagID] or {}) end
+    C_Container.GetContainerItemInfo = function(bagID, slot) return stacks[bagID][slot] end
+    local shift, refreshes = false, 0
+    IsShiftKeyDown = function() return shift end
+    GameTooltip.IsTooltipType = function(_, kind) return kind == Enum.TooltipDataType.Item end
+    GameTooltip.RefreshDataNextUpdate = function(self)
+        refreshes = refreshes + 1
+        self.lines = nil
+        tooltipCalls[1](self, { id = 1 })
+    end
+    GameTooltip:Show()
+    tooltipEvents:Fire("OnEvent", "BAG_UPDATE_DELAYED")
+    local herbPrice = A:PriceOf("1")
+    assert(GameTooltip.lines[3][1] == "Vendor ×13" and GameTooltip.lines[3][2] == GetMoneyString(vendorValue * 13))
+    assert(GameTooltip.lines[4][1]:find("×13", 1, true) and GameTooltip.lines[4][2] == GetMoneyString(herbPrice * 13),
+        "both values include every carried stack, including the reagent bag")
+    shift = true
+    tooltipEvents:Fire("OnEvent", "MODIFIER_STATE_CHANGED", "LSHIFT")
+    assert(GameTooltip.lines[3][2] == GetMoneyString(vendorValue * 13) .. " (" .. GetMoneyString(vendorValue) .. " each)")
+    assert(GameTooltip.lines[4][2] == GetMoneyString(herbPrice * 13) .. " (" .. GetMoneyString(herbPrice) .. " each)")
+    shift = false
+    tooltipEvents:Fire("OnEvent", "MODIFIER_STATE_CHANGED", "LSHIFT")
+    assert(GameTooltip.lines[3][2] == GetMoneyString(vendorValue * 13) and refreshes == 3, "releasing Shift restores the same tooltip")
+    stacks[5][1].stackCount = 5
+    tooltipEvents:Fire("OnEvent", "BAG_UPDATE_DELAYED")
+    assert(GameTooltip.lines[3][1] == "Vendor ×15", "bag updates invalidate the quantity cache")
+    tip.lines = nil
+    tooltipCalls[1](tip, { hyperlink = "|Hitem:2::::::37|h" })
+    assert(tip.lines[4][1] == "Auction ×2" and tip.lines[4][2] == GetMoneyString(10000), "auction value counts the exact suffix")
+    IsShiftKeyDown = nil
+    C_Container.GetContainerNumSlots, C_Container.GetContainerItemInfo = slots, containerInfo
+    GameTooltip:Hide()
+    tooltipEvents:Fire("OnEvent", "BAG_UPDATE_DELAYED")
+end
+
 A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
 assert(buy.stale and sell.stale and cancel.stale)
 local completed = A:LastScan()
@@ -931,6 +981,63 @@ assert(not A.scan and not A:LastScan(), "a timeout never marks prices fresh")
 A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
 now = now + 900; runTimers()
 assert(not A.scan, "a scheduled retry cannot start after leaving the auction house")
+
+-- Sell speed uses local, completed snapshots even with every data provider absent.
+do
+    C_AuctionHouse.GetReplicateItemTimeLeft = function(index) return replicate[index + 1].band end
+    C_AuctionHouse.GetTimeLeftBandInfo = function(band) return ({ [0] = 0, 1800, 7200, 43200 })[band] end
+    local function row(id, count, unit, band)
+        return { id = id, count = count, buyout = count * unit, band = band }
+    end
+    local function pace(id)
+        tip.lines = nil
+        tooltipCalls[1](tip, { id = id, hyperlink = "|Hitem:" .. id .. "|h" })
+        for _, line in ipairs(tip.lines or {}) do
+            if line[1] == "Est. AH sales" then return line[2] end
+        end
+    end
+
+    A:RecordPrice("1", 10)
+    assert(pace(1) == "Needs two full scans")
+    ns.db.auctionScans = { time = { [A:Realm()] = now } }
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
+    assert(A.scanTimer and A.scanTimer.delay == 901, "existing prices do not postpone the first sales sample for a day")
+    now = now + 901
+    runTimers()
+    assert(A.scan)
+    replicate = { row(1, 13, 10, 1), row(1, 8, 10, 0), row(1, 4, 20, 2), row(2, 4, 5000, 3), row(3, 5, 12, 0) }
+    A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
+    assert(pace(1) == "Waiting for another full scan" and A.scanTimer.delay == 901)
+    local first = now
+    now = now + 901
+    runTimers()
+    assert(A.scan, "the second sample is requested after the normal cooldown")
+    replicate = { row(1, 10, 10, 1), row(2, 4, 5000, 3), row(4, 2, 15, 2) }
+    A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
+    assert(pace(1) == "~288/day · fast", "expired and higher-priced losses are excluded")
+    assert(pace(2) == "None seen in scans", "unchanged listings do not imply a sale")
+    assert(pace(3) == "No recent estimate", "expired-only items have no measured rate")
+    assert(A.scanTimer.delay > 900, "a completed pair returns to daily auto scans")
+
+    now = now + 900
+    assert(A:FullScan())
+    replicate = { row(1, 4, 10, 1), { count = 3, buyout = 30, band = 1 } }
+    A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
+    assert(pace(1) == "~288/day · fast", "an incomplete snapshot cannot replace a measured rate")
+    local faction = UnitFactionGroup
+    UnitFactionGroup = function() return "Alliance" end
+    A:RecordPrice("1", 10)
+    assert(pace(1) == "Needs two full scans", "measurements never cross factions")
+    UnitFactionGroup = faction
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
+    now = first + 86400 * 8
+    assert(pace(1) == "No recent estimate", "old measurements stop appearing")
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
+    assert(A.scan)
+    replicate = { row(1, 2, 10, 1) }
+    A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
+    assert(pace(1) == "Waiting for another full scan", "a distant pair cannot be used to estimate new sales")
+end
 AuctionHouseFrame:SetDisplayMode({ "BrowseResultsFrame" })
 print("Auction tabs: buying, shopping lists and Auctionator import, filters, settings and their migration, selling with stacks, durations and next item, undercut scan and cancelling, full scans, price history and tooltips passed")
 

@@ -20,6 +20,14 @@ component settings, and add a unified panel and NPC shortcuts. Sources under
 `src/Modules` are the editable inputs; `MiniQoL/Modules` contains generated
 adaptations. Generated Lua adapters are marked in their headers.
 
+## Profession skill thresholds
+
+- `Professions/Thresholds.lua` contains yellow and grey skill thresholds
+  adapted from [SkillUp Forever 1.16.0](https://github.com/cjber/skillup-forever/blob/95548cc486499cbc779290654d366399d1664ba6/Data/Thresholds.lua)
+  by cjber and contributors, GPL-3.0-or-later. The thresholds come from the
+  WoW Forever 1.60.1.71139 client tables via [wago.tools](https://wago.tools).
+  Mini QoL retains two thresholds per spell and supplies its own recipe UI.
+
 ## Peddler
 
 - Original author: Cartas @ Bloodfang-Classic, with upstream contributors.

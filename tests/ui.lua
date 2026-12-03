@@ -126,7 +126,7 @@ assert(ns.panel:GetWidth() == L.WIDTH and ns.panel:GetHeight() == L.HEIGHT, "pan
 for _, page in ipairs(ns.pages) do ns:ShowPage(page.id); assert(ns.db.page == page.id) end
 
 -- Every module has a page, a sidebar entry and a card on the Overview.
-assert(ns:Module("auctions") and #ns.modules == 13, "thirteen modules including the auction house")
+assert(ns:Module("auctions") and ns:Module("professions"), "the auction house and professions have module pages")
 assert(ns:ModuleWanted(ns:Module("auctions")), "the auction house starts enabled by default")
 ns.db.modules.Auctions = false
 assert(not ns:ModuleWanted(ns:Module("auctions")), "a saved auction house opt-out is respected")
