@@ -60,6 +60,7 @@ local org = spot(1, 1550, -4420, 1454)
 local uc = spot(0, 1570, 270, 1458)
 local tower, _, caption = route(uc, org)
 assert(tower and caption:find("zeppelin to Undercity"), tostring(caption))
+assert(table.concat(T:GetTrip(uc), " | ") == "Take the zeppelin from Orgrimmar to Undercity | Continue to Destination")
 local count = searches
 for i=1,200 do aim(uc, org) end
 assert(searches == count and steps > 10, "unchanged arrow updates should reuse the budgeted plan")
@@ -70,6 +71,8 @@ local dock = spot(0, 2064, 288.6, 1420)
 assert(route(uc, dock) == nil, "walk to the final pin after the crossing")
 setting("travelTransports", false)
 assert(not route(uc, org), "no cross-continent walk or unrequested transport")
+local unavailable, reason = T:GetTrip(uc)
+assert(not unavailable and reason == "No known route")
 setting("travelTransports", true)
 
 -- A neutral boat, with different boarding points in each direction.
@@ -175,7 +178,10 @@ setting("travelTransports", true)
 -- Replacing a goal mid-search cannot publish an obsolete boarding point.
 T:Reset()
 aim(uc, org)
+local pending, status = T:GetTrip(uc)
+assert(not pending and status == "Planning travel…")
 aim(booty, org)
+assert(not T:GetTrip(uc), "forget the old destination as soon as the active waypoint changes")
 drain()
 local stop = route(booty, org)
 assert(stop and stop.n ~= "Undercity")
@@ -197,6 +203,25 @@ assert(allianceDock and allianceDock.n == "Dalaran")
 local darn = spot(1, 9947.5, 2630, 1457)
 local rut = spot(1, 8643.6, 841, 1438)
 assert(select(2, route(rut, darn)) == "Take the portal to Rut'theran Village")
+
+-- The complete preview follows the same plan as the arrow, including a cycle
+-- ship, a change of boat, a portal, and the walk beyond the final landing.
+local menethilDock = spot(0, -3717.7, -584.4, 1437)
+local darnassusQuest = spot(1, 9850, 2545, 1457)
+darnassusQuest.n = "Darnassus quest"
+assert(select(2, route(darnassusQuest, menethilDock)) == "Take the boat to Auberdine")
+local remaining = T:GetTrip(darnassusQuest)
+assert(table.concat(remaining, " | ") == "Take the boat from Menethil Harbor to Auberdine (stay aboard at Southshore)"
+	.. " | Take the boat from Auberdine to Rut'theran Village | Take the portal from Rut'theran Village to Darnassus"
+	.. " | Continue to Darnassus quest")
+T:Aim(darnassusQuest, nil)
+local loopAuberdine = spot(1, 6417.7, 819.8, 1439)
+route(darnassusQuest, loopAuberdine)
+local afterLanding = T:GetTrip(darnassusQuest)
+assert(afterLanding[1] == remaining[2] and #afterLanding == 3)
+route(menethilDock, loopAuberdine)
+assert(T:GetTrip(menethilDock)[1] == "Take the boat from Auberdine to Menethil Harbor", "the reverse ride skips Southshore")
+
 -- Take a different portal while waiting to sail. The old boat instruction
 -- must disappear on the first usable position, even within its boarding grace period.
 local sw = spot(0, -8900, 600, 1453)
@@ -349,6 +374,14 @@ assert(not ns.db.knownFlights.tester[30], "a DISTANT flight-master slot override
 kind = "REACHABLE"
 events.TAXI_NODE_STATUS_CHANGED()
 assert(select(2, route(freewind, bluff)) == "Fly to Freewind Post, Thousand Needles")
+-- Starting across the sea can save time by hearthing to the flight master.
+-- The preview includes the connection even though the arrow only says to hearth.
+stone, bind = 1, "Thunder Bluff"
+assert(select(2, route(freewind, uc)) == "Use Hearthstone to Thunder Bluff")
+assert(table.concat(T:GetTrip(freewind), " | ") == "Use Hearthstone to Thunder Bluff"
+	.. " | Fly from Thunder Bluff, Mulgore to Freewind Post, Thousand Needles")
+stone = 0
+route(freewind, bluff)
 kind = "DISTANT"
 events.TAXI_NODE_STATUS_CHANGED()
 assert(not T:GetRecommendedFlight(), "withdraw a stale flight even while standing at its master")
@@ -378,4 +411,14 @@ C_TaxiMap = nil
 events.TAXIMAP_OPENED()
 assert(select(2, route(freewind, bluff)) == "Fly to Freewind Post, Thousand Needles", "learn from classic slots alone")
 
-print("Waypoint travel: faction crossings, hearth, confirmed flights, loading screens, alternate landings and zone changes passed")
+-- Thunder Bluff to Bloodvenom runs through the Crossroads in the graph.
+-- The taxi UI boards it once and the preview should show it as one flight.
+NumTaxiNodes = nil
+openTaxiMap({ { nodeID=22, state=0 }, { nodeID=25, state=1 }, { nodeID=48, state=1 } })
+local bloodvenom = spot(1, 5068.4, -337.2, 1448)
+waypoint = bloodvenom
+assert(select(2, route(bloodvenom, bluff)) == "Fly to Bloodvenom Post, Felwood")
+assert(table.concat(T:GetTrip(bloodvenom), " | ") == "Fly from Thunder Bluff, Mulgore to Bloodvenom Post, Felwood")
+assert(select(2, T:GetRecommendedFlight()).taxi == 48)
+
+print("Waypoint travel: faction crossings, hearth, confirmed flights, full trip previews, alternate landings and zone changes passed")

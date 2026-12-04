@@ -145,14 +145,18 @@ local function keepNearest(choices, candidate, limit)
 		choices[limit + 1] = nil
 	end
 end
-local function nearest(c, points, anchor)
-	local choices = {}
+local function nearest(c, points, anchor, required)
+	local choices, guarded = {}, {}
 	for i, p in ipairs(points) do
 		if i % 64 == 0 then c.tick() end
 		local candidate = { x = p.x, y = p.y, name = p.name, rank = d2(p, anchor) }
-		if not inTown(c, p) then keepNearest(choices, candidate, 6) end
+		if not inTown(c, p) then
+			keepNearest(choices, candidate, 6)
+		elseif required and #choices == 0 then
+			keepNearest(guarded, candidate, 6)
+		end
 	end
-	return choices
+	return #choices > 0 and choices or guarded
 end
 
 local function outline(c, camp)
@@ -179,19 +183,24 @@ local function outline(c, camp)
 	end
 	return camp.outline or nil
 end
-local function campChoices(c, row, left)
+local function campChoices(c, row, left, required)
 	local choices, densest = {}, row.densest
+	local allowGuarded = false
 	if inTown(c, densest) then
 		densest = nil
 		for i, camp in ipairs(row.camps) do
 			if i % 48 == 0 then c.tick() end
 			if (not densest or camp.weight > densest.weight) and not inTown(c, camp) then densest = camp end
 		end
-		if not densest then return choices end
+		if not densest then
+			if not required then return choices end
+			densest, allowGuarded = row.densest, true
+		end
 	end
 	for i, camp in ipairs(row.camps) do
 		if i % 48 == 0 then c.tick() end
-		if (left <= 1 or camp.weight >= math.min(left, densest.weight * 0.36)) and not inTown(c, camp) then
+		if (left <= 1 or camp.weight >= math.min(left, densest.weight * 0.36))
+			and (allowGuarded or not inTown(c, camp)) then
 			local penalty = QW.CampCost(camp, left, camp.x, camp.y)
 			local candidate = { x = camp.x, y = camp.y, penalty = penalty,
 				rank = math.sqrt(d2(camp, c.origin)) + penalty, camp = camp }
@@ -251,7 +260,7 @@ local function objectives(c, quest, display, cache, after, optional)
 			missing = label .. (row.outside and " is outside this zone" or " has no visible local spawn")
 			return
 		end
-		local choices = campChoices(c, row, left)
+		local choices = campChoices(c, row, left, not optional)
 		if #choices == 0 then
 			missing = label .. " is inside an enemy town"
 			return
@@ -311,7 +320,7 @@ local function addQuest(c, result, quest, display, pickup, complete)
 	if c.opts.turnins ~= false and not missing then
 		cache.finish = cache.finish or participantPoints(c, quest.Finisher or quest.finishedBy)
 		local marker = complete and c.markers[id]
-		local candidates = nearest(c, cache.finish, marker or c.origin)
+		local candidates = nearest(c, cache.finish, marker or c.origin, not optional)
 		-- Use the native hint only to resolve alternate Questie finishers.
 		-- A generic or stale map marker must not invent a local hand-in.
 		if marker and candidates[1] and d2(marker, candidates[1]) < 100^2 then candidates = {candidates[1]} end

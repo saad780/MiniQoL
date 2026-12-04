@@ -921,13 +921,13 @@ local function UpdateWalk(cont, wx, wy, mapID, rec, townWalk, direct)
 			local clear = ns.QuestRouteWalking.ClearSegment
 			local source = {x=wx, y=wy}
 			local idx = min(state.idx, #xs)
-			local ok = clear(townWalk.towns, wx, wy, active.aimX, active.aimY, source)
+			local ok = clear(townWalk.towns, wx, wy, active.aimX, active.aimY, source, rec)
 			if active.joinIndex then
 				local j = min(active.joinIndex, #xs)
-				ok = ok and clear(townWalk.towns, active.aimX, active.aimY, xs[j], ys[j], source)
+				ok = ok and clear(townWalk.towns, active.aimX, active.aimY, xs[j], ys[j], source, rec)
 			end
 			if not ok or not active.joinIndex then
-				if clear(townWalk.towns, wx, wy, xs[idx], ys[idx], source) then
+				if clear(townWalk.towns, wx, wy, xs[idx], ys[idx], source, rec) then
 					if not ok then active.aimX, active.aimY, active.joinIndex = xs[idx], ys[idx], nil end
 					yards = ns.Distance(wx, wy, xs[idx], ys[idx]) + left[idx]
 				else
@@ -1023,6 +1023,49 @@ function Navigation:GetArea()
 	end
 end
 
+local function ShowArrowTooltip(frame, opening)
+	if not opening and (not frame.tooltipWaypoint or not GameTooltip:IsOwned(frame)) then return end
+	local steps, status
+	if current and current.source ~= "route" and ns.Travel then steps, status = ns.Travel:GetTrip(current) end
+	if opening then
+		GameTooltip:SetOwner(frame, "ANCHOR_BOTTOM")
+	elseif frame.tooltipWaypoint == current and frame.tooltipSteps == steps and frame.tooltipStatus == status then
+		return
+	end
+	frame.tooltipWaypoint, frame.tooltipSteps, frame.tooltipStatus = current, steps, status
+	GameTooltip:ClearLines()
+	GameTooltip:SetText(current and current.n or "Waypoint", 1, 0.82, 0)
+	if current and current.where and current.where ~= current.n then
+		GameTooltip:AddLine(current.where, 0.8, 0.8, 0.8)
+	end
+	if current and current.goal then
+		GameTooltip:AddLine("On the way to " .. current.goal, 0.8, 0.8, 0.8, true)
+	end
+	if current and current.note then
+		GameTooltip:AddLine(current.note, 0.6, 0.85, 1, true)
+	end
+	if steps or status then
+		GameTooltip:AddLine("Remaining trip", 1, 0.82, 0)
+		if steps then
+			for _, step in ipairs(steps) do GameTooltip:AddLine(step, 1, 1, 1, true) end
+		else
+			GameTooltip:AddLine(status, 0.8, 0.8, 0.8, true)
+		end
+	end
+	if #list > 1 then
+		GameTooltip:AddLine(("%d waypoints set."):format(#list), 0.6, 0.85, 1)
+	end
+	GameTooltip:AddLine("Drag to move; it snaps to the middle of the screen. Middle-click to remove this waypoint.", 1, 1, 1, true)
+	GameTooltip:AddLine("Right-click for the whole list.", 1, 1, 1, true)
+	GameTooltip:Show()
+end
+
+local function HideArrowTooltip(frame)
+	if not frame.tooltipWaypoint then return end
+	frame.tooltipWaypoint, frame.tooltipSteps, frame.tooltipStatus = nil, nil, nil
+	if GameTooltip:IsOwned(frame) then GameTooltip:Hide() end
+end
+
 -- Points the arrow from the player toward the waypoint.
 function Navigation:UpdateArrow()
 	if not current then
@@ -1032,6 +1075,7 @@ function Navigation:UpdateArrow()
 	local cont, wx, wy, mapID = ns.GetPlayerWorld()
 	local stop, instruction, caption, usingTransport
 	if ns.Travel and current.source ~= "route" then stop, instruction, caption, usingTransport = ns.Travel:Aim(current, cont, wx, wy, mapID) end
+	ShowArrowTooltip(arrow)
 	local leg = stop or current
 	local away = cont and cont ~= leg.c
 	local step = instruction or caption
@@ -1081,7 +1125,7 @@ function Navigation:UpdateArrow()
 	local dx, dy = leg.x - wx, leg.y - wy -- yards north, yards west
 	local distance = sqrt(dx * dx + dy * dy)
 	if townWalk and not trailWalk and not ns.QuestRouteWalking.ClearSegment(townWalk.towns,
-		wx, wy, leg.x, leg.y, {x=wx, y=wy}) then
+		wx, wy, leg.x, leg.y, {x=wx, y=wy}, leg) then
 		trailCont, bearingLeg = nil, nil
 		arrow.head:Hide()
 		arrow.distance:SetText(status or "Finding a way around town…")
@@ -1194,7 +1238,10 @@ local function CreateArrow()
 	-- Moved by hand rather than by the game, so it can snap while dragged.
 	f:SetScript("OnDragStart", function(self) Navigation:StartDrag(self) end)
 	f:SetScript("OnDragStop", function(self) Navigation:StopDrag(self) end)
-	f:SetScript("OnHide", function(self) Navigation:StopDrag(self) end)
+	f:SetScript("OnHide", function(self)
+		Navigation:StopDrag(self)
+		HideArrowTooltip(self)
+	end)
 	f:SetScript("OnClick", function(self, button)
 		if button == "MiddleButton" then
 			Navigation:ClearWaypoint()
@@ -1202,26 +1249,8 @@ local function CreateArrow()
 			Navigation:OpenWaypointMenu(self)
 		end
 	end)
-	f:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-		GameTooltip:SetText(current and current.n or "Waypoint", 1, 0.82, 0)
-		if current and current.where and current.where ~= current.n then
-			GameTooltip:AddLine(current.where, 0.8, 0.8, 0.8)
-		end
-		if current and current.goal then
-			GameTooltip:AddLine("On the way to " .. current.goal, 0.8, 0.8, 0.8, true)
-		end
-		if current and current.note then
-			GameTooltip:AddLine(current.note, 0.6, 0.85, 1, true)
-		end
-		if #list > 1 then
-			GameTooltip:AddLine(("%d waypoints set."):format(#list), 0.6, 0.85, 1)
-		end
-		GameTooltip:AddLine("Drag to move; it snaps to the middle of the screen. Middle-click to remove this waypoint.", 1, 1, 1, true)
-		GameTooltip:AddLine("Right-click for the whole list.", 1, 1, 1, true)
-		GameTooltip:Show()
-	end)
-	f:SetScript("OnLeave", GameTooltip_Hide)
+	f:SetScript("OnEnter", function(self) ShowArrowTooltip(self, true) end)
+	f:SetScript("OnLeave", HideArrowTooltip)
 
 	local hub = CreateFrame("Frame", nil, f)
 	hub:SetSize(80, 62)

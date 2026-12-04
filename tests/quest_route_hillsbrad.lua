@@ -71,3 +71,17 @@ local sameSide={x=-765,y=680}
 local tasks={{key="camp",kind="objective",questID=1,candidates={b,sameSide}}}
 local plan=ns.RoutePlanner.Plan(tasks,a,{distance=function(p,q) return walk:Estimate(p,q) end})
 assert(plan.stops[1].point==sameSide,"choose the farther camp when Southshore makes the nearer one a longer walk")
+
+-- Dun Garok to Blacksmith Verringtan, with an inland detour around Southshore.
+local from,to={x=-1159.4423,y=-1275.7},{x=-547.61186,y=39.18}
+local inland
+walk:FindPath(from,to,{profile="Horde",style="balanced",walkLevel=29},{},function(points)
+	assert(points and points.wet<30, "avoid the long swim off Southshore")
+	for i=2,#points do
+		local p,q=points[i-1],points[i]
+		assert(ns.QuestRouteWalking.ClearSegment(horde,p.x,p.y,q.x,q.y,from,to), "detour crossed a guarded town")
+		if p.y < -556.9 and q.y >= -556.9 and p.x > -785.75 and q.x > -785.75 then inland=true end
+	end
+end)
+RunRouteTimers()
+assert(inland, "the route must pass north of Southshore")

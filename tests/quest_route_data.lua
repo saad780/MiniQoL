@@ -134,12 +134,20 @@ trapped.Objectives=trapped.ObjectiveData
 local pickup = quest(103,"Recover the satchel",{},true)
 pickup.startedBy={nil,{8}}
 objects[8]={name="Satchel",spawns={[6]={{1,75},{2,75},{3,75},{4,75},{5,75},{6,75},{60,75}}}}
+local guardedOffer = quest(104,"A new guarded quest",trapped.ObjectiveData,true)
+guardedOffer.Finisher={NPC={2}}
+objects[9]={name="Guarded hand-in",spawns={[6]={{3,75}}}}
+trapped.Finisher={GameObject={9}}
+opts.turnins=true
 origin.x,origin.y=30,750
 r,rows=collect()
 assert(#rows["101:o1:106"].candidates==1 and rows["101:o1:106"].candidates[1].x==500)
-assert(not rows["102:o1:106"] and table.concat(r.why," "):find("inside an enemy town"))
+assert(rows["102:o1:106"] and rows["102:end:106"].after[1]=="102:o1:106",
+	"the route must include required stops inside a town when there is no alternative")
+assert(rows["104:start:106"] and not rows["104:o1:106"] and not rows["104:end:106"],
+	"avoid routing optional work into an enemy town")
 assert(rows["103:start:106"].candidates[1].x==600)
 opts.avoidTowns=false
 r,rows=collect()
-assert(rows["102:o1:106"], "turning avoidance off restores the guarded objective")
+assert(rows["104:o1:106"], "turning avoidance off restores optional guarded work")
 print("Quest route data: local camps, progress, outside work, special objectives, real log slots, filters and hostile towns passed")

@@ -11,6 +11,14 @@ local HEARTH_SECONDS = 15 -- casting and loading into the inn
 -- the destination. A transport wins only when it is much faster.
 local FAILED_WALK = 3
 local labels = { boat = "boat", zeppelin = "zeppelin", airship = "airship", tram = "tram", portal = "portal" }
+local PLANNING, NO_ROUTE = "Planning travel…", "No known route"
+-- The timed network already includes these through rides. A port on the way
+-- is a stop on the same ship, with no transfer or second wait.
+local boatVia = {
+	["boat-menethil-southshore"] = { ba = "Auberdine" },
+	["boat-southshore-auberdine"] = { ba = "Menethil Harbor" },
+	["boat-menethil-auberdine"] = { ab = "Southshore" },
+}
 local graph, journey, known, bound, rejected
 local revision = 0
 local undiscovered, nextHintCheck, nearby = {}, 0, nil
@@ -47,9 +55,9 @@ local function buildGraph()
 		g.nodes[i], g.incoming[i], p.index = p, {}, i
 		return p
 	end
-	local function edge(kind, a, b, seconds, item)
+	local function edge(kind, a, b, seconds, item, via)
 		local list = g.incoming[b.index]
-		list[#list + 1] = { kind = kind, from = a, to = b, seconds = seconds, item = item }
+		list[#list + 1] = { kind = kind, from = a, to = b, seconds = seconds, item = item, via = via }
 	end
 	for _, row in ipairs(network.taxi) do
 		if available(row[8]) and (not row[10] or row[10] == ns.playerClass) then
@@ -68,8 +76,9 @@ local function buildGraph()
 			local a, b = add(endpoint(r.a)), add(endpoint(r.b))
 			g.docks[#g.docks + 1] = a
 			g.docks[#g.docks + 1] = b
-			edge(r.kind, a, b, r.waitA + r.ab)
-			edge(r.kind, b, a, r.waitB + r.ba)
+			local via = boatVia[r.id]
+			edge(r.kind, a, b, r.waitA + r.ab, nil, via and via.ab)
+			edge(r.kind, b, a, r.waitB + r.ba, nil, via and via.ba)
 		end
 	end
 	for _, r in ipairs(network.portals) do
@@ -110,6 +119,26 @@ end
 local function walkTime(a, b, rate)
 	if a.land == b.land then return ns.Distance(a.x, a.y, b.x, b.y) * rate end
 	return huge
+end
+
+local function tripActions(action, first, inn)
+	local actions = {}
+	if inn then actions[1] = { kind = "hearth", to = inn } end
+	while action do
+		local leg = action
+		action = first[leg.to.index]
+		if leg.kind == "fly" then
+			-- The taxi map accepts the final known stop of a connected flight.
+			local dest = leg.to
+			while action and action.kind == "fly" and action.from == dest do
+				dest = action.to
+				action = first[dest.index]
+			end
+			leg = { kind = "fly", from = leg.from, to = dest }
+		end
+		actions[#actions + 1] = leg
+	end
+	return actions
 end
 
 -- One reverse shortest-path search prices both starts (here and the bound inn).
@@ -162,18 +191,11 @@ local function plan(g, start, goal, inn, opts, pause)
 	end
 	local best, action = from(start, opts.skip)
 	if inn then
-		local via = HEARTH_SECONDS + from(inn)
-		if via < best then return { kind = "hearth", to = inn } end
+		local via, onward = from(inn)
+		if HEARTH_SECONDS + via < best then return tripActions(onward, first, inn) end
 	end
-	if action and action.kind == "fly" then
-		-- The taxi map accepts the final known stop of a connected flight.
-		local dest = action.to
-		while first[dest.index] and first[dest.index].kind == "fly" and first[dest.index].from == dest do
-			dest = first[dest.index].to
-		end
-		return { kind = "fly", from = action.from, to = dest }
-	end
-	return action, best == huge
+	if best == huge then return nil, true end
+	return tripActions(action, first)
 end
 
 local function settings()
@@ -191,6 +213,14 @@ function Travel:GetRecommendedFlight()
 	if not j or j.pending or not ns:GetSetting("travelFlights") or j.target ~= ns.Navigation:GetWaypoint() then return end
 	local action = j.action
 	if action and action.kind == "fly" then return action.from, action.to end
+end
+
+function Travel:GetTrip(target)
+	local j = journey
+	if not j or j.target ~= target then return end
+	if j.pending then return nil, PLANNING end
+	if j.unreachable then return nil, NO_ROUTE end
+	return j.steps
 end
 
 function Travel:Reset()
@@ -305,6 +335,30 @@ local function flightHint(c, x, y, now)
 	end
 end
 
+local function tripSteps(actions, target, goal, discovered)
+	local steps = {}
+	for _, leg in ipairs(actions) do
+		local text
+		if leg.kind == "hearth" then
+			text = "Use Hearthstone to " .. leg.to.n
+		elseif leg.kind == "fly" then
+			text = ("Fly from %s to %s"):format(leg.from.n, leg.to.n)
+			if not discovered[leg.from.taxi] and not leg.from.class then
+				text = text .. " (learn the departure point if needed)"
+			end
+		else
+			text = ("Take the %s from %s to %s"):format(labels[leg.kind], leg.from.n, leg.to.n)
+			if leg.via then text = text .. " (stay aboard at " .. leg.via .. ")" end
+		end
+		steps[#steps + 1] = text
+	end
+	local last = actions[#actions]
+	if not last or walkTime(last.to, goal, 1) > 10 then
+		steps[#steps + 1] = "Continue to " .. (target.n or "the waypoint")
+	end
+	return steps
+end
+
 local function begin(target, c, x, y, map)
 	if ns.Background:Has("waypoint travel") or InCombatLockdown() then return end
 	local j = { target = target, start = point(c, x, y, map), at = GetTime(), revision = revision, pending = true }
@@ -317,10 +371,14 @@ local function begin(target, c, x, y, map)
 		local opts = settings()
 		if rejected and (rejected.target ~= target or not near(rejected.start, c, x, y, 150)) then rejected = nil end
 		opts.skip = rejected
-		j.action, j.unreachable = plan(graph, j.start, goal, j.inn, opts, function()
+		local actions, unreachable = plan(graph, j.start, goal, j.inn, opts, function()
 			coroutine.yield()
 			return journey == j
 		end)
+		if journey ~= j then return end
+		j.unreachable = unreachable
+		j.action = actions and actions[1]
+		j.steps = actions and tripSteps(actions, target, goal, opts.known)
 		local a = j.action
 		if a then
 			if a.kind == "fly" then
@@ -479,11 +537,11 @@ function Travel:Aim(target, c, x, y, map)
 		j = journey
 	end
 	if not j then
-		if ns.Background:Has("waypoint travel") then return nil, "Planning travel…" end
+		if ns.Background:Has("waypoint travel") then return nil, PLANNING end
 		return
 	end
-	if j.pending then return nil, "Planning travel…" end
-	if j.unreachable then return nil, "No known route" end
+	if j.pending then return nil, PLANNING end
+	if j.unreachable then return nil, NO_ROUTE end
 	if not a then return nil, nil, flightHint(c, x, y, now) end
 	if a.kind == "hearth" then return nil, j.instruction end
 	local dep = a.from
@@ -498,7 +556,7 @@ function Travel:Aim(target, c, x, y, map)
 		local learn = flight and not known[dep.taxi] and not dep.class
 		return nil, learn and j.learn or j.instruction, nil, true
 	end
-	if c ~= dep.c then self:Reset(); return nil, "Planning travel…" end
+	if c ~= dep.c then self:Reset(); return nil, PLANNING end
 	return dep, nil, j.caption
 end
 

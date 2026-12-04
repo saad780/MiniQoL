@@ -17,8 +17,8 @@ local function squared(a, b)
     return (a.x - b.x)^2 + (a.y - b.y)^2
 end
 
--- A player already in a town may leave it. Only an outward segment from
--- inside qualifies; being the starting town never opens it to re-entry.
+-- A leg may leave its starting town or approach its destination in a town.
+-- Once inside an endpoint town, a path can turn to follow the terrain.
 function Walk.ClearSegment(towns, ax, ay, bx, by, source, destination)
     local dx, dy = bx - ax, by - ay
     local span = dx*dx + dy*dy
@@ -28,10 +28,14 @@ function Walk.ClearSegment(towns, ax, ay, bx, by, source, destination)
         local dot = x*dx + y*dy
         local t = span > 0 and max(0, min(1, -dot / span)) or 0
         if (x+t*dx)^2 + (y+t*dy)^2 < r2 then
-            local leaving = dot >= 0 and x*x+y*y < r2 and source and squared(source,c) < r2
-            local entering = dot+span <= 0 and (bx-c.x)^2+(by-c.y)^2 < r2
-                and destination and squared(destination,c) < r2
-            if not leaving and not entering then return false end
+            local startsInside = source and squared(source,c) < r2
+            local endsInside = destination and squared(destination,c) < r2
+            local fromInside = x*x+y*y < r2
+            local toInside = (bx-c.x)^2+(by-c.y)^2 < r2
+            local leaving = startsInside and fromInside and dot >= 0
+            local entering = endsInside and toInside and dot+span <= 0
+            local staying = (startsInside or endsInside) and fromInside and toInside
+            if not leaving and not entering and not staying then return false end
         end
     end
     return true
@@ -230,7 +234,7 @@ function Walk:MeasuredPath(a, b)
     if not leg or not leg.points then return end
     local fromChanged, toChanged = squared(a,leg.from) > 0, squared(b,leg.to) > 0
     if not fromChanged and not toChanged then return leg.points end
-    local path = {absoluteDry = leg.points.absoluteDry}
+    local path = {absoluteDry = leg.points.absoluteDry, wet = leg.points.wet}
     if fromChanged then path[1] = a end
     for _, p in ipairs(leg.points) do path[#path+1] = p end
     if toChanged then path[#path+1] = b end
@@ -288,23 +292,28 @@ function Walk:FindPath(a, b, options, search, done)
         return
     end
     local engine = ns.Walking.Nav.Path
-    local path, cost, index, epoch = {a}, 0, 1, self.epoch
+    local path, cost, index, epoch = {a, wet=0}, 0, 1, self.epoch
     local retries, tryOtherSide = 0, #fallback > 2
+    local best, bestCost
     local function cancelled() return search.cancelled or self.cancelled or self.epoch ~= epoch end
     local nextPart
     local function finish(ok)
-        if not ok and tryOtherSide then
-            -- A ridge or river can make the nearer side of town impassable.
+        if ok and (not best or path.wet < best.wet or (path.wet == best.wet and cost < bestCost)) then
+            best, bestCost = path, cost
+        end
+        if tryOtherSide and (not ok or (not options.waterWalking and path.wet > 0)) then
+            -- A shorter detour can send the player out to sea. Compare the
+            -- actual water on either side, keeping the first usable route in reserve.
             local omit = {}
             for i=2,#fallback-1 do omit[fallback[i]] = true end
             local _, other = bypass(self, a, b, true, omit)
             if #other >= 2 then
-                fallback, path, cost, index, retries, tryOtherSide = other, {a}, 0, 1, 0, false
+                fallback, path, cost, index, retries, tryOtherSide = other, {a, wet=0}, 0, 1, 0, false
                 C_Timer.After(0, nextPart)
                 return
             end
         end
-        done(ok and path or nil, cost, estimated)
+        done(best, bestCost, estimated)
     end
     nextPart = function()
         if cancelled() then return end
@@ -342,6 +351,7 @@ function Walk:FindPath(a, b, options, search, done)
                 cost = cost + length(path[#path], p)
                 path[#path + 1] = p
             end
+            path.wet = path.wet + (points.wet or 0)
             cost = cost + length(path[#path], goal)
             path[#path + 1] = goal
             index = index + 1

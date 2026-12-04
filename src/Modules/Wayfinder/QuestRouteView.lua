@@ -331,7 +331,7 @@ local function Legs(s, view, project, wx, wy)
             local lastX, lastY = from.x, from.y
             local towns = view.towns
             local function clear(x, y, xx, yy, source)
-                return not towns or #towns == 0 or ns.QuestRouteWalking.ClearSegment(towns, x, y, xx, yy, source)
+                return not towns or #towns == 0 or ns.QuestRouteWalking.ClearSegment(towns, x, y, xx, yy, source, target)
             end
             if i == 1 and wx then
                 ax, ay = project(wx, wy)

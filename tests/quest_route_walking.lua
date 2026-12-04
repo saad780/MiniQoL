@@ -41,6 +41,8 @@ avoids(toInside,{towns[2],towns[3]})
 local escape = walk:Line(inside,p(250,50))
 assert(#escape > 2, "leave by the near edge instead of walking deeper through the starting town")
 assert(not Walker.ClearSegment(towns,100,50,400,50,inside), "starting in town cannot authorize re-entry later")
+local opposite=p(375,36)
+assert(#walk:Line(inside,opposite)==2, "two stops in the same town can connect through its interior")
 
 local requests, callbacks = {}, 0
 local function done() callbacks=callbacks+1 end
@@ -86,6 +88,29 @@ walk:Measure(a,b,done)
 while #timers>0 do table.remove(timers,1)() end
 assert(not walk:MeasuredPath(a,b) and walk:Estimate(a,b) >= 3*norm(a,b))
 avoids(walk:Line(a,b),towns)
+
+-- The geometric shortcut is on the coast. Follow the inland side when
+-- the terrain routes can reach the goal, and keep the coast as a fallback.
+local coastal = Walker.New(1,2)
+coastal:SetTowns({{x=500,y=0,radius=100}})
+local coastY = coastal:Line(a,b)[2].y
+local inlandReachable = true
+engine.Find = function(_,from,to,reply)
+    local coast = (from.y + to.y) * coastY > 0
+    if not coast and not inlandReachable then reply(nil,"unreachable"); return end
+    reply({from,to,wet=coast and norm(from,to) or 0},nil,{})
+end
+local function detour(waterWalking)
+    local result
+    coastal:FindPath(a,b,{waterWalking=waterWalking},{},function(path) result=path end)
+    while #timers>0 do table.remove(timers,1)() end
+    avoids(result,coastal.towns)
+    return result
+end
+assert(detour(false).wet==0, "prefer a dry detour to the first usable route through water")
+assert(detour(true).wet>0, "allow the shorter crossing when water walking is enabled")
+inlandReachable = false
+assert(detour(false).wet>0, "keep a usable route when the land detour is unreachable")
 
 engine.Find = function(_,from,to,reply)
     local j={reply=reply};requests[#requests+1]=j;return j

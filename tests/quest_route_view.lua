@@ -218,6 +218,10 @@ assert(#strokes==2, "low-zoom sampling replaced a town detour with a chord")
 for _,line in ipairs(strokes) do
     assert(ns.QuestRouteWalking.ClearSegment(live.towns,-100-line.ay,line.ax-100,-100-line.by,line.bx-100))
 end
+local guardedGoal={x=-10,y=0}
+live.stops,live.paths={stop("guarded",1,"objective",guardedGoal.x,guardedGoal.y)},{{start,guardedGoal}}
+update()
+assert(#lines(map)==1, "draw the final approach to a required stop in town")
 live.towns=nil
 -- A dense polyline may straddle the entire viewport; no off-screen dashes or unbounded pools.
 local path={}

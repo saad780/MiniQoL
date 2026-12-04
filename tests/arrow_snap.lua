@@ -122,8 +122,15 @@ function UIParent:GetCenter() return 960, 540 end
 local cursorX, cursorY = 0, 0 -- in pixels, as the game gives it
 function GetCursorPosition() return cursorX, cursorY end
 
-GameTooltip = { SetOwner = noop, SetText = noop, AddLine = noop, Show = noop, Hide = noop }
-GameTooltip_Hide = noop
+GameTooltip = { lines = {}, refreshes = 0 }
+function GameTooltip:SetOwner(owner) self.owner = owner end
+function GameTooltip:IsOwned(owner) return self.owner == owner end
+function GameTooltip:ClearLines() self.lines = {} end
+function GameTooltip:AddLine(text) self.lines[#self.lines + 1] = text end
+function GameTooltip:SetText(text) self.lines[1] = text end
+function GameTooltip:Show() self.refreshes = self.refreshes + 1 end
+function GameTooltip:Hide() self.owner = nil end
+function GameTooltip_Hide() GameTooltip:Hide() end
 StaticPopupDialogs = {}
 LinkUtil = { RegisterLinkHandler = noop }
 EventUtil = { ContinueOnAddOnLoaded = noop }
@@ -404,9 +411,13 @@ print("Walking arrow and trail: route turns, live direct-bearing toggle, route s
 -- the walking path. Being at the dock must never clear the final pin.
 local stage = { c=1, x=460, y=600, m=1429, z=54, n="Orgrimmar zeppelin tower" }
 local boarded = false
+local tripSteps
 ns.Travel = { Aim = function()
     if boarded then return nil, "Take the zeppelin to Undercity", nil, true end
     if stage then return stage, nil, stage.n end
+end, GetTrip = function(_, waypoint)
+    if tripSteps and waypoint.n == "Undercity" then return tripSteps end
+    if waypoint.n == "Undercity" then return nil, "Planning travel…" end
 end, Reset = noop }
 covered = true
 ns.db.settings.clearOnArrival = true
@@ -416,6 +427,15 @@ equal(requests[#requests].to.z, 54, "the pathfinder receives the tower height")
 assert(arrow.head.shown and arrow.bearingFrame == 0, "an overseas goal uses the direct bearing to the local tower")
 equal(arrow.label.text, "Orgrimmar zeppelin tower", "names the boarding point")
 equal(arrow.goal.text, "On the way to Undercity", "keeps the final destination visible")
+arrow.scripts.OnEnter(arrow)
+local function tooltipText() return table.concat(GameTooltip.lines, "\n") end
+assert(tooltipText():find("Remaining trip\nPlanning travel…", 1, true))
+tripSteps = { "Take the zeppelin from Orgrimmar to Undercity", "Continue to Undercity" }
+Navigation:UpdateArrow()
+assert(tooltipText():find("Remaining trip\n" .. table.concat(tripSteps, "\n"), 1, true))
+local shownCount = GameTooltip.refreshes
+Navigation:UpdateArrow()
+equal(GameTooltip.refreshes, shownCount, "the same route does not rebuild the tooltip every frame")
 boarded = true
 Navigation:UpdateArrow()
 equal(arrow.label.text, "Take the zeppelin to Undercity", "shows the boarding instruction")
@@ -435,6 +455,9 @@ assert(requests[#requests] ~= oldApproach and Navigation:GetWaypoint() == trip,
 -- A flight or boat on this continent still has two distinct destinations.
 local localTrip = Navigation:AddWaypoint(1, 400, 800, "Quest across the bay", 1429)
 Navigation:UpdateArrow()
+assert(GameTooltip:IsOwned(arrow) and not tooltipText():find("Take the zeppelin", 1, true))
+arrow.scripts.OnLeave(arrow)
+assert(not GameTooltip:IsOwned(arrow), "leaving the arrow hides its tooltip")
 local approach = requests[#requests]
 approach.done({ approach.from, {x=400, y=570}, approach.to })
 Navigation:UpdateArrow()
@@ -530,6 +553,11 @@ do
     advance(90,1/60)
     checkDetour()
     assert(#requests==count, "direct mode uses the town detour without a terrain search")
+    Navigation:RemoveWaypoint(rec,true)
+    rec = Navigation:PlaceSourceWaypoint("route",1,px+100,py,"Required stop in town",1429,{focus=true})
+    advance(90,1/60)
+    local _,_,_,xs = Navigation:GetTrail()
+    assert(arrow.head.shown and xs and xs[#xs]==rec.x, "the arrow follows the approach into the destination town")
     Navigation:RemoveWaypoint(rec,true)
 end
 
