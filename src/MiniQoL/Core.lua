@@ -34,15 +34,17 @@ ns.modules = {
       } },
     { id = "explore", label = "Explore", group = "World", key = "Explorer",
       icon = "Interface\\Icons\\INV_Misc_Spyglass_03",
-      summary = "Nearby upgrades, world search, zone planner",
-      description = "Gear upgrades from vendors, quests and drops around you, a search of the world's NPCs, quests, items and places, and a planner for the quests in a zone.",
+      summary = "Nearby upgrades, world search, zone routes and leveling advice",
+      description = "Find gear, NPCs and places, plan a zone quest route, or compare your next leveling options.",
       -- Its files load straight away when switched on, rather than at login.
       running = function() return ns.Explorer ~= nil and ns.Explorer.loaded == true end,
+      start = function() if ns.Explorer and ns.Explorer.Leveling then ns.Explorer.Leveling:Start() end end,
       -- Tools rather than settings: each tab draws itself.
       tabs = {
           { id = "nearby", label = "Nearby upgrades", render = function(y) return ns.Explorer:RenderNearby(y) end },
           { id = "worldsearch", label = "World search", render = function(y) return ns.Explorer:RenderSearch(y) end },
           { id = "prep", label = "Zone planner", render = function(y) return ns.Explorer.Prep:Render(y) end },
+          { id = "leveling", label = "Next Up", render = function(y) return ns.Explorer.Leveling:Render(y) end },
       } },
     { id = "dialogue", label = "Dialogue", group = "World", switch = "dialogue.enabled",
       icon = "Interface\\Icons\\INV_Scroll_03",
@@ -452,7 +454,7 @@ SlashCmdList.MINIQOL = function(input)
             ns:Print(ns:ModuleWanted(module) and "Quick Bar on. /mqol bar hides it again."
                 or "Quick Bar off. /mqol bar brings it back.")
         end
-    elseif (command == "prep" or command == "plan" or command == "planner" or command == "find" or command == "nearby")
+    elseif (command == "prep" or command == "plan" or command == "planner" or command == "find" or command == "nearby" or command == "next")
         and not (ns.Explorer and ns.Explorer.loaded) then
         ns:Print("Switch Explore on to use that. /mqol explore opens its page.")
     elseif command == "prep" or command == "plan" or command == "planner" then
@@ -461,6 +463,8 @@ SlashCmdList.MINIQOL = function(input)
         ns.Explorer:OpenSearch(rest)
     elseif command == "nearby" then
         ns:ShowPage("nearby")
+    elseif command == "next" then
+        ns:ShowPage("leveling")
     elseif command == "icon" and rest == "" then
         ns.db.minimap.hide = false
         ns:UpdateMinimapButton()

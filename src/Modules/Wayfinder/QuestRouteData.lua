@@ -266,6 +266,7 @@ local function objectives(c, quest, display, cache, after, optional)
 			return
 		end
 		local t = task(c, quest, role, "objective", label, choices, after, optional)
+		t.remaining, t.objectiveType = left, metadata.Type
 		if got and need and need > 0 then t.progress = ("%d/%d"):format(got, need) end
 		tasks[#tasks + 1] = t
 	end
@@ -337,6 +338,7 @@ local function addQuest(c, result, quest, display, pickup, complete)
 	end
 	if missing then result.why[#result.why + 1] = quest.name .. " — " .. missing end
 	if optional and missing then return end
+	if missing then result.incomplete[id] = true end
 	for _, t in ipairs(work) do result.tasks[#result.tasks + 1] = t end
 	if finisher then result.tasks[#result.tasks + 1] = finisher end
 end
@@ -555,7 +557,7 @@ function Data:Collect(mapID, origin, opts, tick)
 			if sort then c.professions[sort] = {skill, 1} end
 		end
 	end
-	local result = {tasks={}, why={}, towns={}, slots=0, activeIDs={}, availableIDs={}}
+	local result = {tasks={}, why={}, towns={}, slots=0, activeIDs={}, availableIDs={}, incomplete={}}
 	if c.opts.avoidTowns then
 		result.towns = hostileTowns(c)
 		if not result.towns then return nil, "Waiting for your faction to avoid enemy towns" end
@@ -581,6 +583,6 @@ function Data:Collect(mapID, origin, opts, tick)
 			if not result.activeIDs[id] then addOffer(c, result, id) end
 		end
 	end
-	result.levels = levelRange(c)
+	if not c.opts.skipLevelRange then result.levels = levelRange(c) end
 	return result
 end

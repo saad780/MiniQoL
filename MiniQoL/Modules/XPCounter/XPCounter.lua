@@ -14,6 +14,13 @@ local xpHistory = {}
 local scanScheduled = false
 local initialized = false
 local paceNoticeShown = false
+local killAt, killSeconds, killSamples = nil, nil, 0
+
+-- The leveling planner uses recent gaps between confirmed kills as its pace.
+-- Ignore long pauses and wait for a few kills before replacing its estimate.
+function addon.RecentKillSeconds()
+    if killSamples >= 3 and GetTime() - killAt <= 300 then return killSeconds end
+end
 
 local PACE_WINDOW_SECONDS = 300
 local MIN_PACE_SECONDS = 30
@@ -128,6 +135,14 @@ local function flushXP()
         local message = label .. ": +" .. number(gain.amount) .. " XP (level " .. gain.level .. ")"
         local popupMessage = number(gain.amount) .. " XP"
         if source == "kill" then
+            local gap = killAt and gain.time - killAt
+            killAt = gain.time
+            if gap and gap > 2 and gap <= 90 then
+                killSeconds = killSeconds and (killSeconds * 0.75 + gap * 0.25) or gap
+                killSamples = killSamples + 1
+            elseif not gap or gap > 90 then
+                killSeconds, killSamples = nil, 0
+            end
             if gain.remaining and gain.amount > 0 then
                 local kills = math.ceil(gain.remaining / gain.amount)
                 message = message .. " - about " .. number(kills) .. " more kills at this XP rate"

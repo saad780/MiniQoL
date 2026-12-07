@@ -6,7 +6,7 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | Group | Module | What it does |
 | --- | --- | --- |
 | World | **Maps** | World map that zooms into minimap detail, service icons, waypoints, walking and zone quest routes |
-| World | **Explore** | Nearby gear upgrades, a search of the world's NPCs, quests and places, and a Zone planner for your quests |
+| World | **Explore** | Nearby gear upgrades, world search, the Zone planner and Next Up leveling advice |
 | World | **Dialogue** | A parchment NPC chat and quest window in place of the game's, with number keys for options and rewards and Space to accept or complete |
 | World | **Experience** | XP and reputation gains in chat, kills and time to level, floating text |
 | World | **Fishing** | Louder splash, one-key casting, lures, an outfit swap and a catch log |
@@ -41,6 +41,19 @@ any button. Its page in `/mqol` chooses the buttons, a row or a column, their
 size and spacing, the backing, fading until you point at it, hiding in combat
 and locking it in place. A button steps aside while its module is off, and
 `/mqol bar` hides or shows the whole bar.
+
+Open **Explore → Next Up** or type `/mqol next` to compare nearby turn-ins,
+unfinished quests, new quest pickups, and enemies worth grinding. Each row
+shows its estimated XP per minute, including the walk and any known return to
+the quest giver. Turn-ins that share a stop count as one trip. Kill estimates
+use your recent kill pace when Experience has measured it and include rested
+XP. **Follow** sends the first stop to the Wayfinder arrow and advances it as
+the quest changes. **Skip** hides a recommendation for 30 minutes.
+
+With Questie and QuestieDB loaded, Next Up can find unaccepted quests and
+more precise objective locations. It uses the game's markers for logged
+quests when it needs to. The **Dungeons** view shows relevant level ranges,
+unfinished quests, and an entrance waypoint where coordinates are available.
 
 Open **Explore → Zone planner** or enter `/mqol planner Stonetalon Mountains`
 to plan a zone with Questie and QuestieDB for Forever enabled. The first

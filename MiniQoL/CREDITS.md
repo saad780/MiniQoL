@@ -139,6 +139,15 @@ The upstream data and attribution notices are in `Explorer/GearData/LICENSE-*.tx
 `tools/import_explorer_gear.py` selects equippable items with mapped sources,
 links dungeon drops to entrances, and converts map coordinates to fractions.
 
+## Next Up dungeon data
+
+`src/MiniQoL/Explorer/LevelingDungeons.lua` adapts the dungeon level ranges,
+associated quest IDs and Forever entrance coordinates from OpChow's Next Best
+Thing 3.4.12 (`DungeonGuide.lua`, GPL-3.0). The upstream file credits Wowhead's
+WoW Forever dungeon overview for the level ranges and QuestieDB's Forever
+database for the quest associations. Mini QoL uses the data with its own
+recommendation, map and panel code.
+
 ## Auction house tabs
 
 Mini QoL's auction house tabs use [LibAHTab revision 5](https://github.com/TheMouseNest/LibAHTab/tree/2ddbec58c8be37b2cd911bee7512d597e7dfdfe1)

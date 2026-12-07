@@ -341,7 +341,7 @@ end
 
 -- The game's own marker for the quest: its next waypoint when it gives one,
 -- else a marker on the player's map or any zone of the player's continent.
-local function GamePlace(questID)
+local function GamePlace(questID, tick)
 	local mapID, x, y = Read(QuestLog("GetNextWaypoint"), questID)
 	if Number(mapID) and Number(x) and Number(y) then
 		return mapID, x, y
@@ -372,6 +372,7 @@ local function GamePlace(questID)
 		end
 	end
 	for _, id in ipairs(maps) do
+		if tick then tick() end
 		x, y = MarkerOn(id, questID)
 		if x then return id, x, y end
 	end
@@ -379,15 +380,19 @@ end
 
 -- Where the quest leads, in Wayfinder's world terms, what stands there, and
 -- the area of a camp to outline once you're in it.
-local function Locate(questID)
+local function Locate(questID, tick)
 	local mapID, x, y, name, area = QuestiePlace(questID)
 	if not mapID then
-		mapID, x, y = GamePlace(questID)
+		mapID, x, y = GamePlace(questID, tick)
 	end
 	if not mapID then return nil end
 	local cont, wx, wy = ns.MapToWorld(mapID, x, y)
 	if not cont then return nil end
 	return cont, wx, wy, mapID, name, area
+end
+
+function QuestWaypoints:GetLocation(questID, tick)
+	if ValidID(questID) then return Locate(questID, tick) end
 end
 
 local function Label(title, name, turnIn)

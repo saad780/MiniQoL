@@ -116,6 +116,10 @@ Explorer\Page.lua
 Explorer\PrepData.lua
 Explorer\PrepRoute.lua
 Explorer\PrepPage.lua
+Explorer\Leveling.lua
+Explorer\LevelingDungeons.lua
+Explorer\LevelingData.lua
+Explorer\LevelingPage.lua
 Vendor\LibAHTab\LibStub.lua
 Vendor\LibAHTab\LibAHTab.lua
 Auctions\Market.lua

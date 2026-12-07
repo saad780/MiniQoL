@@ -15,6 +15,8 @@ LuaRuntime(unpack_returned_tuples=True).execute(
 gearwise = (Path(sys.argv[1]) / "Modules" if len(sys.argv) > 1 else root / "src" / "Modules") / "Gearwise"
 ui = LuaRuntime(unpack_returned_tuples=True)
 ui.execute((root / "tests/ui.lua").read_text(), str(shell).replace("\\", "/"), str(gearwise).replace("\\", "/"))
+LuaRuntime(unpack_returned_tuples=True).execute(
+    (root / "tests/leveling.lua").read_text(encoding="utf-8"), shell.as_posix())
 dialogue = LuaRuntime(unpack_returned_tuples=True)
 dialogue.execute((root / "tests/dialogue.lua").read_text(), str(shell).replace("\\", "/"))
 LuaRuntime(unpack_returned_tuples=True).execute(

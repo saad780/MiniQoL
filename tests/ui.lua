@@ -110,7 +110,8 @@ assert(loadfile(root .. "/Core.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Menus.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Theme.lua"))("MiniQoL", ns)
 ns:Initialize()
-for _, file in ipairs({ "Core", "Search", "Upgrades", "SourceDetails", "Page", "PrepData", "PrepRoute", "PrepPage" }) do
+for _, file in ipairs({ "Core", "Search", "Upgrades", "SourceDetails", "Page", "PrepData", "PrepRoute", "PrepPage",
+    "Leveling", "LevelingDungeons", "LevelingData", "LevelingPage" }) do
     assert(loadfile(root .. "/Explorer/" .. file .. ".lua"))("MiniQoL", ns)
 end
 assert(loadfile(root .. "/Integrations.lua"))("MiniQoL", ns)
@@ -174,6 +175,36 @@ assert(reloaded, "reload button")
 
 -- /mqol <module> goes straight to its page, by id or by name.
 SlashCmdList.MINIQOL("maps"); assert(ns.db.page == "maps", "/mqol maps")
+SlashCmdList.MINIQOL("next")
+assert(ns:Showing("leveling") and ns.rows["note.nextup.maps"]:IsShown(), "Next Up opens on its Explore tab")
+do
+    local original, guide = Wayfinder, ns.Explorer.Leveling
+    local origin = { cont = 1, x = 10, y = 10, mapID = 27 }
+    local p = { cont = 1, x = 20, y = 30, mapID = 27 }
+    local row = { key = "quest:2", ids = { 2 }, kind = "turnin", title = "Report back", step = "Captain",
+        xp = 210, rate = 105, trip = 110, work = 10, point = p }
+    local place
+    Wayfinder = { db = {}, Navigation = {
+        GetWaypoint = function() end,
+        PlaceSourceWaypoint = function(_, source, _, x, _, _, _, options)
+            assert(source == "nextup" and x == p.x and options.focus)
+            place = {}
+            return place
+        end,
+        GetSourceWaypoint = function() return place end,
+        RemoveWaypoint = function(_, record) assert(record == place); place = nil end,
+    } }
+    guide.result = { rows = { row }, dungeons = {}, byQuest = { [2] = row }, origin = origin }
+    guide.Position = function() return origin end
+    ns:Refresh()
+    local card = ns.rows["nextup.card.1"]
+    assert(card.title:GetText() == "Turn in Report back" and card.metrics:GetText():find("105 XP/min", 1, true))
+    card.follow.scripts.OnClick(card.follow)
+    assert(place.nextUpIDs[1] == 2 and card.follow:GetText() == "Stop", "a recommendation is actionable from the panel")
+    card.follow.scripts.OnClick(card.follow)
+    assert(not place and card.follow:GetText() == "Follow", "the panel can stop the recommendation")
+    guide.result, guide.Position, Wayfinder = nil, nil, original
+end
 SlashCmdList.MINIQOL("alt mail"); assert(ns.db.page == "altmail", "/mqol alt mail")
 -- Alt Mail's two buttons line up on the right, Key bindings straight under
 -- Open, and the window Open brings up takes over from this panel rather than

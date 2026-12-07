@@ -507,6 +507,11 @@ local function xpReady()
     return module ~= nil and module.MiniQoLSetPopups ~= nil
 end
 
+feature({ id = "xp.nextUp", page = "experience", group = "Leveling", label = "Next Up",
+    kind = "action", button = "Open", available = function() return ns.Explorer and ns.Explorer.Leveling ~= nil end,
+    run = function() ns:ShowPage("leveling") end,
+    tooltip = "Compare nearby quests, turn-ins and grinding by estimated XP per minute." })
+
 checkbox("xp.popups", "experience", "Floating text", "Floating XP and reputation text", "XPCounter",
     function() return XPCounterDB and XPCounterDB.popupsEnabled end,
     function(value) xp().MiniQoLSetPopups(value) end,
