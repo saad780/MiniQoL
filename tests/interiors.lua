@@ -15,7 +15,7 @@ end
 ---------------------------------------------------------------------------
 local methods = {}
 local function New(parent)
-	return setmetatable({ parent = parent, scripts = {}, shown = true, level = 1, children = {} },
+	return setmetatable({ parent = parent, scripts = {}, shown = true, level = 1, children = {}, regions = {} },
 		{ __index = methods })
 end
 function methods:SetScript(name, fn) self.scripts[name] = fn end
@@ -23,6 +23,15 @@ function methods:GetScript(name) return self.scripts[name] end
 function methods:Show() self.shown = true end
 function methods:Hide() self.shown = false end
 function methods:IsShown() return self.shown end
+function methods:SetShown(shown) self.shown = shown end
+function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
+function methods:GetParent() return self.parent end
+function methods:GetEffectiveScale() return 1 end
+function methods:GetCenter() return 0, 0 end
+function methods:GetSize() return self:GetWidth(), self:GetHeight() end
+function methods:GetChildren() return unpack(self.children) end
+function methods:GetRegions() return unpack(self.regions) end
+function methods:IsObjectType(kind) return self.kind == kind end
 function methods:SetSize(w, h) self.width, self.height = w, h end
 function methods:SetPoint(point, relativeTo, relativePoint, x, y)
 	self.points = self.points or {}
@@ -52,22 +61,43 @@ end
 function methods:SetFrameLevel(level) self.level = level end
 function methods:GetFrameLevel() return self.level end
 function methods:SetTexture(file, wrapH, wrapV, filter) self.file, self.wrap, self.filter = file, { wrapH, wrapV }, filter end
+function methods:SetAtlas(atlas) self.atlas = atlas end
+function methods:GetTexture() return self.file end
+function methods:GetAtlas() return self.atlas end
+function methods:GetAlpha() return self.alpha or 1 end
+function methods:SetAlpha(alpha) self.alpha = alpha end
 function methods:SetTexCoord(...) self.coords = { ... } end
+function methods:GetTexCoord() return unpack(self.coords or { 0, 1, 0, 1 }) end
 function methods:SetVertexColor(r, g, b, a) self.color = { r, g, b, a } end
+function methods:GetVertexColor() return unpack(self.color or { 1, 1, 1, 1 }) end
 function methods:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
 function methods:SetDrawLayer(layer, sublevel) self.layer, self.sublevel = layer, sublevel end
+function methods:GetDrawLayer() return self.layer, self.sublevel end
 function methods:SetRotation(angle) self.rotation = angle end
+function methods:GetRotation() return self.rotation or 0 end
+function methods:GetBlendMode() return "BLEND" end
+function methods:GetDesaturation() return 0 end
 function methods:SetText(text) self.text = text end
 function methods:SetTextColor(r, g, b) self.textColor = { r, g, b } end
-function methods:CreateTexture() local t = New(self); self.children[#self.children + 1] = t; return t end
+function methods:CreateTexture(_, layer)
+	local texture = New(self)
+	texture.kind, texture.layer = "Texture", layer or "ARTWORK"
+	self.regions[#self.regions + 1] = texture
+	return texture
+end
 function methods:CreateFontString() return New(self) end
 for _, name in ipairs({ "SetAllPoints", "EnableMouse", "EnableMouseWheel", "SetClipsChildren",
-	"SetSnapToPixelGrid", "SetTexelSnappingBias", "SetHighlightTexture" }) do
+	"SetSnapToPixelGrid", "SetTexelSnappingBias", "SetHighlightTexture", "SetMouseMotionEnabled",
+	"SetBlendMode", "SetDesaturation" }) do
 	methods[name] = noop
 end
-function CreateFrame(_, _, parent)
+function CreateFrame(kind, _, parent)
 	local frame = New(parent)
-	if parent then frame.level = parent.level + 1 end
+	frame.kind = kind
+	if parent then
+		frame.level = parent.level + 1
+		parent.children[#parent.children + 1] = frame
+	end
 	return frame
 end
 GameTooltip = { SetOwner = noop, SetText = noop, AddLine = noop, Show = noop, Hide = noop }
@@ -81,10 +111,12 @@ local canvas = New()
 canvas.width, canvas.height, canvas.level = 900, 600, 10
 WorldMapFrame = New()
 function WorldMapFrame:GetCanvasContainer() return canvas end
+function WorldMapFrame:GetMapID() return 1 end
 local zoneCanvas = New()
 zoneCanvas.width, zoneCanvas.height, zoneCanvas.level = 300, 200, 10
 BattlefieldMapFrame = New()
 function BattlefieldMapFrame:GetCanvasContainer() return zoneCanvas end
+function BattlefieldMapFrame:GetMapID() return 2 end
 
 local indoors, north, west, cont, facing = true, 0, 0, 0, 0
 function IsIndoors() return indoors end
@@ -181,7 +213,14 @@ local data = {
 
 local ns = Namespace()
 ns.InteriorData = data
+ns.OpenMapCompat = { IsActive = function() return false end }
+ns.QuestTurnIns = { IsReady = function() return false end }
+ns.QuestAvailability = { IsQuestAvailable = function() return false end }
+function ns.MapToWorld(mapID, x, y)
+	return mapID == 3 and 1 or 0, 1100 - y * 200, 2100 - x * 200
+end
 MiniQoLRuntime = { Execute = function(_, _, fn) return fn("Wayfinder", ns) end }
+assert(loadfile(root .. "/Modules/Wayfinder/AddonPins.lua"))("Wayfinder", ns)
 assert(loadfile(root .. "/Modules/Wayfinder/Interiors.lua"))("Wayfinder", ns)
 local I = ns.Interiors
 local state = I.state
@@ -468,6 +507,88 @@ assert(inset.frame.shown, "the world map's stays")
 settings.zoneMap = true
 zone.driver.scripts.OnUpdate(zone.driver)
 assert(zone.frame.shown, "back with it on")
+
+---------------------------------------------------------------------------
+-- The expanded map and live markers use the same projection as the rooms.
+---------------------------------------------------------------------------
+local function MapPin(parent, map, east, northward, file)
+	local pin = CreateFrame("Frame", nil, parent)
+	pin:SetSize(18, 18)
+	function pin:GetMap() return map end
+	function pin:GetPosition() return (2100 - west + east) / 200, (1100 - north - northward) / 200 end
+	local icon = pin:CreateTexture()
+	icon:SetSize(18, 18)
+	icon:SetTexture(file)
+	return pin, icon
+end
+
+inset:Zoom(3 - inset.zoom)
+local quest, questIcon = MapPin(canvas, WorldMapFrame, 12, 8, "Objective")
+quest.pinTemplate = "QuestPinTemplate"
+local wide = MapPin(canvas, WorldMapFrame, 45, 0, "Questie wrapper")
+wide.icon = CreateFrame("Frame", nil, wide)
+wide.icon:SetSize(18, 18)
+local questie = wide.icon:CreateTexture()
+questie:SetSize(18, 18)
+questie:SetTexture("Questie objective")
+local differentMap = { GetMapID = function() return 3 end }
+local far = MapPin(canvas, WorldMapFrame, 0, 45, "Too far north")
+local otherContinent = MapPin(canvas, differentMap, 5, 0, "Wrong continent")
+local waypoint = MapPin(canvas, WorldMapFrame, 80, 0, "Waypoint")
+waypoint.pinTemplate = "WayfinderMapPinTemplate"
+waypoint.rec = { c = 0, x = north + 8, y = west + 6, n = "Waypoint", waypoint = true }
+local zonePin = MapPin(zoneCanvas, BattlefieldMapFrame, 12, 8, "Zone objective")
+Update()
+assert(inset.markers[quest] and inset.markers[waypoint], "inset carries quest and Wayfinder markers")
+assert(not inset.markers[wide], "narrow inset leaves out more distant markers")
+equal(inset.markers[quest].externalTextures[1].file, "Objective", "actual quest icon copied")
+local questMarker = inset.markers[quest]
+local oldX = questMarker.point[4]
+
+inset.expand.scripts.OnClick()
+Update()
+equal(inset.expand.label.text, "Collapse", "the button can restore the inset")
+equal(inset.frame.width, 900, "expanded width fills world map")
+equal(inset.frame.height, 600, "expanded height fills world map")
+equal(inset.frame.point[1], "CENTER", "expanded view centered on map")
+local perYard = inset.view:GetHeight() / inset:YardsAcross()
+equal(inset.markers[quest], questMarker, "the nearby quest stays in the expanded view")
+near(questMarker.point[4], 12 * perYard, "quest east offset at the new scale")
+near(questMarker.point[5], 8 * perYard, "quest north offset at the same scale")
+assert(questMarker.point[4] > oldX, "expanded view enlarges the floor plan and marker spacing")
+equal(inset.markers[wide].externalTextures[1].file, "Questie objective", "Questie wrapper uses its child icon")
+assert(not inset.markers[far] and not inset.markers[otherContinent], "rectangular bounds and continent apply")
+
+questIcon:SetTexture("Updated objective")
+now = now + 0.3
+Update()
+equal(questMarker.externalTextures[1].file, "Updated objective", "pin art updates while the player stands still")
+quest:Hide()
+now = now + 0.3
+Update()
+assert(not inset.markers[quest] and not questMarker.shown, "a removed quest pin disappears")
+assert(wide.shown, "the original pin remains visible on its own map")
+
+canvas:SetSize(650, 450)
+Update()
+equal(inset.frame.width, 650, "expanded view tracks map resize")
+equal(inset.frame.height, 450, "expanded height tracks map resize")
+canvas:SetSize(900, 600)
+inset.expand.scripts.OnClick()
+Update()
+equal(inset.frame.width, 192, "collapse restores the original square inset")
+equal(inset.frame.point[4], -38, "collapse restores the corner offset")
+assert(not inset.markers[wide], "the marker outside the restored inset is removed")
+
+zone.expand.scripts.OnClick()
+zone:Update()
+equal(zone.frame.width, 300, "Shift+M expands within its own canvas")
+assert(zone.markers[zonePin] and not zone.markers[waypoint], "Shift+M uses the zone map's own pins")
+indoors = false
+now = now + 1
+zone:Update()
+assert(not zone.frame.shown and not zone.expanded, "leaving indoors restores the regular zone map")
+indoors = true
 
 ---------------------------------------------------------------------------
 -- 8. A cave whose levels never overlap is drawn whole; blocks of a big room

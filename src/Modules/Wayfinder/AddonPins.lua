@@ -89,9 +89,34 @@ local function Label(frame)
 	return Text(frame.name)
 end
 
-local function ReadPin(frame, clip, focused)
-	if IsOwn(frame) or not frame:IsVisible() then return nil end
-	local mapID = WorldMapFrame:GetMapID()
+local function InBounds(clip, c, x, y)
+	return not clip or (c == clip.cont and x >= clip.minX and x <= clip.maxX and y >= clip.minY and y <= clip.maxY)
+end
+
+local function ReadIndoorPin(frame, clip, map)
+	local rec, quest = frame.rec, frame.wayfinderDetailPin and frame.quest
+	local mapID = frame.mapID or map:GetMapID()
+	local c, x, y
+	if rec then
+		c, x, y = rec.c, rec.x, rec.y
+	elseif quest then
+		c, x, y = ns.MapToWorld(mapID, quest.x, quest.y)
+	end
+	if c and InBounds(clip, c, x, y) then
+		return { frame = frame, source = frame, c = c, x = x, y = y, m = mapID, indoorMap = map,
+			n = (rec and rec.n) or (quest and quest.questName) or "Map icon" }
+	end
+end
+
+local function ReadPin(frame, clip, focused, indoorMap)
+	if not frame:IsVisible() then return end
+	if indoorMap and (frame.pinTemplate == "WayfinderMapPinTemplate" or frame.wayfinderDetailPin) then
+		return ReadIndoorPin(frame, clip, indoorMap)
+	end
+	if IsOwn(frame) then return end
+	local map = indoorMap or WorldMapFrame
+	local mapID = map:GetMapID()
+	local stitched = map == WorldMapFrame and ns.OpenMapCompat:IsActive()
 	local x, y, polestarPin
 	-- Native MapCanvas pins and the HBD wrappers used by Questie/HandyNotes.
 	if focused and type(frame.data) == "table" and type(frame.data.pin) == "table"
@@ -99,17 +124,17 @@ local function ReadPin(frame, clip, focused)
 		-- Polestar draws its own frames. Their x/y are percentages of the viewed map.
 		polestarPin = frame.data.pin
 		x, y = frame.data.x / 100, frame.data.y / 100
-		if ns.OpenMapCompat:IsActive() then mapID, x, y = ns.OpenMapCompat:CanvasPoint(x, y) end
+		if stitched then mapID, x, y = ns.OpenMapCompat:CanvasPoint(x, y) end
 	elseif frame.GetPosition and frame.GetMap then
 		x, y = frame:GetPosition()
-		local map = frame:GetMap()
-		if map and map.GetMapID then mapID = map:GetMapID() end
+		local pinMap = frame:GetMap()
+		if pinMap and pinMap.GetMapID then mapID = pinMap:GetMapID() end
 		-- Reject offscreen canvas pins before looking up zones, NPC metadata or
 		-- texture layers. A world/continent host can contain thousands of pins.
 		local box = clip and clip.canvas
-		if box and map == WorldMapFrame and Number(x) and Number(y)
+		if box and pinMap == WorldMapFrame and Number(x) and Number(y)
 			and (x < box.left or x > box.right or y < box.top or y > box.bottom) then return end
-		if ns.OpenMapCompat:IsActive() then
+		if stitched then
 			mapID, x, y = ns.OpenMapCompat:CanvasPoint(x, y)
 		end
 	end
@@ -130,15 +155,14 @@ local function ReadPin(frame, clip, focused)
 	end
 	if not Number(x) or not Number(y) or x < 0 or x > 1 or y < 0 or y > 1 then return nil end
 	local c, wx, wy = ns.MapToWorld(mapID, x, y)
-	if not c then return nil end
-	if clip and (c ~= clip.cont or wx < clip.minX or wx > clip.maxX or wy < clip.minY or wy > clip.maxY) then return end
+	if not c or not InBounds(clip, c, wx, wy) then return end
 	local source = frame
 	if type(frame.icon) == "table" and frame.icon.IsObjectType and frame.icon:IsObjectType("Frame") then
 		source = frame.icon -- HBD's wrapper has no art or dimensions of its own.
 	end
 	if not source:IsVisible() then return nil end
 	local alpha = EffectiveAlpha(source)
-	if not Number(alpha) or (alpha <= 0 and not IgnoreZoomFade(frame)) then return nil end
+	if not Number(alpha) or (alpha <= 0 and not (map == WorldMapFrame and IgnoreZoomFade(frame))) then return nil end
 	local w, h = source:GetSize()
 	if not Number(w) or not Number(h) or w <= 0 or h <= 0 or w > 128 or h > 128 then return nil end
 	local questID = frame.questID
@@ -157,21 +181,27 @@ local function ReadPin(frame, clip, focused)
 	if not Number(npcID) or npcID <= 0 then npcID = nil end
 	local turnIn = ns.QuestTurnIns:IsReady(questID) and true or nil
 	local giver = kind or turnIn or (questID and ns.QuestAvailability:IsQuestAvailable(questID))
-	local name = Label(source) or (source ~= frame and Label(frame)) or "Map icon"
-	return { frame = frame, source = source, c = c, x = wx, y = wy, m = mapID, n = name,
+	local name = Label(source) or (source ~= frame and Label(frame)) or Text(frame.questName)
+	if indoorMap and not name then
+		if not questID and frame.GetQuestID then questID = frame:GetQuestID() end
+		if Number(questID) and C_QuestLog and C_QuestLog.GetTitleForQuestID then
+			name = Text(C_QuestLog.GetTitleForQuestID(questID))
+		end
+	end
+	return { frame = frame, source = source, c = c, x = wx, y = wy, m = mapID, n = name or "Map icon",
 		questID = questID, turnIn = turnIn, kind = kind, giver = giver, npcID = npcID, service = service,
-		polestarPin = polestarPin }
+		polestarPin = polestarPin, indoorMap = indoorMap }
 end
 
 -- Some third-party pins contain restricted values or are briefly half released.
 -- One unreadable pin must not interrupt the rest of the map.
-local function TryRead(frame, clip, focused)
-	local ok, entry = pcall(ReadPin, frame, clip, focused)
+local function TryRead(frame, clip, focused, indoorMap)
+	local ok, entry = pcall(ReadPin, frame, clip, focused, indoorMap)
 	return ok and entry or nil
 end
 
 local function CurrentEntry(entry)
-	local current = TryRead(entry.frame, nil, entry.polestarPin ~= nil)
+	local current = TryRead(entry.frame, nil, entry.polestarPin ~= nil, entry.indoorMap)
 	if not current or current.source ~= entry.source or current.m ~= entry.m
 		or current.x ~= entry.x or current.y ~= entry.y or current.polestarPin ~= entry.polestarPin then return nil end
 	return current
@@ -296,6 +326,29 @@ function AddonPins:RequestRefresh()
 	end)
 end
 
+local function VisitPins(map, clip, callback, target)
+	local indoorMap = target and map
+	local function Walk(frame, depth)
+		if depth > 4 or (frame.IsForbidden and frame:IsForbidden()) or not frame:IsVisible() then return end
+		if indoorMap then
+			if frame.wayfinderIndoorView or (frame.wayfinderDetailPin and frame.external) then return end
+		elseif IsOwn(frame) then
+			return
+		end
+		local entry = TryRead(frame, clip, indoorMap ~= nil, indoorMap)
+		if entry then
+			local ok, appearance = pcall(CaptureAppearance, entry, target)
+			if ok and appearance then
+				entry.appearance = appearance
+				callback(entry)
+			end
+		elseif frame.GetChildren then
+			for _, child in ipairs({ frame:GetChildren() }) do Walk(child, depth + 1) end
+		end
+	end
+	Walk(map:GetCanvasContainer(), 0)
+end
+
 function AddonPins:Refresh()
 	local nextEntries, nextByFrame, changed = {}, {}, false
 	local clip = ns.DetailView:GetPinBounds()
@@ -305,21 +358,11 @@ function AddonPins:Refresh()
 		clip.canvas = { left = rect.left - w*0.2, right = rect.right + w*0.2,
 			top = rect.top - h*0.2, bottom = rect.bottom + h*0.2 }
 	end
-	local function Walk(frame, depth)
-		if depth > 4 or IsOwn(frame) or not frame:IsVisible() then return end
-		local entry = TryRead(frame, clip)
-		if entry then
-			local ok, appearance = pcall(CaptureAppearance, entry)
-			if ok and appearance then
-				entry.appearance = appearance
-				if SameEntry(entry, byFrame[frame]) then entry = byFrame[frame] else changed = true end
-				nextEntries[#nextEntries + 1], nextByFrame[frame] = entry, entry
-			end
-		elseif frame.GetChildren then
-			for _, child in ipairs({ frame:GetChildren() }) do Walk(child, depth + 1) end
-		end
-	end
-	Walk(WorldMapFrame:GetCanvasContainer(), 0)
+	VisitPins(WorldMapFrame, clip, function(entry)
+		local frame = entry.frame
+		if SameEntry(entry, byFrame[frame]) then entry = byFrame[frame] else changed = true end
+		nextEntries[#nextEntries + 1], nextByFrame[frame] = entry, entry
+	end)
 	changed = changed or #entries ~= #nextEntries
 	entries, byFrame = nextEntries, nextByFrame
 	if changed then ns:Fire("ADDON_PINS_CHANGED") end
@@ -334,18 +377,24 @@ function AddonPins:Query(cont, minX, maxX, minY, maxY, callback)
 	end
 end
 
+-- Read the selected map's live pins within the indoor viewport. The terrain
+-- view has its own cache and can have a different viewport, or be off entirely.
+function AddonPins:QueryIndoor(map, clip, target, callback)
+	VisitPins(map, clip, callback, target)
+end
+
 -- Copy the displayed texture layers, including atlas crops, tint and composite
 -- icons. The originals stay with their owners; continuous-mode copies take over
 -- their drawing until the terrain layer closes.
-CaptureAppearance = function(entry)
+CaptureAppearance = function(entry, target)
 	local source = entry.source
-	local viewScale = (WayfinderDetailView or WorldMapFrame:GetCanvasContainer()):GetEffectiveScale()
+	local viewScale = (target or WayfinderDetailView or WorldMapFrame:GetCanvasContainer()):GetEffectiveScale()
 	local sourceScale = source:GetEffectiveScale() / viewScale
 	local iconScale = ns:GetSetting("detailIconScale") or 1
 	local w, h = source:GetSize()
-	local zoomFade = IgnoreZoomFade(entry.frame)
+	local zoomFade = (not entry.indoorMap or entry.indoorMap == WorldMapFrame) and IgnoreZoomFade(entry.frame)
 	local displayScale = 1
-	if zoomFade then
+	if zoomFade or target then
 		local original = math.max(w, h) * sourceScale
 		if original > 0 then displayScale = math.max(14, math.min(28, original)) / original end
 		sourceScale = sourceScale * displayScale
