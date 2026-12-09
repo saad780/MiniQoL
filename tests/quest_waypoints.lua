@@ -565,6 +565,45 @@ settle()
 assert(mark().x > 690 and mark().area, "on arrival: the herd and its area")
 eligibility.RefreshAndGetCapabilities = plainRefresh
 
+-- Elixir of Agony has two mapped drops and an Alchemy item. The remaining
+-- crafted item can be acquired anywhere or searched for at an auction house.
+MAPS[1424] = { name = "Hillsbrad Foothills", mapType = 3, parent = 947, origin = 2000, span = 1000 }
+local agony = { title = "Elixir of Agony", objectives = {
+    { finished = false, text = "Lesser Troll's Blood Elixir: 0/1" },
+    { finished = false, text = "Daggerspine Scale: 4/5" },
+    { finished = true, text = "Torn Fin Eye: 5/5" },
+} }
+QUESTS[515], SPAWNS[515] = agony, { open = { [2] = { 12, 65, 25, "Daggerspine Naga" } } }
+ns.playerFaction = 2
+local closerEnemy = { c = 1, x = 402, y = 600, m = 1429, cats = { auction = true }, f = 1 }
+local friendlySeed = { c = 1, x = 450, y = 600, m = 1429, cats = { auction = true }, f = 2 }
+local known = { c = 1, x = 550, y = 600, m = 1429, cats = { auction = true }, f = 2 }
+ns.Database = { FindNearest = function(_, _, x, y, _, allowed)
+    assert(not allowed(closerEnemy), "a hostile auction house is never a destination")
+    if allowed(known) then return known, ns.Distance(x, y, known.x, known.y) end
+end }
+ns.Seeds = { Query = function(_, _, _, _, _, _, use) use(friendlySeed) end }
+assert(Quests:Click(515) and mark().n == "Elixir of Agony: Daggerspine Naga", "mapped drops remain first while unfinished")
+agony.objectives[2].finished = true
+event("QUEST_LOG_UPDATE")
+settle()
+assert(mark().n == "Elixir of Agony: Auction House" and mark().x == friendlySeed.x and mark().kept
+    and mark().goal == "Lesser Troll's Blood Elixir" and mark().questShopping, "the crafted item uses the nearest friendly auction house")
+assert(printed[#printed]:find("Craft it with Alchemy", 1, true), "the acquisition route explains the recipe option")
+agony.objectives[1].finished, agony.complete = true, true
+event("QUEST_LOG_UPDATE")
+settle()
+assert(mark().n == "Turn in Elixir of Agony: Apothecary Lydon" and not mark().questShopping,
+    "acquiring the elixir advances to the real turn-in even without a map marker")
+event("QUEST_TURNED_IN", 515)
+assert(not mark() and not Quests:GetFollowed())
+
+agony.objectives[1].finished, agony.complete = false, false
+ns.Database, ns.Seeds = nil, nil
+assert(Quests:Click(515) and not mark() and Quests:GetFollowed() == 515,
+    "the recipe hint still follows the quest with no known auction locations")
+assert(Quests:Click(515) and not Quests:GetFollowed(), "a second middle-click also cancels a follow without a pin")
+
 print = realPrint
 print("Quest map clicks: named Blizzard, Questie and Polestar pins, exact spawn, one waypoint per click")
 print("Quest waypoints: log, tracker icon and Questie lines; best camp, its area, then turn-in; follows progress, gone when handed in; game markers without Questie")

@@ -28,10 +28,16 @@ local SOURCE = "quest" -- the waypoint's source in the arrow's list
 local NOTE = "Following this quest: it moves on as objectives are done, and to the turn-in once the quest is"
 	.. " complete. Middle-click the quest again to stop."
 local CHECK_DELAY = 0.3 -- seconds: quest updates come in bursts
+-- Forever still says "Strong" in the quest description, but the live
+-- objective uses the renamed item 3388. No fixed spawn supplies this step.
+local AGONY_QUEST, AGONY_ELIXIR = 515, 3388
+local ELIXIR_NAME = "Lesser Troll's Blood Elixir"
+local ELIXIR_NOTE = "Craft it with Alchemy or look for it on the Auction House. The arrow switches to the turn-in once the quest is ready."
 
 local tracked      -- the quest followed
 local followedFrom -- the continent you were on when its waypoint was placed
 local signature    -- that quest's state when its waypoint was placed
+local shopping     -- currently following a crafted objective
 local dropping = false
 local checkPending = false
 local hooked = setmetatable({}, { __mode = "k" })
@@ -65,6 +71,52 @@ end
 
 local function OnQuest(questID)
 	return Read(QuestLog("IsOnQuest"), questID) == true
+end
+
+local function AgonyElixir(questID, complete)
+	if questID ~= AGONY_QUEST or complete then return end
+	local objectives = Read(QuestLog("GetQuestObjectives"), questID)
+	if type(objectives) ~= "table" then return end
+	local pending
+	for _, objective in ipairs(objectives) do
+		if not ns.Readable(objective) or type(objective) ~= "table" then return end
+		local finished = objective.finished
+		if not ns.Readable(finished) then return end
+		if finished ~= true then
+			if pending then return end
+			pending = objective
+		end
+	end
+	if not pending then return end
+	local db = LibQuestieDB and LibQuestieDB.Item
+	local name = Read(C_Item and (C_Item.GetItemNameByID or C_Item.GetItemInfo), AGONY_ELIXIR)
+		or Read(db and db.Get, AGONY_ELIXIR, "name")
+	if type(name) ~= "string" or name == "" then name = ELIXIR_NAME end
+	local id, text = pending.itemID, pending.text
+	if Number(id) and id > 0 then return id == AGONY_ELIXIR and name or nil end
+	if ns.Readable(text) and type(text) == "string" then
+		text = text:lower()
+		if text:find(name:lower(), 1, true) or text:find("lesser troll's blood", 1, true) then return name end
+	end
+end
+
+local function NearestAuctionHouse()
+	local cont, x, y = ns.GetPlayerWorld()
+	if not cont then return end
+	local function friendly(rec)
+		return rec.m and rec.cats.auction and (rec.f == 0 or rec.f ~= nil and rec.f == ns.playerFaction)
+	end
+	local radius = 40000
+	local best, distance
+	if ns.Database then best, distance = ns.Database:FindNearest(cont, x, y, radius, friendly) end
+	if ns.Seeds then
+		ns.Seeds:Query(cont, x - radius, x + radius, y - radius, y + radius, function(rec)
+			if not friendly(rec) then return end
+			local yards = ns.Distance(x, y, rec.x, rec.y)
+			if not distance or yards < distance then best, distance = rec, yards end
+		end)
+	end
+	return best
 end
 
 -- What the waypoint depends on: whether the quest is complete, and which of its
@@ -387,6 +439,9 @@ local function Locate(questID, tick)
 	if not mapID then
 		mapID, x, y = GamePlace(questID, tick)
 	end
+	if not mapID and questID == AGONY_QUEST and IsComplete(questID) then
+		mapID, x, y, name = 1424, 0.6141, 0.1909, "Apothecary Lydon"
+	end
 	if not mapID then return nil end
 	local cont, wx, wy = ns.MapToWorld(mapID, x, y)
 	if not cont then return nil end
@@ -438,31 +493,7 @@ function QuestWaypoints:GetFollowed()
 	return tracked
 end
 
--- Puts the quest's waypoint where it leads now. `again`: the followed quest
--- moving on, which leaves the arrow wherever it is and says nothing on failure.
-function QuestWaypoints:Follow(questID, again)
-	local cont, wx, wy, mapID, name, area = Locate(questID)
-	if not cont then
-		if not again then
-			ns.Print(("Mini QoL doesn't know where %s leads%s."):format(Title(questID),
-				QuestieModule("DistanceUtils") and "" or "; Questie's quest data would show it"))
-		end
-		return false
-	end
-	tracked, signature = questID, Signature(questID)
-	followedFrom = ns.GetPlayerWorld()
-	local rec = ns.Navigation:PlaceSourceWaypoint(SOURCE, cont, wx, wy, Label(Title(questID), name, IsComplete(questID)), mapID,
-		{ focus = not again, kept = true, note = NOTE })
-	rec.questID = questID
-	-- Once you're among the camp's creatures the arrow has nowhere better to
-	-- point: Navigation outlines this area instead (Navigation:GetArea).
-	rec.area = area
-	return true
-end
-
--- Stops following: the waypoint goes. `quiet` when the quest ended, not the player.
-function QuestWaypoints:Stop(quiet)
-	tracked, signature = nil, nil
+local function ClearWaypoint(quiet)
 	local rec = ns.Navigation:GetSourceWaypoint(SOURCE)
 	if not rec then return false end
 	dropping = true
@@ -471,13 +502,55 @@ function QuestWaypoints:Stop(quiet)
 	return true
 end
 
+-- Puts the quest's waypoint where it leads now. `again`: the followed quest
+-- moving on, which leaves the arrow wherever it is and says nothing on failure.
+function QuestWaypoints:Follow(questID, again)
+	local complete = IsComplete(questID)
+	local item = AgonyElixir(questID, complete)
+	local cont, wx, wy, mapID, name, area, goal, note
+	if item then
+		local auction = NearestAuctionHouse()
+		if auction then
+			cont, wx, wy, mapID = auction.c, auction.x, auction.y, auction.m
+			name, goal, note = "Auction House", item, ELIXIR_NOTE
+		end
+		if not again or not shopping then ns.Print(("Still needed for %s: %s. %s"):format(Title(questID), item, ELIXIR_NOTE)) end
+	else
+		cont, wx, wy, mapID, name, area = Locate(questID)
+	end
+	if not cont and not item then
+		if not again then
+			ns.Print(("Mini QoL doesn't know where %s leads%s."):format(Title(questID),
+				QuestieModule("DistanceUtils") and "" or "; Questie's quest data would show it"))
+		end
+		return false
+	end
+	tracked, signature, shopping = questID, Signature(questID), item ~= nil
+	followedFrom = ns.GetPlayerWorld()
+	if not cont then ClearWaypoint(true); return true end
+	local rec = ns.Navigation:PlaceSourceWaypoint(SOURCE, cont, wx, wy, Label(Title(questID), name, complete), mapID,
+		{ focus = not again, kept = true, note = note or NOTE, goal = goal })
+	rec.questID, rec.questShopping = questID, shopping or nil
+	-- Once you're among the camp's creatures the arrow has nowhere better to
+	-- point: Navigation outlines this area instead (Navigation:GetArea).
+	rec.area = area
+	return true
+end
+
+-- Stops following: the waypoint goes. `quiet` when the quest ended, not the player.
+function QuestWaypoints:Stop(quiet)
+	tracked, signature, shopping = nil, nil, nil
+	return ClearWaypoint(quiet)
+end
+
 -- A middle-click on a quest: follow it, or stop following it.
 function QuestWaypoints:Click(questID)
 	if not ns:GetSetting("questMiddleClick") or not ValidID(questID) or not OnQuest(questID) then
 		return false
 	end
-	if questID == tracked and ns.Navigation:GetSourceWaypoint(SOURCE) then
-		return self:Stop()
+	if questID == tracked then
+		self:Stop()
+		return true
 	end
 	return self:Follow(questID)
 end
@@ -638,7 +711,7 @@ function QuestWaypoints:OnLogin()
 	local rec = ns.Navigation:GetSourceWaypoint(SOURCE)
 	if rec then
 		if ns:GetSetting("questMiddleClick") and ValidID(rec.questID) then
-			tracked = rec.questID
+			tracked, shopping = rec.questID, rec.questShopping
 		else
 			self:Stop(true)
 		end
@@ -668,7 +741,7 @@ function QuestWaypoints:OnLogin()
 	ns:On("WAYPOINT_REMOVED", function(removed)
 		-- Removed by the player: the quest is no longer followed.
 		if not dropping and type(removed) == "table" and removed.source == SOURCE then
-			tracked, signature = nil, nil
+			tracked, signature, shopping = nil, nil, nil
 		end
 	end)
 	ns:On("SETTING_CHANGED", function(key)
