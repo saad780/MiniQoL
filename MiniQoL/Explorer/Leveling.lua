@@ -99,6 +99,26 @@ local function bundle(rows)
     return grouped
 end
 
+function Guide.TurnIns(quests, origin, speed)
+    local rows, count = {}, 0
+    for _, quest in ipairs(quests) do
+        if quest.complete and #quest.stages == 1 and quest.stages[1].kind == "turnin" then
+            local row = Guide.Quest(quest, origin, speed, 0)
+            if row then
+                row.xp = row.xp or 0
+                rows[#rows + 1] = row
+                count = count + 1
+            end
+        end
+    end
+    rows = bundle(rows)
+    table.sort(rows, function(a, b)
+        if a.trip ~= b.trip then return a.trip < b.trip end
+        return a.key < b.key
+    end)
+    return rows, count
+end
+
 function Guide.Rank(quests, activities, origin, speed, pace, skipped)
     local rows = {}
     for _, quest in ipairs(quests) do

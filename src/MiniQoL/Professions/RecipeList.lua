@@ -12,6 +12,20 @@ local sorts = {
 local originalPosition = setmetatable({}, { __mode = "k" })
 local rowLabels = setmetatable({}, { __mode = "k" })
 
+local function workingOvertimeMultiplier()
+    if not ns.db.professionWorkingOvertime or not (C_Traits and C_Traits.GetConfigIDByTreeID and C_Traits.GetNodeInfo) then return 1 end
+    local legacy = Constants and Constants.LegacyConsts
+    local ok, config = pcall(C_Traits.GetConfigIDByTreeID, legacy and legacy.LEGACY_TREE_PROFESSIONS_ID or 1187)
+    if not ok or (issecretvalue and issecretvalue(config)) or not config then return 1 end
+    local infoOK, info = pcall(C_Traits.GetNodeInfo, config, 110290)
+    if not infoOK or (issecretvalue and issecretvalue(info)) or type(info) ~= "table" then return 1 end
+    local rank = info.activeRank
+    if issecretvalue and issecretvalue(rank) then return 1 end
+    if type(rank) ~= "number" then rank = info.currentRank end
+    if (issecretvalue and issecretvalue(rank)) or type(rank) ~= "number" then return 1 end
+    return 1 + math.max(0, math.min(5, rank)) * 0.04
+end
+
 local function skillContext()
     if not Professions.InLocalCraftingMode() then return end
     local info = Professions.GetProfessionInfo()
@@ -36,7 +50,8 @@ local function skillUpChance(info, skill, capped)
     local yellow, grey = thresholds[1], thresholds[2]
     if skill < yellow then return 100 end
     if skill >= grey then return 0 end
-    return math.floor(100 * (grey - skill) / (grey - yellow) + 0.5)
+    local chance = 100 * (grey - skill) / (grey - yellow) * (P.chanceMultiplier or 1)
+    return math.min(100, math.floor(chance + 0.5))
 end
 
 local function paintRow(row, node, skill, capped)
@@ -159,10 +174,13 @@ end
 
 function P:Refresh()
     if not self.list:IsVisible() or InCombatLockdown() then return end
+    self.chanceMultiplier = workingOvertimeMultiplier()
     local skill, capped = skillContext()
-    local box, mode = self.list.ScrollBox, self:GetSort()
+    self.gamepad = ns.OwnMenus and ns.OwnMenus() or false
+    local box, mode = self.list.ScrollBox, self.gamepad and "default" or self:GetSort()
+    self.sortButton:SetEnabled(not self.gamepad)
     local provider = box:GetDataProvider()
-    local hideCategories = ns.db.professionHideCategories == true
+    local hideCategories = not self.gamepad and ns.db.professionHideCategories == true
     local changed = false
     local flat = self.flatLayout
     if flat and (flat.provider ~= provider or not hideCategories) then
@@ -206,6 +224,7 @@ function P:Attach()
     self.list = list
 
     local sort = CreateFrame("Button", nil, list, "UIPanelButtonTemplate")
+    self.sortButton = sort
     sort:SetSize(54, 22)
     sort:SetPoint("RIGHT", list.FilterDropdown, "LEFT", -4, 0)
     sort:SetText("Sort")
@@ -280,8 +299,12 @@ function P:Start()
     listener:RegisterEvent("BAG_UPDATE_DELAYED")
     listener:RegisterEvent("SKILL_LINES_CHANGED")
     listener:RegisterEvent("PLAYER_REGEN_ENABLED")
+    listener:RegisterEvent("CVAR_UPDATE")
+    pcall(listener.RegisterEvent, listener, "TRAIT_CONFIG_UPDATED")
+    pcall(listener.RegisterEvent, listener, "GAME_PAD_ACTIVE_CHANGED")
     listener:SetScript("OnEvent", function(_, event, name)
         if event == "ADDON_LOADED" and name ~= "Blizzard_Professions" then return end
+        if event == "CVAR_UPDATE" and (ns.OwnMenus and ns.OwnMenus() or false) == self.gamepad then return end
         self:Attach()
         self:QueueRefresh()
     end)

@@ -326,8 +326,12 @@ printed = {}
 pointAt(40, 20) -- 40 units right of the middle, 20 up: 100 yards east, 50 north
 hoverMinimap("Battered Chest")
 equal(#records(), 5, "the mouse on some other marker records nothing")
-hoverMinimap("Off-Duty Pack Kodo", "Elemental Convergence")
-equal(#records(), 6, "on a convergence's marker, it is recorded")
+local localizedName = "정령의 수렴"
+function GetLocale() return "koKR" end
+LibQuestieDB = { Object = { Get = function(id, field) if id == 616992 and field == "name" then return localizedName end end } }
+hoverMinimap("Off-Duty Pack Kodo", localizedName)
+equal(#records(), 6, "the localized name identifies a convergence even without the game's object GUID")
+GetLocale, LibQuestieDB = nil, nil
 local pointed = nearest(6050, 6900)
 near(pointed.x, 6050, 0.01, "north of the player by what the cursor is above the middle")
 near(pointed.y, 6900, 0.01, "east of the player by what it is right of the middle")

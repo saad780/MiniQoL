@@ -26,8 +26,9 @@ Peddler and XP Counter. Their saved settings carry over unchanged.
 Open `/mqol` or click the Mini QoL button by the minimap. The **Overview** lists every module with
 an on/off switch; click one for its settings. Each module page has its switch at
 the top right, and the bigger ones (Maps, Explore, Gear, Fishing, Regen) split
-into tabs. Search, at the top, finds any setting or module from anywhere, even
-by a module's old name. `/mqol maps`, `/mqol alt mail` and so on open a module's
+into tabs. Search, at the top, finds settings and modules by name or description.
+Click a result's name to jump to its setting, or press Enter for the first match.
+`/mqol maps`, `/mqol alt mail` and so on open a module's
 page directly; `/mqol nearby`, `/mqol find` and `/mqol planner` open Explore's tools.
 Dialogue, Alt Gear, Regen and the Quick Bar switch on and off at once; the other
 modules start or stop when you reload, and the panel says when one is waiting.
@@ -49,11 +50,18 @@ the quest giver. Turn-ins that share a stop count as one trip. Kill estimates
 use your recent kill pace when Experience has measured it and include rested
 XP. **Follow** sends the first stop to the Wayfinder arrow and advances it as
 the quest changes. **Skip** hides a recommendation for 30 minutes.
+When ten or fewer quest slots are free and at least five finished quests have
+known turn-in locations, **Start turn-in run** follows those stops in order of
+distance. It keeps the current stop until its quests are handed in, and picks
+up newly completed quests along the way. Choose **Stop following** to end it.
 
 With Questie and QuestieDB loaded, Next Up can find unaccepted quests and
 more precise objective locations. It uses the game's markers for logged
 quests when it needs to. The **Dungeons** view shows relevant level ranges,
 unfinished quests, and an entrance waypoint where coordinates are available.
+Uldaman's waypoint leads to the main entrance in the northern Badlands.
+Wayfinder can route across water while Water Walking, Levitate, or an Elixir
+of Water Walking is active.
 
 Open **Explore → Zone planner** or enter `/mqol planner Stonetalon Mountains`
 to plan a zone with Questie and QuestieDB for Forever enabled. The first
@@ -176,7 +184,8 @@ hold the mouse over it on the minimap. Casting Skysight within reach of one (25
 yards) adds it too, marked as approximate until its marker places it. Seeing
 one in the distance adds nothing, because that doesn't say where it is.
 `/wf convergence` marks one by hand where you stand, Shift-click removes an
-icon, and **Elemental Convergences** under Icons turns them off. Other races
+icon, and **Elemental Convergences** under Icons turns them off. If QuestieDB
+supplies a translation, Wayfinder recognizes the marker in that language. Other races
 are not shown them.
 
 With the Polestar leveling guide installed, **Show Polestar's guide on this
@@ -387,6 +396,9 @@ and the crafted item's tooltip shows the same estimate. **Sort**, next to the
 recipe filters, can order recipes within their categories by name, skill-up
 chance or how many you can craft. **Game order** restores the original order.
 Check **Hide categories** in the Sort menu to apply the sort across one list.
+The Gamepad UI uses the game's original recipe list. Under **Professions** in
+`/mqol`, **Estimate Working Overtime** optionally includes the Legacy talent
+in yellow and green skill-up estimates.
 
 ## Build and validation
 

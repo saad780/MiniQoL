@@ -54,6 +54,18 @@ def check_walking_routes(package):
         assert(not path.Available(99999))
         assert(walking.Compat.GetPlayerFaction() == "Alliance")
 
+        local ns = ...
+        ns.Readable = function(value) return value ~= nil end
+        local clock, now, buff = GetTime, 0, nil
+        GetTime = function() return now end
+        C_UnitAuras = { GetPlayerAuraBySpellID = function(id) if id == buff then return {} end end }
+        assert(not walking.Compat.CanWalkOnWater())
+        buff, now = 1706, 0.6
+        assert(walking.Compat.CanWalkOnWater(), "active Levitate enables water walking")
+        buff, now = nil, 1.2
+        assert(not walking.Compat.CanWalkOnWater(), "an expired aura stops water walking")
+        GetTime, C_UnitAuras = clock, nil
+
         -- Northshire Abbey to the Westfall bridge, as in Polestar's route-style demo.
         local function elwynn(x, y)
             return { x = -7939.583 - 2314.583 * y, y = 1535.417 - 3470.834 * x }

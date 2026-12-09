@@ -19,7 +19,7 @@ local function stop()
     if record then navigation:RemoveWaypoint(record, true) end
 end
 
-local function place(row, focus)
+local function place(row, focus, tracking)
     local navigation, p = nav(), row.point
     if not (navigation and p) then return end
     local current = navigation:GetWaypoint()
@@ -33,9 +33,9 @@ local function place(row, focus)
         focus = focus, kept = row.ids ~= nil, goal = row.step, note = "Mini QoL · Next Up",
     })
     if not record then return false end
-    local tracking = not focus and Guide.following
     record.nextUpIDs = tracking and tracking.ids or row.ids
     record.nextUpKey, record.area = row.key, p.area
+    record.nextUpRun = tracking and tracking.run or nil
     return true
 end
 
@@ -43,17 +43,33 @@ local function followed(result)
     local tracking = Guide.following
     if not tracking then return end
     if not tracking.ids then return result.byKey[tracking.key] end
+    local byQuest = tracking.run and result.byTurnIn or result.byQuest
     for _, id in ipairs(tracking.ids) do
-        local row = result.byQuest[id]
+        local row = byQuest[id]
         if row then return row end
     end
+    if tracking.run then return result.turnIns[1] end
 end
 
 function Guide:Follow(row)
     if combat() then ns:Print("Set this waypoint after combat."); return end
     if self.result and followed(self.result) == row then stop(); paint(); return end
-    if place(row, true) then
-        self.following = { key = row.key, ids = row.ids }
+    local run = self.following and self.following.run and row.kind == "turnin"
+    local tracking = { key = row.key, ids = row.ids, run = run }
+    if place(row, true, tracking) then
+        self.following = tracking
+        paint()
+    end
+end
+
+function Guide:StartTurnIns()
+    if combat() then ns:Print("Start the turn-in run after combat."); return end
+    local row = self.result and self.result.turnIns[1]
+    if not row then return end
+    local tracking = { key = row.key, ids = row.ids, run = true }
+    if place(row, true, tracking) then
+        self.following = tracking
+        self:Request()
         paint()
     end
 end
@@ -78,7 +94,7 @@ local function collect()
                     coroutine.yield()
                     started = debugprofilestop()
                 end
-            end)
+            end, Guide.following and Guide.following.run)
         end)
         while true do
             local ok, result = coroutine.resume(work)
@@ -93,7 +109,16 @@ local function collect()
                 if here and origin.cont == here.cont and origin.mapID == here.mapID then
                     Guide.result = result
                     local row = followed(result)
-                    if row and not combat() then place(row, false) end
+                    if not combat() and Guide.following then
+                        local tracking = Guide.following
+                        if row then
+                            if tracking.run then tracking.ids, tracking.key = row.ids, row.key end
+                            place(row, false, tracking)
+                        elseif tracking.run and result.turnInCount ~= nil then
+                            stop()
+                            ns:Print("No more mapped turn-ins in this run.")
+                        end
+                    end
                 end
                 paint()
                 if Guide.again then Guide.again = nil; Guide:Request() end
@@ -123,13 +148,16 @@ function Guide:Start()
         if event == "PLAYER_ENTERING_WORLD" then
             local navigation = nav()
             local record = navigation and navigation:GetSourceWaypoint(SOURCE)
-            if record and record.nextUpKey then self.following = { key = record.nextUpKey, ids = record.nextUpIDs } end
-        elseif (event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED") and self.following and self.following.ids then
+            if record and record.nextUpKey then
+                self.following = { key = record.nextUpKey, ids = record.nextUpIDs, run = record.nextUpRun }
+            end
+        elseif (event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED") and self.following and self.following.ids
+            and not (issecretvalue and issecretvalue(id)) then
             local remaining = {}
             for _, questID in ipairs(self.following.ids) do
                 if questID ~= id then remaining[#remaining + 1] = questID end
             end
-            if #remaining == 0 then
+            if #remaining == 0 and not self.following.run then
                 if combat() then self.stopAfterCombat = true else stop() end
             else
                 self.following.ids = remaining
@@ -164,6 +192,7 @@ local function summary(row)
         local xp = row.questXP > 0 and (" · %s%d quest XP"):format(row.estimatedXP and "~" or "", row.questXP) or ""
         return row.step .. xp
     end
+    if not row.rate then return "Ready to turn in · " .. duration(row.trip) .. " walk" end
     local xp = ("%s%d XP"):format(row.estimatedXP and "~" or "", math.floor(row.xp + 0.5))
     return ("%s · ~%d XP/min · %s total%s"):format(xp, math.floor(row.rate + 0.5),
         duration(row.trip + row.work), row.partial and " · partial route" or "")
@@ -248,7 +277,7 @@ local function card(index, row, y, active, first)
     frame.metrics:SetText(row.kind == "dungeon" and table.concat(row.questNames, ", ") or summary(row))
     frame.follow:SetShown(row.point ~= nil)
     frame.follow:SetText(active and "Stop" or (row.kind == "dungeon" and "Waypoint" or "Follow"))
-    frame.skip:SetShown(row.kind ~= "dungeon")
+    frame.skip:SetShown(row.rate ~= nil)
     frame:SetPoint("TOPLEFT", 0, -y)
     return y + 66
 end
@@ -269,6 +298,20 @@ function Guide:Render(y)
         return ns:Note("nextup.status", message, y)
     end
     local shown, active = 0, followed(result)
+    if filter == "All" or filter == "Quests" then
+        local running = self.following and self.following.run
+        if running then
+            y = ns:Section("nextup.turnins", ("Turn-in run · %d ready"):format(result.turnInCount or 0), y)
+            if active then shown, y = 1, card(1, active, y, true) end
+            for _, row in ipairs(result.turnIns) do
+                if row ~= active then shown = shown + 1; y = card(shown, row, y) end
+            end
+            return y
+        elseif result.offerTurnIns then
+            y = ns:Notice("nextup.offerTurnIns", ("Free up quest log space. %d finished quests have a turn-in waypoint.")
+                :format(result.turnInCount), y, T.GOLD_SOFT, "Start turn-in run", function() self:StartTurnIns() end)
+        end
+    end
     if result.message and filter ~= "Dungeons" then
         y = ns:Note("nextup.status", result.message, y)
     elseif filter ~= "Dungeons" then

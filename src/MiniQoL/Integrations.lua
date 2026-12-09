@@ -29,6 +29,14 @@ local function Yards(value)
     return value == 0 and "Minimap" or ("%d yd"):format(math.floor(value + 0.5))
 end
 
+checkbox("professions.workingOvertime", "professions", "Skill-up chance", "Estimate Working Overtime", nil,
+    function() return ns.db.professionWorkingOvertime == true end,
+    function(value)
+        ns.db.professionWorkingOvertime = value
+        if ns.Professions then ns.Professions:QueueRefresh() end
+    end,
+    "Adjust yellow and green recipe estimates by 4% of the base chance for each rank in the Legacy talent. The lower ranks are estimated from testing at rank 5.")
+
 ---------------------------------------------------------------------------
 -- Dialogue
 ---------------------------------------------------------------------------

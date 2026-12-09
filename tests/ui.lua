@@ -148,6 +148,17 @@ assert(ns.rows["section.search.maps"]:IsShown() and ns.rows["section.search.maps
     "results are grouped under their module")
 assert(ns.rows["feature.wayfinder.cat.bank"]:IsShown(), "search includes settings outside current page")
 assert(ns.headTitle:GetText() == "Search", "the head says it is a search")
+local bankSetting = ns.rows["feature.wayfinder.cat.bank"]
+local previousMapsTab = ns.db.tabs.maps
+assert(bankSetting.jump:IsShown(), "a search result has a link to its original setting")
+bankSetting.jump.scripts.OnClick()
+assert(ns:Showing("maps") and ns.db.tabs.maps == 4 and bankSetting:IsShown() and not bankSetting.jump:IsShown(),
+    "clicking a search result opens the matching tab and setting")
+ns.db.tabs.maps = previousMapsTab
+ns.search:SetText("working overtime")
+ns.search.scripts.OnEnterPressed(ns.search)
+assert(ns:Showing("professions") and ns.rows["feature.professions.workingOvertime"]:IsShown(),
+    "Enter opens the first matching setting")
 ns.search:SetText("wayfinder")
 assert(ns.rows["card.maps"]:IsShown(), "a module is found by its old name")
 ns.search:SetText("zzzz-no-match")

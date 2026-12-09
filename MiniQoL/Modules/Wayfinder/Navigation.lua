@@ -775,8 +775,8 @@ local function WalkingHeight(route, cont, x, y)
 	if (x - route.floorX)^2 + (y - route.floorY)^2 <= 9 then return route.floorZ end
 end
 
-local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, style, ghost, rec, townWalk, direct)
-	local route = { waypoint = rec, engine = engine, style = style, ghost = ghost,
+local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, style, waterWalking, rec, townWalk, direct)
+	local route = { waypoint = rec, engine = engine, style = style, waterWalking = waterWalking,
 		x = wx, y = wy, asked = GetTime(), pending = true, obstacles = townWalk and townWalk.obstacles }
 	-- Keep guiding on the same leg while a replacement path is being calculated.
 	if walk and walk.xs then route.previous = walk end
@@ -793,11 +793,11 @@ local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, styl
 			return engine.Sight(cont, x, y, route.playerZ or pathZ, ax, ay, nil, profile, true) == true
 		end
 	end
-	local options = { style = style, waterWalking = ghost, profile = profile,
+	local options = { style = style, waterWalking = waterWalking, profile = profile,
 		walkLevel = profile and danger and danger.Blocked and (level or 0) or nil,
 		danger = level and danger.Table and danger.Table(level, mapID, rec.m) }
 	if rec.source == "route" and ns.QuestRouteWalking then
-		options = ns.QuestRouteWalking.Options(mapID, ghost)
+		options = ns.QuestRouteWalking.Options(mapID, waterWalking)
 		profile = options.profile
 	end
 	local function Finished(points, reason, result)
@@ -879,13 +879,14 @@ local function UpdateWalk(cont, wx, wy, mapID, rec, townWalk, direct)
 	local engine, follow, compat, danger = nav.Path, nav.follow, routing.Compat, nav.danger
 	local style = Navigation:GetRouteStyle()
 	local ghost = UnitIsGhost and UnitIsGhost("player")
-	ghost = ns.Readable(ghost) and ghost == true
+	local waterWalking = (ns.Readable(ghost) and ghost == true)
+		or (rec.source ~= "route" and compat.CanWalkOnWater ~= nil and compat.CanWalkOnWater())
 	local policy
 	if rec.source == "route" then
 		policy = (ns:GetSetting("questRouteRoads") and 1 or 0) + (ns:GetSetting("questRouteDry") and 2 or 0)
 			+ (ns:GetSetting("questRouteAvoidTowns") and 4 or 0)
 	end
-	if walk and (walk.waypoint ~= rec or walk.style ~= style or walk.ghost ~= ghost or walk.policy ~= policy
+	if walk and (walk.waypoint ~= rec or walk.style ~= style or walk.waterWalking ~= waterWalking or walk.policy ~= policy
 		or walk.obstacles ~= (townWalk and townWalk.obstacles) or walk.direct ~= direct) then
 		ClearWalk()
 	end
@@ -951,7 +952,7 @@ local function UpdateWalk(cont, wx, wy, mapID, rec, townWalk, direct)
 	end
 	local needsWalk = not walk or (not walk.pending and stray and stray > REROUTE_YARDS and GetTime() - walk.asked >= retryAfter)
 	if needsWalk and not InCombatLockdown() and (townWalk or engine.Available(cont)) then
-		AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, style, ghost, rec, townWalk, direct)
+		AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, style, waterWalking, rec, townWalk, direct)
 		walk.policy, walk.direct = policy, direct
 		-- A synchronous failure or replacement can already have retired the old path.
 		if walk.previous ~= active then active, yards = nil, nil end

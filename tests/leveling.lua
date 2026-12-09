@@ -147,4 +147,45 @@ assert(not result.hasQuestie and result.byQuest[1].point.x == 70 and not result.
 level = 60
 result = guide:Collect(here, {}, function() end)
 assert(result.message and #result.rows == 0 and #result.dungeons > 0, "max level keeps dungeon advice usable")
-print("Next Up XP ranking, sources and waypoint lifecycle passed")
+
+-- The run works at the level cap and persists via its own waypoint.
+local completed = { [501] = true, [502] = true, [503] = true, [504] = true, [505] = true }
+local locations = { [501] = 70, [502] = 70, [503] = 150, [504] = 220, [505] = 380 }
+local total = 34
+logSize = 40
+C_QuestLog.GetNumQuestLogEntries = function() return 5, total end
+C_QuestLog.GetInfo = function(i) return { questID = 500 + i, title = "Quest " .. (500 + i), level = 60 } end
+C_QuestLog.IsComplete = function(id) return completed[id] end
+Wayfinder.QuestWaypoints.GetLocation = function(_, id) return 1, locations[id], 10, here.mapID, "Quest giver" end
+guide:Request()
+result = scan()
+assert(result.offerTurnIns and result.turnInCount == 5 and #result.turnIns == 4 and result.turnIns[1].xp == 0,
+    "a crowded quest log offers a run at the level cap and groups quests at one NPC")
+guide:StartTurnIns()
+assert(nav.rec.x == 70 and nav.rec.nextUpRun and #nav.rec.nextUpIDs == 2, "first click follows the nearest ready turn-in")
+here.x, total = 350, 27
+scan()
+assert(nav.rec.x == 70, "walking closer to another quest does not retarget the run")
+completed[501] = nil
+guide.events.OnEvent(guide.events, "QUEST_TURNED_IN", 501)
+scan()
+assert(nav.rec.x == 70 and nav.rec.nextUpIDs[1] == 502, "finishing one quest keeps the shared turn-in stop")
+guide.following = nil
+guide.events.OnEvent(guide.events, "PLAYER_ENTERING_WORLD")
+assert(guide.following.run, "a saved turn-in run resumes after a reload")
+completed[502] = nil
+scan()
+assert(nav.rec.x == 380 and not nav.rec.focus, "the run advances to the nearest remaining stop without stealing arrow focus")
+completed = {}
+guide.events.OnEvent(guide.events, "QUEST_TURNED_IN", 505)
+scan()
+assert(not nav.rec and not guide.following and current.source == "manual", "finishing the run clears its own waypoint")
+
+level, here.x = 45, 1418.652
+Questie = { API = { isReady = true } }
+QuestieLoader._modules.ZoneDB = { GetDungeons = function() return { { "Uldaman", nil, nil, { { 3, 65.2, 43.5 } } } } end,
+    GetUiMapIdByAreaId = function() return 1418 end }
+result = guide:Collect(here, {}, function() end)
+local entrance = result.byKey["dungeon:Uldaman"].point
+assert(entrance.mapID == 1418 and entrance.y == 0.120, "Uldaman goes to its main entrance even near the back entrance")
+print("Next Up XP ranking, turn-in runs, dungeon entrances and waypoint lifecycle passed")

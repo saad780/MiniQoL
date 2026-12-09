@@ -27,6 +27,8 @@ adaptations. Generated Lua adapters are marked in their headers.
   by cjber and contributors, GPL-3.0-or-later. The thresholds come from the
   WoW Forever 1.60.1.71139 client tables via [wago.tools](https://wago.tools).
   Mini QoL retains two thresholds per spell and supplies its own recipe UI.
+- The optional Working Overtime estimate follows SkillUp Forever 1.21.1's
+  measured rank-five multiplier and extrapolation for the lower ranks.
 
 ## Peddler
 
@@ -146,7 +148,10 @@ associated quest IDs and Forever entrance coordinates from OpChow's Next Best
 Thing 3.4.12 (`DungeonGuide.lua`, GPL-3.0). The upstream file credits Wowhead's
 WoW Forever dungeon overview for the level ranges and QuestieDB's Forever
 database for the quest associations. Mini QoL uses the data with its own
-recommendation, map and panel code.
+recommendation, map and panel code. The turn-in run and active water-walking
+support draw on behavior described in releases through 3.4.38. The Uldaman
+main entrance coordinates were checked in the local Forever Dungeon Journal
+3.0.4.
 
 ## Auction house tabs
 
@@ -157,7 +162,7 @@ LibStub loader retains the original credits in `Vendor/LibAHTab/LibStub.lua`.
 ## Design inspiration
 
 - **Leatrix Plus**, by Leatrix: https://www.curseforge.com/wow/addons/leatrix-plus
-  inspired the compact settings layout.
+  inspired the compact settings layout and navigation from search results.
 - **Dialogue UI**, by Peterodox: https://www.curseforge.com/wow/addons/dialogueui
   inspired keyboard access to NPC dialogue and the idea of a replacement
   NPC dialogue window.

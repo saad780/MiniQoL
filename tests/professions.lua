@@ -7,7 +7,7 @@ local function update()
     for _, callback in ipairs(callbacks) do callback() end
 end
 
-local combat, skillUpLoaded = false, false
+local combat, skillUpLoaded, gamepad = false, false, false
 function InCombatLockdown() return combat end
 local function noop() end
 local function widget()
@@ -18,6 +18,7 @@ local function widget()
     function frame:IsVisible() return self.shown end
     frame.IsShown = frame.IsVisible
     function frame:SetShown(shown) self.shown = shown end
+    function frame:SetEnabled(enabled) self.enabled = enabled end
     function frame:SetSize(width) self.width = width end
     frame.SetWidth = frame.SetSize
     function frame:GetWidth() return self.width end
@@ -88,6 +89,7 @@ list.ScrollBox, list.SearchBox, list.FilterDropdown = box, widget(), widget()
 local choices, hideCategories, itemTooltip = {}, nil, nil
 local ns = {
     db = {},
+    OwnMenus = function() return gamepad end,
     Loaded = function(_, name) return name == "SkillUpForever" and skillUpLoaded end,
     Theme = { GOLD = { 1, 0.8, 0 }, MUTED = { 0.5, 0.5, 0.5 }, Color = unpack,
         RegisterItemTooltip = function(_, fn) itemTooltip = fn end },
@@ -167,6 +169,22 @@ GameTooltip:SetOwner(form.OutputIcon)
 itemTooltip(GameTooltip, nil, function() headerDrawn = true end)
 assert(headerDrawn and GameTooltip.chance[2] == "33%", "the selected result item shows its chance")
 
+local rank = 5
+C_Traits = { GetConfigIDByTreeID = function(tree) assert(tree == 1187); return 1 end,
+    GetNodeInfo = function(config, node) assert(config == 1 and node == 110290); return { activeRank = rank } end }
+ns.db.professionWorkingOvertime = true
+events.scripts.OnEvent(events, "TRAIT_CONFIG_UPDATED")
+update()
+assert(row.annotation:GetText() == "40%", "Working Overtime multiplies the unrounded base chance")
+rank = 2
+events.scripts.OnEvent(events, "TRAIT_CONFIG_UPDATED")
+update()
+assert(row.annotation:GetText() == "36%", "the estimate follows the current rank")
+ns.db.professionWorkingOvertime = false
+ns.Professions:QueueRefresh()
+update()
+assert(row.annotation:GetText() == "33%", "disabling the estimate restores the base chance")
+
 choices.name()
 update()
 assert(children[1] == alpha and children[2] == divider and children[3] == bronze, "name sorts recipes only")
@@ -180,6 +198,16 @@ local flat = tree:GetNodes()
 assert(#flat == 4 and flat[1] == alder and flat[2] == alpha and flat[3] == bronze and flat[4] == unknown,
     "the flat list sorts across categories, includes collapsed recipes, and shows favorites only once")
 assert(selectedNode == flat[3] and alder:GetParent() == tree, "flattened rows keep the selection and share the root indent")
+gamepad = true
+events.scripts.OnEvent(events, "GAME_PAD_ACTIVE_CHANGED")
+update()
+assert(sortButton.enabled == false and tree:GetNodes()[2] == group and group:GetNodes()[1] == bronze,
+    "gamepad mode restores game order and categories")
+gamepad = false
+events.scripts.OnEvent(events, "GAME_PAD_ACTIVE_CHANGED")
+update()
+flat = tree:GetNodes()
+assert(sortButton.enabled and flat[1] == alder, "leaving gamepad mode restores the saved sorting and layout")
 choices.default()
 update()
 assert(flat[1] == bronze and flat[2] == alpha and flat[3] == unknown and flat[4] == alder, "game order works in the flat view")

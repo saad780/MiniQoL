@@ -399,6 +399,17 @@ assert(arrow.head.shown and arrow.bearingFrame == 24, "the objective still has a
 equal(arrow.distance.text, "No walking route", "reports the blocked walk")
 equal(Navigation:GetTrail(), nil, "and no trail is drawn through them")
 
+local waterBuff = false
+ns.Walking.Compat.CanWalkOnWater = function() return waterBuff end
+waterBuff = true
+Navigation:UpdateArrow()
+local wetPath = requests[#requests]
+assert(wetPath ~= nextJob and wetPath.options.waterWalking, "an active water-walking buff reroutes the arrow")
+waterBuff = false
+Navigation:UpdateArrow()
+assert(wetPath.cancelled and requests[#requests] ~= wetPath and not requests[#requests].options.waterWalking,
+    "losing the buff drops the water-walking route")
+
 covered = false
 Navigation:AddWaypoint(1, 420, 650, "Outside walking coverage", 1429)
 assert(arrow.head.shown, "straight bearings still work on unmapped ground")

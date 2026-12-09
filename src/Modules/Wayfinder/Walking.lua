@@ -51,3 +51,23 @@ function Walking.Compat.IsIndoors()
 	local indoors = IsIndoors and IsIndoors()
 	if ns.Readable(indoors) then return indoors end
 end
+
+local waterAuras = { 546, 1706, 11319 } -- Water Walking, Levitate, Elixir of Water Walking
+local waterCheckedUntil, canWalkOnWater = 0, false
+
+function Walking.Compat.CanWalkOnWater()
+	local now = GetTime()
+	if now < waterCheckedUntil then return canWalkOnWater end
+	waterCheckedUntil, canWalkOnWater = now + 0.5, false
+	local auraBySpellID = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
+	if auraBySpellID then
+		for _, spellID in ipairs(waterAuras) do
+			local ok, aura = pcall(auraBySpellID, spellID)
+			if ok and ns.Readable(aura) and type(aura) == "table" then
+				canWalkOnWater = true
+				break
+			end
+		end
+	end
+	return canWalkOnWater
+end

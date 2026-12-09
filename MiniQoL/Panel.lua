@@ -103,7 +103,11 @@ function ns:CreatePanel()
     search:SetAutoFocus(false)
     search:SetMaxLetters(80)
     search:SetScript("OnEscapePressed", function(box) box:SetText(""); box:ClearFocus() end)
-    search:SetScript("OnEnterPressed", function(box) box:ClearFocus() end)
+    search:SetScript("OnEnterPressed", function(box)
+        box:ClearFocus()
+        if ns.searchFeature then ns:ShowFeature(ns.searchFeature)
+        elseif ns.searchModule then ns:ShowPage(ns.searchModule) end
+    end)
     search:SetScript("OnTextChanged", function() ns.scroll:SetVerticalScroll(0); ns:Render() end)
     search:SetScript("OnEditFocusGained", function() searchFrame:SetBackdropBorderColor(T.Color(T.BORDER_HI)) end)
     search:SetScript("OnEditFocusLost", function() searchFrame:SetBackdropBorderColor(T.Color(T.BORDER)) end)
@@ -119,7 +123,7 @@ function ns:CreatePanel()
     clear:SetPoint("RIGHT", -3, 0)
     clear:SetFrameLevel(search:GetFrameLevel() + 2)
     self.searchClear = clear
-    T:Tip(search, "Search", "Finds settings and modules on every page at once, by name, description or the module's old name. Clear the box to go back.")
+    T:Tip(search, "Search", "Find settings or modules by name or description. Click a setting's name to open its page, or press Enter for the first match.")
 
     -- Frame lines: sidebar edge and footer.
     local divider = panel:CreateTexture(nil, "BACKGROUND", nil, 3)
@@ -584,10 +588,11 @@ local function CreatePin(row, feature)
     return pin
 end
 
-function ns:FeatureRow(feature, x, y, showSource)
+function ns:FeatureRow(feature, x, y, showSource, searchResult)
     local wide = IsWide(feature)
     local row = self:Row("feature." .. feature.id, ROW_H, wide and CONTENT_W or COL_W)
     row:SetPoint("TOPLEFT", x, -y)
+    row.layoutY = y
     if not row.built then
         row.built = true
         row.hover = row:CreateTexture(nil, "BACKGROUND")
@@ -687,6 +692,18 @@ function ns:FeatureRow(feature, x, y, showSource)
     if plain then row.label:SetWidth(source ~= "" and LABEL_W - SOURCE_W or LABEL_W) end
     row.source:SetText(source)
     if row.pin then row.pin:Paint(false) end
+    if searchResult and not row.jump then
+        row.jump = CreateFrame("Button", nil, row)
+        row.jump:SetAllPoints(row.label)
+        row.jump:SetScript("OnClick", function() ns:ShowFeature(feature) end)
+        row.jump:SetScript("OnEnter", function() row.hover:Show() end)
+        row.jump:SetScript("OnLeave", function() row.hover:Hide() end)
+        T:Tip(row.jump, feature.label, function()
+            local destination = ns:Page(feature.page)
+            return (feature.tooltip or feature.label) .. "\n\nClick to open " .. (destination and destination.label or "Settings") .. "."
+        end)
+    end
+    if row.jump then row.jump:SetShown(searchResult == true) end
 
     if feature.kind == "info" then
         row.label:SetText(available and (self:Read(feature) or feature.label) or feature.label)
@@ -745,7 +762,7 @@ end
 
 -- Lays out one block of settings: narrow controls pair up, then anything that
 -- needs the full width is stacked underneath.
-function ns:FeatureBlock(list, y, showSource)
+function ns:FeatureBlock(list, y, showSource, searchResults)
     local narrow, wide = {}, {}
     for _, feature in ipairs(list) do
         local bucket = IsWide(feature) and wide or narrow
@@ -753,11 +770,11 @@ function ns:FeatureBlock(list, y, showSource)
     end
     for index, feature in ipairs(narrow) do
         local column, line = (index - 1) % 2, math.floor((index - 1) / 2)
-        self:FeatureRow(feature, column * (COL_W + COL_GAP), y + line * ROW_H, showSource)
+        self:FeatureRow(feature, column * (COL_W + COL_GAP), y + line * ROW_H, showSource, searchResults)
     end
     y = y + math.ceil(#narrow / 2) * ROW_H
     for _, feature in ipairs(wide) do
-        self:FeatureRow(feature, 0, y, showSource)
+        self:FeatureRow(feature, 0, y, showSource, searchResults)
         y = y + ROW_H
     end
     return y
@@ -889,6 +906,15 @@ function ns:RenderHome()
     return self:FeatureBlock(pinned, y, true)
 end
 
+local function FeatureTab(page, feature)
+    for index, tab in ipairs(page.tabs or {}) do
+        for _, group in ipairs(tab.groups or {}) do
+            if group == feature.group then return index end
+        end
+    end
+    return 1
+end
+
 function ns:RenderModule(page)
     local y = 0
     local state = State(page)
@@ -916,18 +942,9 @@ function ns:RenderModule(page)
 
     -- With tabs, only the selected tab's sections. A section no tab names
     -- goes on the first, so nothing a module adds can go missing.
-    local function OnTab(feature)
-        if not tab then return true end
-        for index, entry in ipairs(page.tabs) do
-            for _, name in ipairs(entry.groups or {}) do
-                if name == feature.group then return index == tab end
-            end
-        end
-        return tab == 1
-    end
     local list = {}
     for _, feature in ipairs(self.features) do
-        if feature.page == page.id and Listed(feature) and OnTab(feature) then
+        if feature.page == page.id and Listed(feature) and (not tab or FeatureTab(page, feature) == tab) then
             list[#list + 1] = feature
         end
     end
@@ -984,6 +1001,7 @@ function ns:RenderSearch(query)
     if #modules > 0 then
         y = self:Section("search.modules", #modules == 1 and "Module" or "Modules", y)
         y = self:ModuleCards(modules, y)
+        self.searchModule = modules[1].id
     end
 
     local byPage, order, count = {}, {}, 0
@@ -994,13 +1012,14 @@ function ns:RenderSearch(query)
             if not byPage[feature.page] then byPage[feature.page] = {}; order[#order + 1] = feature.page end
             local bucket = byPage[feature.page]
             bucket[#bucket + 1] = feature
+            self.searchFeature = self.searchFeature or feature
             count = count + 1
         end
     end
     for _, id in ipairs(order) do
         local page = self:Page(id)
         y = self:Section("search." .. id, page and page.label or id, y + (y > 0 and 8 or 0))
-        y = self:FeatureBlock(byPage[id], y, false)
+        y = self:FeatureBlock(byPage[id], y, false, true)
     end
 
     local summary
@@ -1046,6 +1065,7 @@ function ns:Render()
     self.pass = (self.pass or 0) + 1
 
     local y, summary
+    self.searchFeature, self.searchModule = nil, nil
     if searching then
         y, summary = self:RenderSearch(query)
         self:PaintHead(page, true, "Search", summary)
@@ -1113,6 +1133,21 @@ function ns:ShowPage(id)
     self.scroll:SetVerticalScroll(0)
     self.panel:Show()
     self:Render()
+end
+
+function ns:ShowFeature(feature)
+    local page = self:Page(feature.page)
+    if not page then return end
+    if page.tabs then self.db.tabs[page.id] = FeatureTab(page, feature) end
+    self:ShowPage(page.id)
+    local row = self.rows["feature." .. feature.id]
+    if not row or row.pass ~= self.pass then return end
+    local maxScroll = math.max(0, self.content:GetHeight() - self.scroll:GetHeight())
+    self.scroll:SetVerticalScroll(math.min(maxScroll, math.max(0, row.layoutY - 8)))
+    row.hover:Show()
+    if C_Timer and C_Timer.After then C_Timer.After(1.4, function()
+        if not row:IsMouseOver() then row.hover:Hide() end
+    end) end
 end
 
 function ns:Toggle()

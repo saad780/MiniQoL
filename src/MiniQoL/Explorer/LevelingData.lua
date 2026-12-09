@@ -71,9 +71,9 @@ local function point(c, x, y, mapID, name)
     return { cont = c, x = x, y = y, mapID = mapID, name = safe(name) }
 end
 
-local function collectQuests(wf, origin, level, pace, log, slots, provider, dungeonIDs, tick)
+local function collectQuests(wf, origin, level, pace, log, slots, provider, dungeonIDs, onlyTurnIns, tick)
     local data, reason = wf.QuestRouteData:Collect(origin.mapID, origin, {
-        pickups = slots == nil or slots > 0, turnins = true, avoidTowns = wf:GetSetting("questRouteAvoidTowns"),
+        pickups = not onlyTurnIns and (slots == nil or slots > 0), turnins = true, avoidTowns = wf:GetSetting("questRouteAvoidTowns"),
         levelAbove = 2, levelBelow = 5, skipLevelRange = true,
     }, tick)
     local groups = {}
@@ -99,7 +99,7 @@ local function collectQuests(wf, origin, level, pace, log, slots, provider, dung
         local loggedStage = q and q.stages[1]
         if not loggedStage or loggedStage.optional or (complete and loggedStage.kind ~= "turnin") then
             groups[id] = nil
-            if complete or not dungeonIDs[id] then
+            if complete or (not onlyTurnIns and not dungeonIDs[id]) then
                 local p = point(wf.QuestWaypoints:GetLocation(id, tick))
                 if p and p.cont == origin.cont then
                     local title = safe(info.title) or ("Quest " .. id)
@@ -117,9 +117,10 @@ local function collectQuests(wf, origin, level, pace, log, slots, provider, dung
         local complete = info and read(C_QuestLog.IsComplete, id) == true
         local active = info and (complete or not dungeonIDs[id])
         local pickup = not info and q.stages[1].optional and q.hasTurnin and not repeatable(db, id)
-        if active or pickup then
+        if complete or (not onlyTurnIns and (active or pickup)) then
             local questLevel = (info and number(info.level)) or (db and number(read(db.QueryQuestSingle, id, "questLevel")))
             q.xp, q.estimatedXP = reward(id, info, level, questLevel, provider.QuestXP)
+            q.complete = complete
             q.partial = not q.hasTurnin or (data and data.incomplete and data.incomplete[id]) or nil
             quests[#quests + 1] = q
         end
@@ -182,6 +183,7 @@ local function dungeonPoint(wf, origin, dungeon, zoneDB)
     end
     local e = dungeon.entrance
     if e then consider(e.mapID, e.x, e.y) end
+    if best and e.mainDoor then return best end
     for _, entry in pairs(zoneDB and read(zoneDB.GetDungeons, zoneDB) or empty) do
         if entry[1] == dungeon.name then
             for _, loc in ipairs(entry[4] or empty) do
@@ -232,8 +234,8 @@ function Guide:Position()
     return p
 end
 
-function Guide:Collect(origin, skipped, tick)
-    local result = { rows = {}, dungeons = {}, byQuest = {}, byKey = {}, origin = origin }
+function Guide:Collect(origin, skipped, tick, turnInRun)
+    local result = { rows = {}, dungeons = {}, turnIns = {}, byTurnIn = {}, byQuest = {}, byKey = {}, origin = origin }
     local level = number(read(UnitLevel, "player"))
     local cap = number(read(GetMaxPlayerLevel)) or 60
     if not level or level < 1 then return result end
@@ -246,13 +248,22 @@ function Guide:Collect(origin, skipped, tick)
     local _, runSpeed = read(GetUnitSpeed, "player")
     local speed = math.max(7, number(runSpeed) or 7)
     result.dungeons = collectDungeons(Wayfinder, origin, log, level, provider)
-    if level < cap then
-        local quests, reason = collectQuests(Wayfinder, origin, level, pace, log, slots, provider, dungeonIDs, tick)
+    local atCap, nearFull = level >= cap, slots and slots <= 10
+    if atCap then result.message = "You are at the level cap." end
+    if not atCap or nearFull or turnInRun then
+        local quests, reason = collectQuests(Wayfinder, origin, level, pace, log, slots, provider, dungeonIDs, atCap, tick)
         result.reason = reason
-        local activities = visibleMobs(level, math.max(0, number(read(GetXPExhaustion)) or 0), pace)
-        result.rows = self.Rank(quests, activities, origin, speed, pace, skipped)
-    else
-        result.message = "You are at the level cap."
+        if nearFull or turnInRun then
+            result.turnIns, result.turnInCount = self.TurnIns(quests, origin, speed)
+            result.offerTurnIns = nearFull and result.turnInCount >= 5
+            for _, row in ipairs(result.turnIns) do
+                for _, id in ipairs(row.ids) do result.byTurnIn[id] = row end
+            end
+        end
+        if not atCap then
+            local activities = visibleMobs(level, math.max(0, number(read(GetXPExhaustion)) or 0), pace)
+            result.rows = self.Rank(quests, activities, origin, speed, pace, skipped)
+        end
     end
     for _, row in ipairs(result.rows) do
         result.byKey[row.key] = row

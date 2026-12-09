@@ -115,9 +115,32 @@ local function IsConvergenceObject(guid)
 	return kind == "GameObject" and entry ~= nil and (OBJECTS[entry] or Store().objects[entry]) == true
 end
 
--- "Elemental Convergence", and what the languages near English make of it.
+-- QuestieDB can resolve these objects' names in the player's language. The
+-- companion spell focus is unnamed and should not be used to match tooltips.
+local localizedNames, namesCheckedUntil = {}, 0
+local namedObjects = { 460001, 616992 }
 local function IsItsName(name)
-	return ns.Readable(name) and type(name) == "string" and name:lower():find("[ck]onverg") ~= nil
+	if not ns.Readable(name) or type(name) ~= "string" then return false end
+	name = name:lower()
+	if name:find("[ck]onverg") then return true end
+	if GetLocale and GetLocale() == "enUS" then return false end
+	local object = LibQuestieDB and LibQuestieDB.Object
+	if not (object and object.Get) then return false end
+	local now = GetTime()
+	if next(localizedNames) == nil and now >= namesCheckedUntil then
+		namesCheckedUntil = now + 10
+		for _, id in ipairs(namedObjects) do
+			local ok, localized = pcall(object.Get, id, "name")
+			if ok and ns.Readable(localized) and type(localized) == "string" then
+				localized = localized:lower()
+				if localized ~= "" and localized ~= NAME:lower() then localizedNames[localized] = true end
+			end
+		end
+	end
+	for line in name:gmatch("[^\r\n]+") do
+		if localizedNames[line] then return true end
+	end
+	return false
 end
 
 function Convergences:IsSkyborne()
