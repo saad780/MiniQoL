@@ -38,6 +38,7 @@ function Prep.ScanZone(area, tick)
     local db, modules = Prep.Provider()
     local zones, player = modules.ZoneDB, modules.QuestiePlayer
     local query = db.QueryQuestSingle
+    local questField = ns:QuestieFieldReader("Quest", query)
     local char = Questie.db.char
     local hidden = modules.QuestieCorrections and modules.QuestieCorrections.hiddenQuests or {}
     local maps, entityCache = {}, { {}, {}, {} }
@@ -64,7 +65,8 @@ function Prep.ScanZone(area, tick)
         end
         return result
     end
-    local getters = { db.QueryNPCSingle, db.QueryObjectSingle, db.QueryItemSingle }
+    local getters = { ns:QuestieFieldReader("Npc", db.QueryNPCSingle), ns:QuestieFieldReader("Object", db.QueryObjectSingle),
+        db.QueryItemSingle }
     local entitiesRead = 0
     local function entity(kind, id, visiting)
         if not id then return end
@@ -167,7 +169,7 @@ function Prep.ScanZone(area, tick)
             -- inserting another required stop in the itinerary.
             associate(p)
         end
-        local sort = query(id, "zoneOrSort")
+        local sort = questField(id, "zoneOrSort")
         associate(q.start)
         associate(q.finish)
         q.relevant = q.localWork

@@ -189,6 +189,22 @@ SlashCmdList.MINIQOL("maps"); assert(ns.db.page == "maps", "/mqol maps")
 SlashCmdList.MINIQOL("next")
 assert(ns:Showing("leveling") and ns.rows["note.nextup.maps"]:IsShown(), "Next Up opens on its Explore tab")
 do
+    local calls = 0
+    local function fallback(id, field) return id .. ":" .. field end
+    assert(ns:QuestieFieldReader("Quest", fallback) == fallback, "old QuestieDB keeps its existing lookup")
+    GetLibQuestieDB = function(contract, addon)
+        assert(contract == 6 and addon == "MiniQoL")
+        calls = calls + 1
+        return { Quest = { Get = function(id, field) if id == 42 and field == "questLevel" then return 18 end end } }
+    end
+    local quest = ns:QuestieFieldReader("Quest", fallback)
+    assert(quest(42, "questLevel") == 18 and quest(43, "questLevel") == "43:questLevel")
+    assert(ns:QuestieFieldReader("Npc", fallback) == fallback and calls == 1, "the public contract is requested once")
+    GetLibQuestieDB = function() return nil, "unsupported" end
+    assert(ns:QuestieFieldReader("Quest", fallback) == fallback, "an incompatible contract keeps the existing lookup")
+    GetLibQuestieDB = nil
+end
+do
     local original, guide = Wayfinder, ns.Explorer.Leveling
     local origin = { cont = 1, x = 10, y = 10, mapID = 27 }
     local p = { cont = 1, x = 20, y = 30, mapID = 27 }
@@ -214,6 +230,33 @@ do
     assert(place.nextUpIDs[1] == 2 and card.follow:GetText() == "Stop", "a recommendation is actionable from the panel")
     card.follow.scripts.OnClick(card.follow)
     assert(not place and card.follow:GetText() == "Follow", "the panel can stop the recommendation")
+    local actualCharacters, contextMenu, request = ns.Characters, ns.ContextMenu, guide.Request
+    local player, actions = "first@realm", {}
+    ns.Characters = { PlayerKey = function() return player end }
+    guide.Request = function() end
+    ns.ContextMenu = function(_, generator)
+        actions = {}
+        generator(nil, {
+            CreateTitle = function() end,
+            CreateButton = function(_, label, action) actions[label] = action end,
+        })
+    end
+    row.kind = "pickup"
+    ns:Refresh()
+    card.skip.scripts.OnClick(card.skip, "RightButton")
+    actions["Never suggest this quest"]()
+    assert(row.hidden and ns.db.nextUpIgnored[player][2] == row.title, "a permanent skip is saved for this character")
+    local restore = ns.rows["nextup.controls"].undo
+    assert(restore:IsShown(), "the character can restore an ignored quest")
+    player = "second@realm"
+    ns:Refresh()
+    assert(not restore:IsShown(), "other characters do not inherit the ignored quest")
+    player = "first@realm"
+    ns:Refresh()
+    restore.scripts.OnClick(restore)
+    actions[row.title]()
+    assert(not ns.db.nextUpIgnored[player][2] and not restore:IsShown(), "restoring a quest clears its saved skip")
+    ns.Characters, ns.ContextMenu, guide.Request = actualCharacters, contextMenu, request
     guide.result, guide.Position, Wayfinder = nil, nil, original
 end
 SlashCmdList.MINIQOL("alt mail"); assert(ns.db.page == "altmail", "/mqol alt mail")
@@ -298,10 +341,10 @@ bar:Start()
 local barFrame, widgets = bar.frame, bar.widgets
 assert(barFrame:IsShown() and barFrame.point[1] == "TOP", "it shows once started, at the top of the screen")
 -- Maps is not running here, so Target Finder steps aside; Alt Mail starts unticked.
-for _, id in ipairs({ "settings", "planner", "search", "nearby" }) do assert(widgets[id]:IsShown(), id .. " shows") end
+for _, id in ipairs({ "settings", "planner", "search", "nearby", "nextup" }) do assert(widgets[id]:IsShown(), id .. " shows") end
 assert(not widgets.target:IsShown() and not widgets.altmail:IsShown(), "buttons for modules that are off step aside")
-assert(barFrame.width == 4 * 28 + 3 * 4 + 2 * 4 and barFrame.height == 28 + 2 * 4, "four buttons in a row")
-assert(widgets.nearby.point[2] == 4 + 3 * 32 and widgets.nearby.point[3] == -4, "laid out left to right")
+assert(barFrame.width == 5 * 28 + 4 * 4 + 2 * 4 and barFrame.height == 28 + 2 * 4, "five buttons in a row")
+assert(widgets.nextup.point[2] == 4 + 4 * 32 and widgets.nextup.point[3] == -4, "laid out left to right")
 -- A tool's button opens its page, and a second click closes the panel.
 ns.panel:Hide()
 widgets.planner.scripts.OnClick(widgets.planner, "LeftButton")
@@ -309,6 +352,10 @@ assert(ns:Showing("prep") and ns.db.tabs.explore == 3, "Zone planner opens Explo
 assert(ns.tabButtons[3].label:GetText() == "Zone planner", "under its new name")
 widgets.planner.scripts.OnClick(widgets.planner, "LeftButton")
 assert(not ns.panel:IsShown(), "a second click closes it")
+widgets.nextup.scripts.OnClick(widgets.nextup, "LeftButton")
+assert(ns:Showing("leveling"), "the Next Up button opens its Explore tab")
+widgets.nextup.scripts.OnClick(widgets.nextup, "LeftButton")
+assert(not ns.panel:IsShown(), "clicking Next Up again closes the panel")
 widgets.settings.scripts.OnClick(widgets.settings, "LeftButton")
 assert(ns.panel:IsShown(), "the logo opens Mini QoL")
 widgets.settings.scripts.OnClick(widgets.settings, "RightButton")
@@ -328,11 +375,16 @@ targetRow.scripts.OnEnter(targetRow)
 assert(tip and tip:find("Switch Maps on", 1, true), "and says why")
 local searchCheck = ns.rows["feature.quickbar.button.search"].check
 searchCheck.scripts.OnClick(searchCheck)
-assert(not widgets.search:IsShown() and barFrame.width == 3 * 28 + 2 * 4 + 2 * 4, "unticking a button takes it off")
+assert(not widgets.search:IsShown() and barFrame.width == 4 * 28 + 3 * 4 + 2 * 4, "unticking a button takes it off")
+local nextUpCheck = ns.rows["feature.quickbar.button.nextup"].check
+nextUpCheck.scripts.OnClick(nextUpCheck)
+assert(not widgets.nextup:IsShown() and bar:Get("buttons").nextup == false, "Next Up can be hidden in the Quick Bar settings")
+nextUpCheck.scripts.OnClick(nextUpCheck)
+assert(widgets.nextup:IsShown(), "Next Up returns when enabled")
 setTo("orientation", "vertical")
-assert(barFrame.width == 28 + 2 * 4 and barFrame.height == 3 * 28 + 2 * 4 + 2 * 4, "the buttons can stack down")
+assert(barFrame.width == 28 + 2 * 4 and barFrame.height == 4 * 28 + 3 * 4 + 2 * 4, "the buttons can stack down")
 setTo("backdrop", false)
-assert(barFrame.height == 3 * 28 + 2 * 4, "without the backing the bar is just its buttons")
+assert(barFrame.height == 4 * 28 + 3 * 4, "without the backing the bar is just its buttons")
 setTo("size", 36)
 assert(widgets.settings.width == 36 and widgets.nearby.art.width == 22, "buttons and their glyphs grow together")
 local moved = false

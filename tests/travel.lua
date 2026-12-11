@@ -80,6 +80,12 @@ local booty = spot(0, -14298.1, 539.4, 1434)
 local ratchet = spot(1, -985.3, -3796.6, 1413)
 assert(select(2, route(booty, ratchet)) == "Take the boat to Booty Bay")
 assert(select(2, route(ratchet, booty)) == "Take the boat to Ratchet")
+local powderfuse = spot(0, -8171, -5745, 2548)
+local steamwheedle = spot(1, -6939.9, -4883.1, 1446)
+local berth, _, pier = route(steamwheedle, powderfuse)
+assert(berth and berth.x == -8231.4 and berth.y == -5791.7 and pier:find("Wharfmaster Whizzbuzz", 1, true),
+	"the old Powderfuse Port marker guides you to the actual boarding spot")
+assert(select(2, route(steamwheedle, berth)) == "Take the boat to Steamwheedle Port")
 
 -- One ready hearth can replace a crossing. Re-evaluate when it cools
 -- down, is taken out of the bags, or the character changes their bind.

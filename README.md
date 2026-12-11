@@ -18,7 +18,7 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | Bags & mail | **Auction House** | Saved shopping searches, live price comparisons and posting from your bags |
 | Bags & mail | **Mail** | Says who new mail is from, and lists your alts and contacts beside Send Mail |
 | Bags & mail | **Alt Mail** | Mark bag stacks for an alt with a key press, then mail them in one go |
-| Mini QoL | **Quick Bar** | A bar of buttons you place on screen for Mini QoL, Target Finder, the Zone planner, World search and Nearby upgrades |
+| Mini QoL | **Quick Bar** | A bar of buttons you place on screen for Mini QoL, Target Finder, the Zone planner, World search, Nearby upgrades and Next Up |
 
 Maps, Gear, Vendor and Experience were the standalone addons Wayfinder, Gearwise,
 Peddler and XP Counter. Their saved settings carry over unchanged.
@@ -37,7 +37,7 @@ open the panel. Other addons keep their own settings and minimap icons.
 
 The **Quick Bar** sits at the top of the screen with buttons for Mini QoL
 (right-click it for the bar's settings), Target Finder, the Zone planner, World
-search and Nearby upgrades, plus Alt Mail if you tick it. Drag it anywhere by
+search, Nearby upgrades and Next Up, plus Alt Mail if you tick it. Drag it anywhere by
 any button. Its page in `/mqol` chooses the buttons, a row or a column, their
 size and spacing, the backing, fading until you point at it, hiding in combat
 and locking it in place. A button steps aside while its module is off, and
@@ -49,7 +49,10 @@ shows its estimated XP per minute, including the walk and any known return to
 the quest giver. Turn-ins that share a stop count as one trip. Kill estimates
 use your recent kill pace when Experience has measured it and include rested
 XP. **Follow** sends the first stop to the Wayfinder arrow and advances it as
-the quest changes. **Skip** hides a recommendation for 30 minutes.
+the quest changes. **Skip** hides a recommendation for 30 minutes. Right-click
+**Skip** on a quest pickup or objective to choose **Never suggest this quest**.
+**Restore skips** brings it back for that character. Completed quests still
+appear as turn-ins.
 When ten or fewer quest slots are free and at least five finished quests have
 known turn-in locations, **Start turn-in run** follows those stops in order of
 distance. It keeps the current stop until its quests are handed in, and picks
@@ -306,7 +309,7 @@ includes these contributions from other projects:
 | [Carbonite All-in-One](https://github.com/IrcDirk/Carbonite-All-in-One-Retail-Classic) town-service and transport data | Carbonite contributors, maintained by IrcDirk | GPLv3 |
 | [Polestar](https://github.com/fitzforge/polestar) walking router and maps | Polestar contributors, Cillian Berragan, and Leffe | GPLv3; upstream notices retained |
 | [OpenMap](https://github.com/openmap-world/openmap) scroll controller and coordinate/layout adaptations | OpenMap contributors | MIT; notice retained |
-| [ControllerSafeMenu](https://github.com/ArtisanGW/ControllerSafeMenu), unchanged | Artisan | MIT; notice retained |
+| [ControllerSafeMenu](https://github.com/ArtisanGW/ControllerSafeMenu) | Artisan | MIT; notice retained |
 | Game-derived map masks and client artwork | Blizzard Entertainment; mask tracing/generation by OpenMap contributors | Separate asset rights; see the retained provenance notices |
 
 The panel's layout is inspired by [Leatrix Plus](https://www.curseforge.com/wow/addons/leatrix-plus)

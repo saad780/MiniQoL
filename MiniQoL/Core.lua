@@ -156,6 +156,25 @@ function ns:Initialize()
     self.reloadPending, self.settingWaits = false, false
 end
 
+local questieRequest, questieDB
+function ns:QuestieFieldReader(entity, fallback)
+    local request = GetLibQuestieDB
+    if type(request) ~= "function" then return fallback end
+    if questieRequest ~= request then
+        questieRequest = request
+        local ok, library = pcall(request, 6, self.name)
+        questieDB = ok and library or nil
+    end
+    local reader = questieDB and questieDB[entity]
+    local get = reader and reader.Get
+    if type(get) ~= "function" then return fallback end
+    return function(id, field)
+        local ok, value = pcall(get, id, field)
+        if ok and value ~= nil then return value end
+        if fallback then return fallback(id, field) end
+    end
+end
+
 function ns:Loaded(name)
     local api = MiniQoLRuntime and MiniQoLRuntime.api or C_AddOns
     return api.IsAddOnLoaded(name) and true or false

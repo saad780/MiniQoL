@@ -81,8 +81,8 @@ end
 local function addEntity(c, groups, kind, id, friendly)
 	if not number(id) or id <= 0 then return end
 	local db = c.db
-	local get = kind == "object" and db.QueryObjectSingle or db.QueryNPCSingle
-	if friendly and kind ~= "object" and not db.IsFriendlyToPlayer(get(id, "friendlyToFaction")) then return end
+	local get = kind == "object" and c.objectField or c.npcField
+	if friendly and kind ~= "object" and not db.IsFriendlyToPlayer(db.QueryNPCSingle(id, "friendlyToFaction")) then return end
 	local list = get(id, "spawns")
 	if list then groups[#groups + 1] = { Name = get(id, "name"), Spawns = list } end
 end
@@ -488,9 +488,9 @@ local function levelRange(c)
 		for id in pairs(c.db.QuestPointers) do
 			count = count + 1
 			if count % 12 == 0 then c.tick() end
-			local area = c.db.QueryQuestSingle(id, "zoneOrSort")
+			local area = c.questField(id, "zoneOrSort")
 			if number(area) and area > 0 then
-				local level = c.db.QueryQuestSingle(id, "questLevel")
+				local level = c.questField(id, "questLevel")
 				if number(level) and level > 0 then
 					local hist = histograms[area]
 					if not hist then hist = { total = 0 }; histograms[area] = hist end
@@ -549,6 +549,13 @@ function Data:Collect(mapID, origin, opts, tick)
 	local c = { mapID=mapID, origin=origin, opts=opts or {}, tick=tick or noop, db=db,
 		modules=modules, zones=modules.ZoneDB, maps=geometry.maps, cache=geometry,
 		level=call(modules.QuestiePlayer.GetPlayerLevel) or 1, phased=modules.Phasing and modules.Phasing.IsSpawnVisible }
+	local shell = MiniQoL
+	local function reader(entity, fallback)
+		return shell and shell.QuestieFieldReader and shell:QuestieFieldReader(entity, fallback) or fallback
+	end
+	c.questField = reader("Quest", db.QueryQuestSingle)
+	c.npcField = reader("Npc", db.QueryNPCSingle)
+	c.objectField = reader("Object", db.QueryObjectSingle)
 	c.markers, c.professions = markerPositions(c), {}
 	local professions = modules.QuestieProfessions
 	if c.opts.pickups and professions and professions.GetSortIdByProfessionId then

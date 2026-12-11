@@ -242,5 +242,5 @@ function Danger.Along(danger, map, x1, y1, x2, y2, road)
 	return ok and type(f) == "number" and f >= 1 and f or 1
 end
 
--- As in Polestar 0.4.2.1, hostile hubs affect cost without vetoing a walk.
+-- In Wayfinder, hostile hubs affect cost without vetoing a walk.
 function Danger.Blocked() end

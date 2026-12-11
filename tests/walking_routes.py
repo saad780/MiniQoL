@@ -84,6 +84,21 @@ def check_walking_routes(package):
         end
         assert(distances.fastest < distances.balanced and distances.balanced < distances.roads,
             "the bundled router should produce three distinct walking routes")
+
+        -- Previously disconnected approaches in the Eastern Kingdoms.
+        for _, route in ipairs({
+            { "Revantusk to the Ancient Egg", { x = -635.3, y = -4720.5 }, { x = -760.9, y = -3792, z = 233.9 } },
+            { "Undercity to Scarlet Monastery", { x = 1879.4, y = 236.2 }, { x = 2896.1, y = -818.45 } },
+        }) do
+            local found = false
+            path.Find(0, route[2], route[3], function(points, reason, result)
+                assert(points and #points > 2 and result.walkChecked, route[1] .. ": " .. tostring(reason))
+                assert(points[#points].x == route[3].x and points[#points].y == route[3].y, route[1])
+                found = true
+            end, { profile = "Horde", walkLevel = 56, style = "balanced" })
+            RunRouteTimers()
+            assert(found, route[1])
+        end
     ''', wayfinder)
     hillsbrad = Path(__file__).with_name("quest_route_hillsbrad.lua")
     lua.execute(hillsbrad.read_bytes(), wayfinder, module.as_posix().encode())

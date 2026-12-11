@@ -119,10 +119,11 @@ function Guide.TurnIns(quests, origin, speed)
     return rows, count
 end
 
-function Guide.Rank(quests, activities, origin, speed, pace, skipped)
+function Guide.Rank(quests, activities, origin, speed, pace, skipped, ignored)
     local rows = {}
     for _, quest in ipairs(quests) do
-        if quest.xp and quest.xp > 0 and not skipped["quest:" .. quest.id] then
+        if quest.xp and quest.xp > 0 and not skipped["quest:" .. quest.id]
+            and (not ignored or not ignored[quest.id] or quest.complete) then
             local row = Guide.Quest(quest, origin, speed, pace)
             if row then rows[#rows + 1] = row end
         end

@@ -1,5 +1,9 @@
 local package = ...
 local ns = {}
+C_AddOns = { GetAddOnMetadata = function() end }
+SlashCmdList = {}
+function CreateFrame() return { RegisterEvent = function() end, SetScript = function() end } end
+assert(loadfile(package .. "/Core.lua"))("MiniQoL", ns)
 for _, file in ipairs({ "Core", "PrepData", "PrepRoute" }) do
     assert(loadfile(package .. "/Explorer/" .. file .. ".lua"))("MiniQoL", ns)
 end
@@ -55,7 +59,16 @@ Questie = { API = { isReady = true }, db = { char = { complete = completed } } }
 C_QuestLog = { IsOnQuest = function(id) return active[id] == true end, IsComplete = function(id) return ready[id] == true end }
 local ticks = 0
 local function tick() ticks = ticks + 1 end
+local publicReads = 0
+GetLibQuestieDB = function(contract)
+    assert(contract == 6)
+    return { Npc = { Get = function(id, key)
+        publicReads = publicReads + 1
+        return db.QueryNPCSingle(id, key)
+    end } }
+end
 local records = prep.ScanZone(406, tick)
+assert(publicReads > 0, "the zone planner reads NPC locations through the public database")
 assert(not records[16] and not records[17] and ticks > 20)
 local function plan(origin)
     local route, waiting, optional = prep.Route(records, prep.Character(), origin, tick)

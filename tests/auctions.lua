@@ -868,6 +868,11 @@ A:RecordPrice("1", 7, A:Today() - 1)
 assert(A:PriceOf("1") == 9 and #A:History("1") == 2 and A:History("1")[1].price == 9)
 A:RecordPrice("1", 5, A:Today() + 40)
 assert(#A:History("1") == 1, "history older than thirty days is dropped")
+A:RecordPrice("900000", 17, 100)
+A:RecordPrice("900000", 12, 99)
+local history = A:History("900000")
+assert(history[1].day == 100 and history[1].price == 17 and history[2].day == 99 and history[2].price == 12,
+    "price history uses numeric day keys and keeps saved prices paired with their days")
 local tip = widget("GameTooltip")
 tip.lines = nil
 tip.GetItem = function() return "Sword", "|Hitem:2::::::37|h" end

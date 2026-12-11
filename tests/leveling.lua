@@ -122,6 +122,9 @@ assert(result.byQuest[2].kind == "pickup" and result.byQuest[2].estimatedXP, "el
 assert(not result.byQuest[3] and not result.byQuest[166], "repeatable pickups and unfinished dungeon quests stay out of the ranking")
 assert(result.byKey["rare:rare"] and result.byKey.grind, "visible enemies contribute distinct rare and grind options")
 assert(result.byKey["dungeon:The Deadmines"].questXP == 900, "dungeon groups retain carried quest XP")
+local ignored = guide:Collect(here, {}, function() end, true, { [1] = "A hand-in", [2] = "Quest 2" })
+assert(not ignored.byQuest[2], "ignored quests are excluded from the XP ranking")
+assert(ignored.byQuest[1] and ignored.byTurnIn[1], "an ignored quest still appears once it is ready to turn in")
 
 guide:Follow(result.byQuest[1])
 assert(nav.rec.x == 70 and nav.rec.focus and nav.rec.nextUpIDs[1] == 1)

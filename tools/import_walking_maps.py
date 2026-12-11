@@ -1,4 +1,4 @@
-"""Vendor the walking engine and checked maps from Polestar 0.4.2.1."""
+"""Vendor the walking engine and checked maps from Polestar."""
 
 import argparse
 import hashlib
@@ -9,7 +9,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR = ROOT / "src/Modules/Wayfinder/Vendor/PolestarWalking"
-VERSION = "0.4.2.1"
+VERSION = "0.4.5.1"
 ENGINE = ("Routing/Costs.lua", "Routing/PathGrid.lua", "Routing/Path.lua", "Routing/PathJobs.lua", "API.lua")
 GUIDE = ("Nav/Follow.lua", "Nav/Danger.lua", "Maps/ZoneLevels.lua")
 
@@ -67,7 +67,7 @@ end
     for name in GUIDE:
         source = namespace((addons / "Polestar" / name).read_bytes())
         if name == "Nav/Danger.lua":
-            source += b"\n-- As in Polestar 0.4.2.1, hostile hubs affect cost without vetoing a walk.\nfunction Danger.Blocked() end\n"
+            source += b"\n-- In Wayfinder, hostile hubs affect cost without vetoing a walk.\nfunction Danger.Blocked() end\n"
         sources[Path(name).name] = source
 
     sources["LICENSE"] = (pack / "LICENSE").read_bytes()

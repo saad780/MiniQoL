@@ -74,6 +74,7 @@ local function buildGraph()
 	for _, r in ipairs(network.transports) do
 		if available(r.faction) then
 			local a, b = add(endpoint(r.a)), add(endpoint(r.b))
+			b.boardingHint = r.boardingHintB
 			g.docks[#g.docks + 1] = a
 			g.docks[#g.docks + 1] = b
 			local via = boatVia[r.id]
@@ -390,6 +391,7 @@ local function begin(target, c, x, y, map)
 				j.instruction = "Use Hearthstone to " .. a.to.n
 			else
 				j.caption = a.from.n .. " – " .. labels[a.kind] .. " to " .. a.to.n
+				if a.from.boardingHint then j.caption = a.from.boardingHint end
 				j.instruction = "Take the " .. labels[a.kind] .. " to " .. a.to.n
 			end
 		end

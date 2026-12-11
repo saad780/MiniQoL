@@ -37,7 +37,12 @@ local function Frame()
     end
     return f
 end
-function CreateFrame() return Frame() end
+local menuFrame
+function CreateFrame(_, _, _, template)
+    local frame = Frame()
+    if template == "TooltipBackdropTemplate" then menuFrame = frame end
+    return frame
+end
 function CreateFramePool(_, _, _, reset)
     local pool = { active = {}, free = {} }
     function pool:Acquire()
@@ -102,6 +107,20 @@ equal(#gameMenus, 1, "the game's menu system is left alone")
 equal(Safe.IsOpen(), true, "the safe menu is drawn")
 ns.ContextMenu(owner, Generator)
 equal(Safe.IsOpen(), false, "a second open from the same owner closes it, as the game's does")
+local function clickOwner()
+    owner.IsMouseOver = function() return true end
+    menuFrame.scripts.OnEvent(menuFrame, "GLOBAL_MOUSE_DOWN", "LeftButton")
+    ns.ContextMenu(owner, Generator)
+end
+clickOwner()
+equal(Safe.IsOpen(), true, "mouse opens the menu")
+clickOwner()
+equal(Safe.IsOpen(), false, "mouse release on the owner does not reopen the menu")
+clickOwner()
+equal(Safe.IsOpen(), true, "the next click opens the menu")
+owner.IsMouseOver = function() return false end
+menuFrame.scripts.OnEvent(menuFrame, "GLOBAL_MOUSE_DOWN", "LeftButton")
+equal(Safe.IsOpen(), false, "clicking elsewhere still closes the menu")
 
 ---------------------------------------------------------------------------
 -- 2. Dropdowns: the game's dropdown until the Gamepad UI is on, then the safe

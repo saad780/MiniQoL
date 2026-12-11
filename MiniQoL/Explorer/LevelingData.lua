@@ -112,13 +112,15 @@ local function collectQuests(wf, origin, level, pace, log, slots, provider, dung
         end
     end
     local quests, db = {}, provider.QuestieDB
+    local questField = db and db.QueryQuestSingle
+    if ns.QuestieFieldReader then questField = ns:QuestieFieldReader("Quest", questField) end
     for id, q in pairs(groups) do
         local info = log[id]
         local complete = info and read(C_QuestLog.IsComplete, id) == true
         local active = info and (complete or not dungeonIDs[id])
         local pickup = not info and q.stages[1].optional and q.hasTurnin and not repeatable(db, id)
         if complete or (not onlyTurnIns and (active or pickup)) then
-            local questLevel = (info and number(info.level)) or (db and number(read(db.QueryQuestSingle, id, "questLevel")))
+            local questLevel = (info and number(info.level)) or number(read(questField, id, "questLevel"))
             q.xp, q.estimatedXP = reward(id, info, level, questLevel, provider.QuestXP)
             q.complete = complete
             q.partial = not q.hasTurnin or (data and data.incomplete and data.incomplete[id]) or nil
@@ -234,7 +236,7 @@ function Guide:Position()
     return p
 end
 
-function Guide:Collect(origin, skipped, tick, turnInRun)
+function Guide:Collect(origin, skipped, tick, turnInRun, ignored)
     local result = { rows = {}, dungeons = {}, turnIns = {}, byTurnIn = {}, byQuest = {}, byKey = {}, origin = origin }
     local level = number(read(UnitLevel, "player"))
     local cap = number(read(GetMaxPlayerLevel)) or 60
@@ -262,7 +264,7 @@ function Guide:Collect(origin, skipped, tick, turnInRun)
         end
         if not atCap then
             local activities = visibleMobs(level, math.max(0, number(read(GetXPExhaustion)) or 0), pace)
-            result.rows = self.Rank(quests, activities, origin, speed, pace, skipped)
+            result.rows = self.Rank(quests, activities, origin, speed, pace, skipped, ignored)
         end
     end
     for _, row in ipairs(result.rows) do

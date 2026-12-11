@@ -182,6 +182,8 @@ end
 
 local menuFrame, rowPool
 local openOwner, openGenerator
+-- The owner's click handler runs on release, after the press closes the menu.
+local closedOnPress
 local hookedOwners = setmetatable({}, { __mode = "k" })
 
 local function HideMenu()
@@ -242,7 +244,11 @@ local function CreateMenuFrame()
     -- A click anywhere outside closes it, like the game's menus.
     menuFrame:RegisterEvent("GLOBAL_MOUSE_DOWN")
     menuFrame:SetScript("OnEvent", function(self)
-        if self:IsShown() and not self:IsMouseOver() then HideMenu() end
+        closedOnPress = nil
+        if self:IsShown() and not self:IsMouseOver() then
+            if openOwner and openOwner.IsMouseOver and openOwner:IsMouseOver() then closedOnPress = openOwner end
+            HideMenu()
+        end
     end)
     menuFrame:SetScript("OnHide", HideRowTooltip)
 end
@@ -313,6 +319,11 @@ end
 
 local function ShowOwnMenu(owner, generator)
     if not menuFrame then CreateMenuFrame() end
+    if closedOnPress then
+        local sameClick = owner == closedOnPress
+        closedOnPress = nil
+        if sameClick then return end
+    end
     -- A second open from the same owner closes it, like the game's.
     if menuFrame:IsShown() and openOwner == owner then
         HideMenu()

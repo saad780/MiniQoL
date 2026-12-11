@@ -12,7 +12,9 @@ local DEFAULTS = {
     enabled = true, orientation = "horizontal", size = 28, spacing = 4, backdrop = true,
     fade = false, combat = false, locked = false,
 }
-local DEFAULT_BUTTONS = { settings = true, target = true, planner = true, search = true, nearby = true, altmail = false }
+local DEFAULT_BUTTONS = {
+    settings = true, target = true, planner = true, search = true, nearby = true, nextup = true, altmail = false,
+}
 local DEFAULT_POINT = { "TOP", "TOP", 0, -14 }
 local PAD, FADED = 4, 0.35
 
@@ -64,6 +66,8 @@ QuickBar.buttons = {
       tooltip = "Searches the world's NPCs, quests, items and places." },
     { id = "nearby", label = "Nearby upgrades", glyph = "Upgrade", module = "explore", ready = ExploreOn, page = "nearby",
       tooltip = "Gear upgrades from the vendors, quests and drops around you." },
+    { id = "nextup", label = "Next Up", glyph = "NextUp", module = "explore", ready = ExploreOn, page = "leveling",
+      tooltip = "Compare nearby quests, turn-ins and other ways to earn XP." },
     { id = "altmail", label = "Alt Mail", glyph = "Mail", module = "altmail", ready = AltMailOn,
       tooltip = "Who each mail group goes to, and the stacks marked for them.",
       click = function()

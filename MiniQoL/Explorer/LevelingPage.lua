@@ -12,6 +12,21 @@ local function nav() return Wayfinder and Wayfinder.db and Wayfinder.Navigation 
 local function visible() return ns:Showing(TAB) end
 local function paint() if visible() then ns:Refresh() end end
 
+local function ignoredQuests(create)
+    local key = ns.Characters and ns.Characters.PlayerKey()
+    if not (key and ns.db) then return end
+    if type(ns.db.nextUpIgnored) ~= "table" then
+        if not create then return end
+        ns.db.nextUpIgnored = {}
+    end
+    local ignored = ns.db.nextUpIgnored[key]
+    if type(ignored) ~= "table" and create then
+        ignored = {}
+        ns.db.nextUpIgnored[key] = ignored
+    end
+    if type(ignored) == "table" then return ignored end
+end
+
 local function stop()
     Guide.following = nil
     local navigation = nav()
@@ -94,7 +109,7 @@ local function collect()
                     coroutine.yield()
                     started = debugprofilestop()
                 end
-            end, Guide.following and Guide.following.run)
+            end, Guide.following and Guide.following.run, ignoredQuests())
         end)
         while true do
             local ok, result = coroutine.resume(work)
@@ -198,18 +213,52 @@ local function summary(row)
         duration(row.trip + row.work), row.partial and " · partial route" or "")
 end
 
-local function snooze(row)
+local function snooze(row, forever)
     if combat() then ns:Print("Skip this recommendation after combat."); return end
-    local untilTime = GetTime() + SKIP_SECONDS
-    if row.ids then
-        for _, id in ipairs(row.ids) do skipped["quest:" .. id] = untilTime end
+    if forever then
+        local ignored = ignoredQuests(true)
+        if not ignored then return end
+        local id = row.ids[1]
+        ignored[id] = row.title
+        skipped["quest:" .. id] = nil
     else
-        skipped[row.key] = untilTime
+        local untilTime = GetTime() + SKIP_SECONDS
+        if row.ids then
+            for _, id in ipairs(row.ids) do skipped["quest:" .. id] = untilTime end
+        else
+            skipped[row.key] = untilTime
+        end
     end
     if Guide.result and followed(Guide.result) == row then stop() end
     row.hidden = true
     Guide:Request()
     paint()
+end
+
+local function clearTemporarySkips()
+    skipped = {}
+    Guide:Request()
+    paint()
+end
+
+local function restoreSkips(button)
+    local ignored = ignoredQuests()
+    if not (ignored and next(ignored)) then clearTemporarySkips(); return end
+    if combat() then ns:Print("Restore quests after combat."); return end
+    local ids = {}
+    for id in pairs(ignored) do ids[#ids + 1] = id end
+    table.sort(ids, function(a, b) return ignored[a] == ignored[b] and a < b or ignored[a] < ignored[b] end)
+    ns.ContextMenu(button, function(_, root)
+        if next(skipped) then root:CreateButton("Clear temporary skips", clearTemporarySkips) end
+        root:CreateTitle("Suggest again")
+        for _, id in ipairs(ids) do
+            root:CreateButton(ignored[id], function()
+                ignored[id] = nil
+                Guide:Request()
+                paint()
+            end)
+        end
+    end)
 end
 
 local function controls(y)
@@ -229,12 +278,13 @@ local function controls(y)
         row.stop:SetPoint("TOPRIGHT", -91, 0)
         row.refresh = T:Button(row, "Refresh", 86, 25, function() Guide:Request(); paint() end)
         row.refresh:SetPoint("TOPRIGHT", 0, 0)
-        row.undo = T:Button(row, "Clear skips", 88, 25, function() skipped = {}; Guide:Request(); paint() end)
-        row.undo:SetPoint("TOPRIGHT", -202, 0)
+        row.undo = T:Button(row, "Restore skips", 99, 25, restoreSkips)
+        row.undo:SetPoint("TOPRIGHT", -200, 0)
     end
     for value, button in pairs(row.buttons) do button:SetEnabled(filter ~= value) end
     row.stop:SetShown(Guide.following ~= nil)
-    row.undo:SetShown(next(skipped) ~= nil)
+    local ignored = ignoredQuests()
+    row.undo:SetShown(next(skipped) ~= nil or (ignored and next(ignored) ~= nil) or false)
     row.refresh:SetEnabled(not Guide.pending and not Guide.timer and not combat())
     return y + 33
 end
@@ -253,15 +303,27 @@ local function card(index, row, y, active, first)
         frame.metrics:SetWordWrap(false)
         frame.follow = T:Button(frame, "Follow", 76, 24, function() Guide:Follow(frame.data) end)
         frame.follow:SetPoint("RIGHT", -10, 0)
-        frame.skip = T:Button(frame, "Skip", 60, 24, function() snooze(frame.data) end)
+        frame.skip = T:Button(frame, "Skip", 60, 24, function(button, mouse)
+            local item = frame.data
+            if mouse == "RightButton" then
+                if (item.kind ~= "pickup" and item.kind ~= "objective") or combat() then return end
+                ns.ContextMenu(button, function(_, root)
+                    root:CreateButton("Never suggest this quest", function() snooze(item, true) end)
+                end)
+            else
+                snooze(item)
+            end
+        end)
+        frame.skip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         frame.skip:SetPoint("RIGHT", frame.follow, "LEFT", -5, 0)
         T:Tip(frame, function() return frame.title:GetText() end, function()
             local item = frame.data
             if item.kind == "dungeon" then return table.concat(item.questNames, "\n") end
             if not item.point then return item.step .. "\nUses visible enemies and your recent kill pace when available." end
             local note = item.partial and "\nSome quest locations are missing, so the estimate includes extra time." or ""
-            return ("%s\nEstimated walking: %s\nEstimated work: %s%s"):format(item.step,
-                duration(item.trip), duration(item.work), note)
+            local hint = (item.kind == "pickup" or item.kind == "objective") and "\nRight-click Skip to hide this quest until restored." or ""
+            return ("%s\nEstimated walking: %s\nEstimated work: %s%s%s"):format(item.step,
+                duration(item.trip), duration(item.work), note, hint)
         end)
     end
     T:Chrome(frame, (first or active) and { 0.20, 0.15, 0.075, 0.72 } or { 0.075, 0.075, 0.08, 0.58 },

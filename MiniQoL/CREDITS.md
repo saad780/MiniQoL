@@ -78,7 +78,7 @@ adaptations. Generated Lua adapters are marked in their headers.
 
 ## Polestar walking router and terrain data
 
-- Source: [Polestar 0.4.2.1](https://github.com/fitzforge/polestar/releases/tag/v0.4.2.1).
+- Source: [Polestar 0.4.5.1](https://github.com/Polestar-Guides/polestar/releases/tag/v0.4.5.1).
 - The walking router and data are by the Polestar contributors, with the router
   based on Cillian Berragan's Shortest Path Forever and packed navigation data by
   Leffe and the Polestar contributors. The original GPL-3.0-or-later notices
@@ -89,12 +89,14 @@ adaptations. Generated Lua adapters are marked in their headers.
   the released pack. Mini QoL provides the client and waypoint integration.
 - Includes the path follower, danger weighting and zone level estimates from
   the same release. The zone level estimates derive from pfQuest's MIT data,
-  credited in [Polestar's notices](https://github.com/fitzforge/polestar/blob/v0.4.2.1/THIRD_PARTY.md).
+  credited in [Polestar's notices](https://github.com/Polestar-Guides/polestar/blob/v0.4.5.1/THIRD_PARTY.md).
 
 The flight network, inns, docks, portals and average crossing times in
 `Modules/Wayfinder/Data/TravelNetwork.lua` are excerpted from Polestar 0.4.2.2.
 The file retains the upstream notices and identifies the client tables, pfQuest,
 CMaNGOS and Shortest Path Forever sources.
+The Powderfuse Port boarding location comes from the observed boat ride
+documented by [Next Best Thing 3.4.40](https://www.curseforge.com/wow/addons/next-best-thing/files/10173119).
 
 ## OpenMap code and assets
 
@@ -126,8 +128,8 @@ are retained under `src/Modules` in the repository.
 
 - Author: Artisan; copyright (c) 2026 Artisan.
 - Source: https://github.com/ArtisanGW/ControllerSafeMenu (commit bb8dfb8,
-  2026-11-26), `ControllerSafeMenu.lua` version 1, included unchanged as
-  `Vendor/ControllerSafeMenu/ControllerSafeMenu.lua`.
+  2026-11-26), `ControllerSafeMenu.lua` version 1, with the mouse-click fix
+  from [f4c6d73](https://github.com/ArtisanGW/ControllerSafeMenu/commit/f4c6d735).
 - License: MIT. The complete notice is retained in
   `Vendor/ControllerSafeMenu/LICENSE`.
 - Mini QoL opens its right-click menus and dropdowns through it, so that with
