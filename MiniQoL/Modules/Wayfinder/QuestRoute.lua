@@ -43,15 +43,17 @@ local function explain(ctx, node, reason)
     ctx.why[#ctx.why + 1] = name .. " — " .. reason
 end
 
-local function graph(ctx, tasks, skips)
+local function graph(ctx, tasks, skips, completed)
     local all, byKey, quests = {}, {}, {}
     for _, t in ipairs(tasks) do
-        local n = { task = t, key = t.key, points = t.candidates or {}, deps = {}, children = {}, stage = 1 }
-        byKey[n.key], all[#all + 1] = n, n
-        local q = quests[t.questID]
-        if not q then q = { objectives = {} }; quests[t.questID] = q end
-        if t.kind == "objective" then q.objectives[#q.objectives + 1] = n end
-        if t.kind == "pickup" then q.pickup = n end
+        if not completed[t.key] then
+            local n = { task = t, key = t.key, points = t.candidates or {}, deps = {}, children = {}, stage = 1 }
+            byKey[n.key], all[#all + 1] = n, n
+            local q = quests[t.questID]
+            if not q then q = { objectives = {} }; quests[t.questID] = q end
+            if t.kind == "objective" then q.objectives[#q.objectives + 1] = n end
+            if t.kind == "pickup" then q.pickup = n end
+        end
     end
     table.sort(all, function(a, b) return a.key < b.key end)
     for _, n in ipairs(all) do
@@ -67,7 +69,9 @@ local function graph(ctx, tasks, skips)
         local q = quests[n.task.questID]
         if q.pickup and n ~= q.pickup then add(q.pickup) end
         if n.task.kind == "turnin" then for _, obj in ipairs(q.objectives) do add(obj) end end
-        for _, key in ipairs(n.task.after or {}) do add(byKey[key]) end
+        for _, key in ipairs(n.task.after or {}) do
+            if not completed[key] then add(byKey[key]) end
+        end
         if skips[n.key] then n.reason = "skipped"
         elseif #n.points == 0 then n.reason = "no candidate location in this zone"
         elseif n.missing then n.reason = "a prerequisite has no stop in this zone" end
@@ -406,7 +410,7 @@ end
 function Planner.Plan(tasks, origin, opts)
     opts = opts or {}
     local ctx = context(origin, opts)
-    local all, byKey = graph(ctx, tasks, opts.skips or {})
+    local all, byKey = graph(ctx, tasks, opts.skips or {}, opts.completed or {})
     local pinned = byKey[opts.forced]
     local ranks = {}
     for i, key in ipairs(opts.previous or {}) do ranks[key] = i end

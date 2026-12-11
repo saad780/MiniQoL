@@ -13,7 +13,7 @@ local EVENTS = {
     "ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
     "COMMODITY_SEARCH_RESULTS_ADDED", "ITEM_KEY_ITEM_INFO_RECEIVED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
     "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_PURCHASE_COMPLETED",
-    "BAG_UPDATE_DELAYED", "PLAYER_MONEY", "GET_ITEM_INFO_RECEIVED", "AUCTION_HOUSE_FAVORITES_UPDATED",
+    "PLAYER_MONEY", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT", "AUCTION_HOUSE_FAVORITES_UPDATED",
     "OWNED_AUCTIONS_UPDATED", "AUCTION_CANCELED",
 }
 
@@ -118,13 +118,21 @@ end
 
 -- Listings for one item. Commodity or not comes from the item key, which the
 -- client may have to load first.
-function View:ListingsQuery(item, done, failed, levels)
+function View:ListingsQuery(item, done, failed, levels, knownCommodity)
+    local info
     self:Query({ kind = "listings", failed = failed,
-        ready = function() return AH.GetItemKeyInfo(item.key) ~= nil end,
+        ready = function()
+            if knownCommodity ~= nil then return true end
+            info = AH.GetItemKeyInfo(item.key)
+            return info ~= nil
+        end,
         send = function()
-            local info = AH.GetItemKeyInfo(item.key)
-            item.commodity = info.isCommodity
-            item.name = item.name or info.itemName
+            if info then
+                item.commodity = info.isCommodity
+                item.name = item.name or info.itemName
+            else
+                item.commodity = knownCommodity
+            end
             local sort = item.commodity and Enum.AuctionHouseSortOrder.Price or Enum.AuctionHouseSortOrder.Buyout
             local range = not item.commodity and levels or nil
             AH.SendSearchQuery(item.key, {{sortOrder = sort, reverseSort = false}}, true,
@@ -250,7 +258,7 @@ function A:ScanFinished(scan, complete, items)
     local text = complete and ("Full scan complete. Prices for %s items."):format(BreakUpLargeNumbers(items))
         or "The full scan stopped before it finished."
     if ns.Print then ns:Print(text) end
-    if complete and self.sellView and self.sellView:IsVisible() then self.sellView.bags:Repaint() end
+    if self.sellView and not self.sellView.stale then self.sellView:ScanEnded() end
 end
 
 function A:Attach()
@@ -310,7 +318,18 @@ function A:Start()
     self.listener:RegisterEvent("ADDON_LOADED")
     self.listener:RegisterEvent("AUCTION_HOUSE_SHOW")
     self.listener:RegisterEvent("AUCTION_HOUSE_CLOSED")
+    self.listener:RegisterEvent("BAG_UPDATE_DELAYED")
+    local priceChanges = { AUCTION_HOUSE_AUCTION_CREATED = true, AUCTION_CANCELED = true, AUCTION_HOUSE_PURCHASE_COMPLETED = true }
+    for event in pairs(priceChanges) do self.listener:RegisterEvent(event) end
     self.listener:SetScript("OnEvent", function(_, event, arg)
+        if event == "BAG_UPDATE_DELAYED" then
+            if self.sellView then self.sellView:RefreshInventory(true) end
+            return
+        end
+        if priceChanges[event] then
+            if self.sellView then self.sellView.quotes = nil end
+            return
+        end
         if event == "AUCTION_HOUSE_SHOW" then
             if not self.atAuctionHouse then
                 self.atAuctionHouse = true

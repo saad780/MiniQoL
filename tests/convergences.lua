@@ -206,7 +206,7 @@ end
 local category = ns.CategoryByID.convergence
 assert(category, "convergences are a category of their own")
 equal(ns.defaults.cats.convergence, true, "shown unless turned off")
-equal(category.spell, SKYSIGHT, "drawn with Skysight's icon")
+equal(category.atlas, "mageportalalliance", "drawn with WoW Forever's minimap marker")
 
 equal(#records(), 3, "three convergences from before")
 Convergences:OnLogin()

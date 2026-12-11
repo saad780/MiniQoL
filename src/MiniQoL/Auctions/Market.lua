@@ -50,7 +50,7 @@ function A:Tick()
     return AH.SupportsCopperValues() and 1 or 100
 end
 
-local function vendorPrice(item)
+function A:VendorPrice(item)
     if item.hasNoValue or (item.key.battlePetSpeciesID or 0) > 0 then return 0 end
     return select(11, C_Item.GetItemInfo(item.link or item.key.itemID))
 end
@@ -60,7 +60,7 @@ function A:HighlightSellItem(item)
     if not rules.highlightSell and not rules.highlightSellAmount then return false end
     local auction = self:PriceOf(item.id)
     if not auction then return false end
-    local vendor = vendorPrice(item)
+    local vendor = self:VendorPrice(item)
     if not vendor or vendor <= 0 then return false end
     local premium = auction - vendor
     return (not rules.highlightSell or premium * 100 >= vendor * rules.vendorPremium)
@@ -89,7 +89,7 @@ function A:SuggestedPrice(item, competitor, owned, complete)
     end
     if not complete then return nil, "Load more listings to check for a buyout." end
     if rules.fallback ~= "vendor" then return nil, "No buyouts listed. Enter a price." end
-    local vendor = vendorPrice(item)
+    local vendor = self:VendorPrice(item)
     if not vendor then return nil, "Waiting for the item's vendor price." end
     if vendor <= 0 then return nil, "No vendor price and no buyouts. Enter a price." end
     local price = math.ceil(vendor * rules.multiplier / tick) * tick
@@ -109,9 +109,15 @@ end
 
 -- One row per auctionable item, its stacks counted together. A row keeps the
 -- first stack's location; posting finds the item again before using it.
-function A:Bags(filter)
-    local rows, byKey = {}, {}
-    filter = (filter or ""):lower()
+function A:Bags()
+    local rows, byKey, pending, itemIDs = {}, {}, {}, {}
+    local function waitForItem(itemID)
+        if not itemID or itemID <= 0 or pending[itemID] then return end
+        pending[itemID] = true
+        if C_Item.RequestLoadItemDataByID and (not C_Item.IsItemDataCachedByID or not C_Item.IsItemDataCachedByID(itemID)) then
+            C_Item.RequestLoadItemDataByID(itemID)
+        end
+    end
     for bag = BACKPACK_CONTAINER, Enum.BagIndex.ReagentBag or NUM_BAG_SLOTS do
         for slot = 1, C_Container.GetContainerNumSlots(bag) do
             local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -119,21 +125,32 @@ function A:Bags(filter)
                 local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
                 if AH.IsSellItemValid(loc, false) then
                     local key = AH.GetItemKeyFromItem(loc)
-                    local name = info.itemName or C_Item.GetItemName(loc)
-                    if key and name and name:lower():find(filter, 1, true) then
+                    if key then
+                        local itemID = key.itemID
+                        itemIDs[itemID] = true
                         local id = self:KeyString(key)
                         local row = byKey[id]
                         if row then
                             row.count = row.count + (info.stackCount or 1)
                         else
-                            local _, _, _, _, _, classID = instant(key.itemID)
-                            row = { name = name, icon = info.iconFileID, link = info.hyperlink, key = key, id = id,
+                            local name = info.itemName or (info.hyperlink and info.hyperlink:match("|h%[(.-)%]|h"))
+                                or C_Item.GetItemName(loc)
+                            if not name or (not info.quality and C_Item.IsItemDataCachedByID
+                                and not C_Item.IsItemDataCachedByID(itemID)) then waitForItem(itemID) end
+                            local _, _, _, _, _, classID = instant(itemID)
+                            row = { name = name or ("Item #%d"):format(itemID), icon = info.iconFileID,
+                                link = info.hyperlink, key = key, id = id,
                                 count = info.stackCount or 1, quality = info.quality, hasNoValue = info.hasNoValue, loc = loc,
                                 guid = C_Item.GetItemGUID(loc), bag = bag, slot = slot, classID = classID or 15 }
                             byKey[id] = row
                             rows[#rows + 1] = row
                         end
+                    else
+                        waitForItem(info.itemID)
                     end
+                elseif not info.isBound and info.itemID and C_Item.IsItemDataCachedByID
+                    and not C_Item.IsItemDataCachedByID(info.itemID) then
+                    waitForItem(info.itemID)
                 end
             end
         end
@@ -144,7 +161,7 @@ function A:Bags(filter)
         if a.name ~= b.name then return a.name < b.name end
         return a.id < b.id
     end)
-    return rows
+    return rows, pending, itemIDs
 end
 
 function A:StillInBag(row)
@@ -290,13 +307,13 @@ end
 ---------------------------------------------------------------------------
 -- Posting
 ---------------------------------------------------------------------------
-function A:SellTerms(item, quantity, price, duration)
-    if quantity < 1 or price < 1 or not AH.IsThrottledMessageSystemReady() or not self:Resolve(item) then return end
+function A:SellTerms(item, quantity, price, duration, limit)
+    if quantity < 1 or price < 1 then return end
+    limit = limit or self:PostLimit(item)
+    if quantity > limit or (not AH.SupportsCopperValues() and price % 100 ~= 0) then return end
     local status = AH.GetItemCommodityStatus(item.loc)
     if status == Enum.ItemCommodityStatus.Unknown then return end
     local commodity = status == Enum.ItemCommodityStatus.Commodity
-    local limit = AH.GetAvailablePostCount(item.loc) or 0
-    if quantity > limit or (not AH.SupportsCopperValues() and price % 100 ~= 0) then return end
     local deposit
     if commodity then deposit = AH.CalculateCommodityDeposit(item.key.itemID, duration, quantity)
     else deposit = AH.CalculateItemDeposit(item.loc, duration, quantity) end
@@ -315,10 +332,12 @@ local function cacheConfirmation(frame, ...)
 end
 
 function A:Post(item, quantity, price, duration, acceptedDeposit, acceptedVendorTotal)
-    if self.pendingFrame and self.pendingArgs == self.pendingFrame.pendingPost then return false end
+    if not AH.IsThrottledMessageSystemReady() or (self.pendingFrame and self.pendingArgs == self.pendingFrame.pendingPost) then
+        return false
+    end
     local deposit, commodity = self:SellTerms(item, quantity, price, duration)
     if not deposit or deposit > GetMoney() then return false end
-    local vendor = vendorPrice(item)
+    local vendor = self:VendorPrice(item)
     if not vendor then return false, "vendorPending" end
     local vendorTotal = vendor * quantity
     if price * quantity - deposit < vendorTotal

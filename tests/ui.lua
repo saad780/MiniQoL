@@ -28,6 +28,11 @@ function methods:SetText(value)
     if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end
 end
 function methods:GetText() return self.value or "" end
+function methods:SetFormattedText(format, ...) self:SetText(format:format(...)) end
+function methods:SetFont(_, size) self.fontSize = size end
+function methods:SetTextColor(...) self.textColor = { ... } end
+function methods:EnableMouse(enabled) self.mouseEnabled = enabled end
+function methods:SetUserPlaced(placed) self.userPlaced = placed end
 function methods:SetPoint(...) self.point = { ... } end
 function methods:GetPoint() return "CENTER", UIParent, "CENTER", 0, 0 end
 function methods:ClearAllPoints() self.point = nil end
@@ -54,9 +59,9 @@ function methods:IsVisible() return self.shown end
 function methods:SetValue(value) self.sliderValue = value
     if self.scripts.OnValueChanged then self.scripts.OnValueChanged(self, value, false) end end
 function methods:GetValue() return self.sliderValue or 0 end
-local noops = { "SetJustifyH", "SetJustifyV", "SetWordWrap", "SetTextColor", "SetColorTexture", "SetAllPoints", "SetTexture", "SetTexCoord",
+local noops = { "SetJustifyH", "SetJustifyV", "SetWordWrap", "SetColorTexture", "SetAllPoints", "SetTexture", "SetTexCoord",
     "SetBackdrop", "SetBackdropColor", "SetBackdropBorderColor", "SetClampedToScreen", "SetFrameStrata", "SetMovable",
-    "EnableMouse", "RegisterForDrag", "SetHighlightTexture", "SetAutoFocus", "SetMaxLetters", "SetScrollChild",
+    "RegisterForDrag", "SetHighlightTexture", "SetAutoFocus", "SetMaxLetters", "SetScrollChild",
     "SetAlpha", "StartMoving", "StopMovingOrSizing", "ClearFocus", "SetFocus", "SetFrameLevel", "RegisterForClicks", "SetNormalTexture",
     -- Widgets the themed panel adds: sliders, drawn carets and the plain edit box.
     "SetFontObject", "SetTextInsets", "SetOrientation", "SetObeyStepOnDrag", "SetThumbTexture",
@@ -77,6 +82,11 @@ function methods:CreateTexture(name) return object("Texture", name, self) end
 function methods:CreateLine(name) return object("Line", name, self) end
 UIParent, Minimap = object("Frame", "UIParent"), object("Frame", "Minimap")
 Minimap:SetSize(200, 200)
+function UIParent:GetScale() return self.scale or 0.61 end
+function UIParent:SetScale(value)
+    assert(not InCombatLockdown(), "scaling the root in combat is blocked")
+    self.scale = value
+end
 UISpecialFrames, SlashCmdList = {}, {}
 function UnitName() return "Testplayer" end
 function InCombatLockdown() return false end
@@ -115,6 +125,7 @@ for _, file in ipairs({ "Core", "Search", "Upgrades", "SourceDetails", "Page", "
     assert(loadfile(root .. "/Explorer/" .. file .. ".lua"))("MiniQoL", ns)
 end
 assert(loadfile(root .. "/Integrations.lua"))("MiniQoL", ns)
+assert(loadfile(root .. "/MovementSpeed.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/QuickBar.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Panel.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Minimap.lua"))("MiniQoL", ns)
@@ -173,6 +184,110 @@ assert(ns.db.favorites["wayfinder.showMinimapServices"], "favorites persist")
 
 -- The panel's own page
 ns:ShowPage("settings")
+do
+    local scaleToggle = ns.rows["feature.miniqol.uiScaleEnabled"].check
+    local scaleRow = ns.rows["feature.miniqol.uiScale"]
+    local current = ns.rows["feature.miniqol.uiScaleCurrent"].label
+    local scaleEvents
+    for _, frame in ipairs(objects) do
+        if frame.events and frame.events.PLAYER_LOGIN and not frame.events.ADDON_LOADED then
+            scaleEvents = frame
+            break
+        end
+    end
+    assert(scaleEvents, "the scale setting watches login")
+    local queued, combat, manual = {}, false, "0"
+    C_Timer = { After = function(_, fn) queued[#queued + 1] = fn end }
+    C_CVar = {
+        GetCVar = function(name) return name == "useUiScale" and manual or "0.8" end,
+        SetCVar = function() error("Mini QoL must leave Graphics settings alone") end,
+    }
+    GetDefaultScale = function() return 0.61 end
+    InCombatLockdown = function() return combat end
+    local function dispatch(event)
+        assert(scaleEvents.events[event], event .. " must be registered")
+        scaleEvents.scripts.OnEvent(scaleEvents, event)
+    end
+    local function flush()
+        for _, fn in ipairs(queued) do fn() end
+        queued = {}
+    end
+    dispatch("PLAYER_LOGIN")
+    assert(not scaleToggle:GetChecked() and #queued == 0, "Blizzard scaling is the default")
+    assert(current:GetText() == "Current UI scale: 61%")
+    scaleToggle.scripts.OnClick(scaleToggle)
+    assert(scaleToggle:GetChecked() and ns.db.uiScale == 0.61, "enable starts at the current scale")
+    local slider = scaleRow.control.slider
+    slider.scripts.OnMouseDown(slider, "LeftButton")
+    slider:SetValue(0.53)
+    assert(UIParent:GetScale() == 0.61, "dragging previews without moving the slider")
+    slider.scripts.OnMouseUp(slider)
+    assert(UIParent:GetScale() == 0.53 and ns.db.uiScale == 0.53, "release saves and applies a scale below 65%")
+    assert(current:GetText() == "Current UI scale: 53%")
+
+    UIParent.scale, manual, combat = 0.8, "1", true
+    dispatch("UI_SCALE_CHANGED")
+    flush()
+    assert(UIParent:GetScale() == 0.8, "wait out combat if WoW resets the scale")
+    combat = false
+    dispatch("PLAYER_REGEN_ENABLED")
+    dispatch("UI_SCALE_CHANGED")
+    assert(#queued == 1, "coalesce scale updates")
+    flush()
+    assert(UIParent:GetScale() == 0.53, "reapply the custom scale when safe")
+    scaleToggle.scripts.OnClick(scaleToggle)
+    assert(UIParent:GetScale() == 0.8 and not scaleToggle:GetChecked(), "disable returns to the latest Graphics scale")
+
+    manual = "0"
+    scaleToggle.scripts.OnClick(scaleToggle)
+    UIParent.scale = 0.61
+    dispatch("PLAYER_LOGIN")
+    flush()
+    assert(UIParent:GetScale() == 0.53, "login applies the saved custom scale")
+    scaleToggle.scripts.OnClick(scaleToggle)
+    assert(UIParent:GetScale() == 0.61, "automatic scaling is restored too")
+
+    local height, choices = 1342, {}
+    GetPhysicalScreenSize = function() return 2544, height end
+    MenuUtil = { CreateContextMenu = function(owner, generate)
+        choices = {}
+        generate(owner, {
+            CreateTitle = function() end,
+            CreateRadio = function(_, label, _, selectChoice)
+                choices[#choices + 1] = { label = label, choose = selectChoice }
+            end,
+        })
+    end }
+    scaleToggle.scripts.OnClick(scaleToggle)
+    local preset = ns.rows["feature.miniqol.uiScalePreset"].control
+    assert(preset:GetText() == "Choose a preset", "a manual scale has no selected preset")
+    preset.scripts.OnClick(preset)
+    local exact = 768 / height
+    assert(#choices == 3 and choices[1].label:find("Pixel perfect (1:1)", 1, true), "the baseline preset targets 10 px text")
+    choices[1].choose()
+    assert(math.abs(UIParent:GetScale() - exact) < 1e-8, "1:1 keeps the exact resolution-based scale")
+    assert(scaleRow.value:GetText() == "57.23%" and current:GetText():find("10.0 px", 1, true))
+    assert(choices[2].label:find("12 px small text", 1, true))
+    choices[2].choose()
+    assert(math.abs(UIParent:GetScale() - exact * 1.2) < 1e-8, "a text preset reaches the requested pixel size")
+    assert(current:GetText():find("12.0 px", 1, true))
+
+    height = 2160
+    preset.scripts.OnClick(preset)
+    assert(choices[1].label:find("35.56%", 1, true), "recommendations use the new physical height")
+    choices[1].choose()
+    UIParent.scale = 0.61
+    dispatch("PLAYER_LOGIN")
+    flush()
+    assert(math.abs(UIParent:GetScale() - 768 / height) < 1e-8, "saved presets keep their precision at login")
+
+    height = 768
+    preset.scripts.OnClick(preset)
+    assert(#choices == 1, "presets outside the available scale range are omitted")
+    scaleToggle.scripts.OnClick(scaleToggle)
+    C_Timer, C_CVar, GetDefaultScale = nil, nil, nil
+    GetPhysicalScreenSize, MenuUtil = nil, nil
+end
 -- The themed tick box owns its own state, so a click toggles it and then
 -- writes: start from "shown" and one click must hide the button.
 local icon = ns.rows["feature.miniqol.icon"].check
@@ -413,6 +528,84 @@ SlashCmdList.MINIQOL("bar")
 assert(ns.db.quickbar.enabled == true and barFrame:IsShown(), "/mqol bar brings it back")
 for key, value in pairs({ orientation = "horizontal", backdrop = true, size = 28, combat = false }) do setTo(key, value) end
 setTo("button.search", true)
+
+do
+    local current, restricted, tick, timers = 0, false, nil, 0
+    function GetUnitSpeed(unit)
+        assert(unit == "player")
+        return current, 7
+    end
+    function issecretvalue(value) return restricted and value == current end
+    C_Timer = { NewTicker = function(_, callback)
+        tick = callback
+        timers = timers + 1
+        return { Cancel = function() tick = nil end }
+    end }
+
+    local module = ns:Module("speed")
+    local speed = ns.MovementSpeed
+    module.start()
+    SlashCmdList.MINIQOL("speed")
+    assert(ns:Showing("speed") and not ns.headSwitch:GetChecked(), "the speed page opens with the module off")
+    assert(not speed.frame and not tick, "no frame or polling when disabled")
+    ns.headSwitch.scripts.OnClick(ns.headSwitch)
+    local frame = speed.frame
+    assert(ns:ModuleRunning(module) and tick and not frame:IsShown(), "enabling starts polling and hides while still")
+    local function set(key, value) assert(ns:Write(featureById("speed." .. key), value), key) end
+
+    current = 7
+    tick()
+    assert(not frame:IsShown(), "normal run speed is hidden by default")
+    current = 14
+    tick()
+    assert(frame:IsShown() and frame.text:GetText() == "200%" and frame.text.textColor[1] == 1,
+        "faster movement shows a plain percentage")
+    set("colors", true)
+    assert(frame.text.textColor[1] < 1 and frame.text.textColor[2] == 1, "faster movement is green")
+    current = 3.535
+    tick()
+    assert(frame.text:GetText() == "51%" and frame.text.textColor[2] < 1, "slower movement is rounded and orange")
+    restricted = true
+    tick()
+    assert(not frame:IsShown(), "a restricted speed safely hides")
+    restricted = false
+    current = 7
+    set("hideNormal", false)
+    assert(frame:IsShown() and frame.text:GetText() == "100%" and frame.text.textColor[2] == 1,
+        "normal movement can be shown")
+    current = 0
+    set("hideStill", false)
+    assert(frame:IsShown() and frame.text:GetText() == "0%", "standing still can be shown independently")
+    set("hideStill", true)
+    set("size", 18)
+    assert(frame.text.fontSize == 18 and frame.height == 24 and not frame:IsShown(), "size updates without bypassing filters")
+
+    set("unlocked", true)
+    assert(frame:IsShown() and frame.mouseEnabled and frame.preview:IsShown(), "unlock reveals a draggable preview")
+    frame:SetPoint("BOTTOM", UIParent, "BOTTOM", 18, 36)
+    frame.GetPoint = function(self) return unpack(self.point) end
+    frame.scripts.OnDragStart()
+    frame.scripts.OnDragStop()
+    assert(ns.db.speed.point[1] == "BOTTOM" and ns.db.speed.point[4] == 36 and frame.userPlaced == false,
+        "releasing the drag saves its position in Mini QoL")
+    set("unlocked", false)
+    assert(not frame.mouseEnabled and not frame.preview:IsShown() and not frame:IsShown(),
+        "locking restores the visibility filters and click-through")
+    assert(timers == 1, "changing settings keeps one ticker")
+
+    ns.headSwitch.scripts.OnClick(ns.headSwitch)
+    assert(not tick and not frame:IsShown(), "turning speed off stops polling")
+    speed.db, speed.frame, speed.lastPercent = nil, nil, nil
+    ns.db.speed.enabled = true
+    module.start()
+    frame = speed.frame
+    assert(frame.point[1] == "BOTTOM" and frame.point[5] == 36 and frame.text.fontSize == 18,
+        "a fresh start restores saved position and size")
+    assert(ns:Run(featureById("speed.reset")) and frame.point[1] == "TOP" and ns.db.speed.point == nil,
+        "Reset restores the default position")
+    assert(ns:SetModule(module, false) and not tick, "the module can be switched off live")
+    GetUnitSpeed, issecretvalue, C_Timer = nil, nil, nil
+end
 
 -- A summary row spans the page with its label worked out at repaint, and
 -- labels stop short of their buttons instead of running underneath.

@@ -129,6 +129,8 @@ local function MenuRoot()
     function builder:CreateRadio(text, selected, click)
         local row = { text = text, selected = selected, click = click, initializers = {} }
         function row:AddInitializer(fn) self.initializers[#self.initializers + 1] = fn end
+        function row:AddResetter(fn) self.reset = fn end
+        function row:SetTooltip(fn) self.tooltip = fn end
         menu.rows[#menu.rows + 1] = row
         return row
     end
@@ -340,6 +342,57 @@ assert(not remove.shown, "the button hides with its row")
 
 menu.buttons[#menu.buttons].click()
 equal(#Navigation:GetWaypoints(), 0, "clear all empties the list")
+
+way("10 10 Personal")
+local routePin = Navigation:PlaceSourceWaypoint("route", 1, 200, 200, "First route step", 1429, { focus = true })
+routePin.routeKey = "camp"
+local routeAction, routeKey, cancelled
+ns.QuestRoute = {
+    Enabled = function() return not cancelled end,
+    GetTownWalk = noop,
+    MeasuredPath = noop,
+    GetView = function() return { stops = {
+        { task = { key = "camp", kind = "objective", quest = "Supplies", label = "Gather supplies" } },
+        { task = { key = "return", label = "Turn in Supplies" } },
+    } } end,
+    Click = function(_, key, action) routeKey, routeAction = key, action end,
+    Stop = function() cancelled = true; Navigation:RemoveWaypoint(routePin) end,
+}
+arrow.scripts.OnClick(arrow, "RightButton")
+equal(#menu.rows, 3, "two planned stops and one personal waypoint are listed")
+assert(menu.rows[1].selected() and menu.rows[1].text:find("Gather supplies", 1, true))
+assert(menu.rows[2].text:find("Turn in Supplies", 1, true))
+menu.rows[2].click()
+equal(routeKey, "return", "the route row controls its own stop")
+equal(routeAction, "follow")
+equal(#menu.buttons, 2, "completion actions stay out of the waypoint list")
+local stopRow = menu.rows[1]
+local stopFrame = NewFrame()
+stopRow.initializers[1](stopFrame)
+equal(stopFrame.clicks[2], "RightButtonUp", "route rows take right clicks")
+stopRow.reset(stopFrame)
+equal(#stopFrame.clicks, 1, "pooled rows return to left click")
+local after, openActions = C_Timer.After, nil
+C_Timer.After = function(_, callback) openActions = callback end
+equal(stopRow.click(nil, { buttonName = "RightButton" }), 4, "close the waypoint menu first")
+equal(menu.rows[1], stopRow, "the action menu is deferred")
+openActions()
+C_Timer.After = after
+equal(routeAction, "follow", "opening a stop's menu leaves the route alone")
+equal(menu.buttons[1].text, "Mark complete")
+menu.buttons[1].click()
+equal(routeKey, "camp", "the completion action belongs to the clicked row")
+equal(routeAction, "complete")
+arrow.scripts.OnClick(arrow, "RightButton")
+menu.buttons[#menu.buttons].click()
+equal(#Navigation:GetWaypoints(), 1, "clear all in the menu clears personal waypoints")
+equal(Navigation:GetWaypoint(), routePin, "the planned waypoint stays active")
+way("10 10 Personal")
+arrow.scripts.OnClick(arrow, "RightButton")
+equal(menu.buttons[1].text, "Cancel zone route")
+menu.buttons[1].click()
+assert(cancelled and #Navigation:GetWaypoints() == 1 and named(1) == "Personal")
+Navigation:ClearAllWaypoints()
 
 ---------------------------------------------------------------------------
 -- 7. The real TomTom keeps its own

@@ -8,9 +8,15 @@ A.SellView = Sell
 
 local BAGS_W, FORM_H, TABS_H = 320, 224, 28
 local LABEL_X, FIELD_X = 16, 118
+local QUOTE_SECONDS = 20
 
 local function canVendor(row)
     return not row.hasNoValue and (row.key.battlePetSpeciesID or 0) == 0
+end
+
+local function lastRecordedPrice(item)
+    local price, day = A:PriceOf(item.id)
+    if price and day == A:Today() and price % A:Tick() == 0 then return price end
 end
 
 local function vendorMarkHint()
@@ -71,7 +77,7 @@ function Sell:Build()
         },
         onClick = function(row, button)
             if peddler and peddler.isMarkClick(button) then
-                if not A:Resolve(row) then self:PaintBags(); return end
+                if not A:Resolve(row) then self:RefreshInventory(true); return end
                 if canVendor(row) then peddler.toggleBagMark(row.bag, row.slot) end
             else
                 self:Select(row)
@@ -199,8 +205,13 @@ function Sell:BuildForm()
     self.money:SetPoint("TOPLEFT", FIELD_X, -98)
     self.money:SetCopperShown(AH.SupportsCopperValues())
     self.useSuggested = UI.Button(form, "Use suggested", 112, function()
-        self.priceEdited = false
-        self:UpdateSuggestion()
+        if self.live then
+            self.priceEdited = false
+            self:UpdateSuggestion()
+        elseif self.lastPrice then
+            self.priceEdited = true
+            self.money:SetValue(self.lastPrice)
+        end
     end)
     self.useSuggested:SetPoint("LEFT", self.money, "RIGHT", 4, 0)
     self.reason = UI.Text(form, "GameFontHighlightSmall")
@@ -240,13 +251,15 @@ end
 function Sell:Opened()
     if self.stale then
         self.stale = false
-        self.item = nil
+        self.item, self.inventory, self.quotes = nil, nil, nil
         self:Status("")
+    elseif not A.scan and self.pendingBagItems and next(self.pendingBagItems) then
+        self.inventory = nil -- item data may have arrived on another tab
     end
     self.histTabs:Select(self.histTab or 1)
     self:PaintBags()
-    if self.item and A:Resolve(self.item) then self:Load() else self.item = nil end
-    self:Paint()
+    if self.item and A:Resolve(self.item) then self:Load()
+    else self.item = nil; self:Paint() end
 end
 
 function Sell:Closed()
@@ -257,22 +270,29 @@ function Sell:Closed()
 end
 
 function Sell:PaintBags()
-    local rows = A:Bags(self.search:GetText())
-    local list, class = {}, nil
-    for _, row in ipairs(rows) do
-        if row.classID ~= class then
-            class = row.classID
-            local classInfo = C_Item and C_Item.GetItemClassInfo or GetItemClassInfo
-            list[#list + 1] = { heading = classInfo and classInfo(class) or "Other" }
+    if not self.inventory then
+        self.inventory, self.pendingBagItems, self.bagItemIDs = A:Bags()
+        self.inventoryDuringScan = A.scan ~= nil
+    end
+    local filter = self.search:GetText():lower()
+    local rows, list, class = {}, {}, nil
+    for _, row in ipairs(self.inventory) do
+        if self.item and row.id == self.item.id then
+            self.item.count, self.item.name = row.count, row.name
+            self.item.icon, self.item.quality, self.item.link = row.icon, row.quality, row.link
         end
-        list[#list + 1] = row
+        if row.name:lower():find(filter, 1, true) then
+            if row.classID ~= class then
+                class = row.classID
+                local classInfo = C_Item and C_Item.GetItemClassInfo or GetItemClassInfo
+                list[#list + 1] = { heading = classInfo and classInfo(class) or "Other" }
+            end
+            rows[#rows + 1] = row
+            list[#list + 1] = row
+        end
     end
     self.bagRows = rows
-    if self.item then
-        for _, row in ipairs(rows) do
-            if row.id == self.item.id then self.item.count = row.count end
-        end
-    end
+    self.bags:SetEmpty(next(self.pendingBagItems) and "Loading bag item details…" or "Nothing in your bags can be sold here.")
     self.bags:SetRows(list)
 end
 
@@ -291,15 +311,16 @@ end
 -- The item
 ---------------------------------------------------------------------------
 function Sell:Select(row)
-    if not A:Resolve(row) then self:PaintBags(); return end
+    if not A:Resolve(row) then self:RefreshInventory(true); return end
     self.item = row
     self.priceEdited, self.live, self.full = false, false, nil
     self.listingsRows, self.competitor, self.owned, self.suggested, self.reasonText = {}, nil, nil, nil, nil
     self.duration = A:Pricing().duration
     -- The whole stack, as most posts are.
+    self.settingItem = true
     self.qty:SetText(tostring(math.max(1, A:PostLimit(row))))
     self.money:SetValue(0)
-    self.bags:Repaint()
+    self.settingItem = nil
     self:ShowHistory(self.histTab or 1)
     self:Load()
 end
@@ -312,19 +333,43 @@ end
 function Sell:Load()
     local item = self.item
     if not item then return end
+    A:VendorPrice(item) -- request uncached vendor data before the player clicks Post
+    local quote = self.quotes and self.quotes[item.id]
+    if quote and GetServerTime() - quote.at < QUOTE_SECONDS and A.SameKey(quote.key, item.key) then
+        self.queued = nil
+        if self.request and not self.request.sent then self:CancelQueries() end
+        self:GotListings(quote.rows, true)
+        return
+    end
     self.live = false
+    self.lastPrice = lastRecordedPrice(item)
+    self.bags:Repaint()
     self.listings:SetRows({})
     self.listings:SetEmpty("Searching the auction house...")
+    local status = AH.GetItemCommodityStatus(item.loc)
+    local knownCommodity
+    if status == Enum.ItemCommodityStatus.Commodity then knownCommodity = true
+    elseif status == Enum.ItemCommodityStatus.Item then knownCommodity = false end
     self:ListingsQuery(item, function(rows, full)
-        if self.item == item then self:GotListings(rows, full) end
+        if self.item ~= item then return end
+        if full then
+            self.quotes = self.quotes or {}
+            local now = GetServerTime()
+            for id, old in pairs(self.quotes) do
+                if now - old.at >= QUOTE_SECONDS then self.quotes[id] = nil end
+            end
+            self.quotes[item.id] = { key = item.key, rows = rows, at = now }
+        end
+        self:GotListings(rows, full)
     end, function(text)
         if self.item == item then self:Status(text, UI.RED) end
-    end)
+    end, nil, knownCommodity)
     self:Paint()
 end
 
 function Sell:GotListings(rows, full)
     self.listingsRows, self.full, self.live = rows, full, true
+    self.lastPrice = nil
     self.competitor, self.owned = A:Cheapest(rows)
     self.listings:SetRows(rows)
     self.listings:SetEmpty("Nobody is selling this right now.")
@@ -338,8 +383,8 @@ function Sell:UpdateSuggestion()
     if not self.item or not self.live then self:Paint(); return end
     local price, reason = A:SuggestedPrice(self.item, self.competitor, self.owned, self.full ~= false)
     self.suggested, self.reasonText = price, reason
-    if not self.priceEdited then self.money:SetValue(price or 0) end
-    self:Paint()
+    if not self.priceEdited then self.money:SetValue(price or 0)
+    else self:Paint() end
 end
 
 function Sell:SettingsChanged()
@@ -371,6 +416,7 @@ function Sell:ShowHistory(index)
 end
 
 function Sell:Paint()
+    if self.settingItem then return end
     local item = self.item
     local has = item ~= nil
     self.iconFrame:SetShown(has)
@@ -396,12 +442,17 @@ function Sell:Paint()
         b:SetChecked(self.duration == i)
         b:SetEnabled(has)
     end
-    self.useSuggested:SetShown(has and self.priceEdited and self.suggested ~= nil or false)
+    self.useSuggested:SetText(self.live and "Use suggested" or "Use last price")
+    self.useSuggested:SetShown(has and (self.live and self.priceEdited and self.suggested ~= nil
+        or not self.live and self.lastPrice ~= nil and not self.priceEdited) or false)
 
     if not has then
         self.reason:SetText("")
     elseif not self.live then
-        self.reason:SetText("Checking the auction house for a price...")
+        local text = self.priceEdited and "Your price. Checking live listings…"
+            or self.lastPrice and ("Last recorded today: %s. Checking live listings…"):format(UI.Money(self.lastPrice))
+            or "Checking the auction house for a price..."
+        self.reason:SetText(text)
         UI.Color(self.reason, UI.GREY)
     elseif self.priceEdited then
         self.reason:SetText(self.suggested and ("Your own price. Suggested: %s"):format(UI.Money(self.suggested)) or "Your own price.")
@@ -416,11 +467,12 @@ function Sell:Paint()
     end
 
     local qty, price = self.qty:GetNumber(), self.money:GetValue()
-    local deposit = has and qty > 0 and price > 0 and A:SellTerms(item, qty, price, self.duration or 2)
+    local deposit = has and qty > 0 and price > 0 and A:SellTerms(item, qty, price, self.duration or 2, limit)
     self.deposit:SetText(deposit and UI.Money(deposit) or "-")
-    UI.Color(self.deposit, deposit and deposit > GetMoney() and UI.RED or UI.WHITE)
+    local money = GetMoney()
+    UI.Color(self.deposit, deposit and deposit > money and UI.RED or UI.WHITE)
     self.totalPrice:SetText(has and qty > 0 and price > 0 and UI.Money(qty * price) or "-")
-    local ok = deposit ~= nil and deposit ~= false and deposit <= GetMoney() and (self.live or self.priceEdited)
+    local ok = deposit and deposit <= money and (self.live or self.priceEdited) and AH.IsThrottledMessageSystemReady()
     self.post:SetEnabled(ok or false)
 end
 
@@ -445,6 +497,7 @@ function Sell:Post(acceptedDeposit, acceptedVendorTotal)
     elseif reason == "vendorPending" then
         self:Status("Loading the vendor price. Click Post again in a moment.")
     elseif posted then
+        if self.quotes then self.quotes[item.id] = nil end
         self:Status(("Posted %s x%d at %s each."):format(item.name, qty, UI.Money(price)))
         local nextRow = A:Pricing().nextItem and self:NextRow(item.id)
         self.pendingNext = nextRow and nextRow.id or nil
@@ -456,33 +509,57 @@ function Sell:Post(acceptedDeposit, acceptedVendorTotal)
     else
         self:Status("The item, price or deposit changed. Choose the item again.", UI.RED)
         self.item = nil
-        self:PaintBags()
-        self:Paint()
+        self:RefreshInventory(true)
     end
 end
 
-function Sell:OnEvent(event, arg)
-    if event == "BAG_UPDATE_DELAYED" then
-        self:PaintBags()
-        if self.pendingNext then
-            local row = self:FindRow(self.pendingNext)
-            self.pendingNext = nil
-            if row then self:Select(row) end
-        elseif self.item and not A:Resolve(self.item) then
-            self.item = nil
-            self:CancelQueries()
-            self:Status("That item is no longer in your bags.", UI.RED)
-        end
-        self:Paint()
-    elseif event == "GET_ITEM_INFO_RECEIVED" then
-        if self.live and self.item and self.item.key.itemID == arg and not self.competitor then self:UpdateSuggestion() end
-        if not self.bagRefresh then
-            self.bagRefresh = true
-            C_Timer.After(0, function()
-                self.bagRefresh = nil
-                if self:IsVisible() then self:PaintBags() end
-            end)
-        end
+function Sell:RefreshInventory(contentsChanged)
+    self.inventory, self.inventoryDuringScan, self.bagDataChanged = nil, nil, nil
+    if not self:IsVisible() then return end
+    self:PaintBags()
+    if contentsChanged and self.pendingNext then
+        local row = self:FindRow(self.pendingNext)
+        self.pendingNext = nil
+        if row then self:Select(row) end
+    elseif contentsChanged and self.item and not A:Resolve(self.item) then
+        self.item = nil
+        self:CancelQueries()
+        self:Status("That item is no longer in your bags.", UI.RED)
+    end
+    self:Paint()
+end
+
+function Sell:ScanEnded()
+    if self.item and not self.live then self.lastPrice = lastRecordedPrice(self.item) end
+    if self.inventoryDuringScan or (self.pendingBagItems and next(self.pendingBagItems)) then self:RefreshInventory()
+    elseif self:IsVisible() then
+        self.bags:Repaint()
+        if self.item and not self.live then self:Paint() end
+    end
+end
+
+function Sell:BagItemLoaded(itemID)
+    if self.live and self.item and self.item.key.itemID == itemID and not self.competitor then self:UpdateSuggestion() end
+    -- Full scans also load details for market listings. Only bag items can
+    -- change this list, and unresolved entries are checked at scan completion.
+    if A.scan or not self.inventory then return end
+    local pending = self.pendingBagItems[itemID]
+    if not pending and not self.bagItemIDs[itemID] then return end
+    self.bagDataChanged = self.bagDataChanged or pending
+    if self.bagRefresh then return end
+    self.bagRefresh = true
+    C_Timer.After(0, function()
+        self.bagRefresh = nil
+        if A.scan or not self:IsVisible() then return end
+        if self.bagDataChanged then self:RefreshInventory()
+        else self.bags:Repaint() end
+    end)
+end
+
+function Sell:OnEvent(event, arg, success)
+    if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" or event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
+        local itemID = type(arg) == "table" and arg.itemID or arg
+        if type(itemID) == "number" and success ~= false then self:BagItemLoaded(itemID) end
     elseif event == "AUCTION_HOUSE_AUCTION_CREATED" then
         if self.histTab == 3 then self:ShowHistory(3) end
     elseif event == "PLAYER_MONEY" or event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then

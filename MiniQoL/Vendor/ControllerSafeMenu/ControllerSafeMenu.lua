@@ -16,7 +16,7 @@
 --     replaced or hooked.
 -- The generator may use: CreateTitle, CreateButton, CreateCheckbox,
 -- CreateRadio, CreateDivider, CreateSpacer, and on an element SetEnabled,
--- SetTooltip and SetResponse. Children of an element (a submenu) are listed
+-- SetTooltip, SetResponse and SetOnRightClick. Children of an element (a submenu) are listed
 -- under it, indented. Other element methods are accepted and do nothing.
 -- The menu closes on a click outside it, on a second open, or when its
 -- owner hides. It's used with the mouse: the controller can't move through
@@ -134,6 +134,10 @@ function Element:SetResponse(response)
     self.response = response
 end
 
+function Element:SetOnRightClick(callback)
+    self.onRightClick = callback
+end
+
 -- Builds the tree a generator describes.
 function ControllerSafeMenu.Describe(owner, generator)
     local root = NewElement("root")
@@ -162,10 +166,13 @@ end
 -- What a click on a row does. Returns whether the menu stays open: a button
 -- closes it, a checkbox or radio stays open for the next choice, and the
 -- callback's answer (or SetResponse) wins over both.
-function ControllerSafeMenu.Activate(element)
+function ControllerSafeMenu.Activate(element, button)
     if not element:IsEnabled() then return true end
     local answer
-    if element.kind == "button" and element.callback then
+    if button == "RightButton" then
+        if not element.onRightClick then return true end
+        answer = element.onRightClick(element.data)
+    elseif element.kind == "button" and element.callback then
         answer = element.callback(element.data)
     elseif element.kind == "checkbox" or element.kind == "radio" then
         if element.setSelected then answer = element.setSelected(element.data) end
@@ -205,8 +212,8 @@ end
 
 local Redraw
 
-local function OnRowClick(row)
-    local staysOpen = ControllerSafeMenu.Activate(row.element)
+local function OnRowClick(row, button)
+    local staysOpen = ControllerSafeMenu.Activate(row.element, button)
     if staysOpen then Redraw() else HideMenu() end
 end
 
@@ -296,6 +303,11 @@ local function DrawRow(row, entry, top)
     local clickable = kind == "button" or kind == "checkbox" or kind == "radio"
     row:EnableMouse(clickable or element.tooltip ~= nil)
     row:SetEnabled(clickable and element:IsEnabled())
+    if element.onRightClick then
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    else
+        row:RegisterForClicks("LeftButtonUp")
+    end
     if clickable and not element:IsEnabled() then row.label:SetFontObject("GameFontDisableSmall") end
 
     row:SetPoint("TOPLEFT", menuFrame, "TOPLEFT", 0, -top)

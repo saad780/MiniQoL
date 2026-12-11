@@ -25,6 +25,7 @@ Auctions\Sell.lua
 Auctions\Cancel.lua
 Professions\Thresholds.lua
 Professions\RecipeList.lua
+MovementSpeed.lua
 Dialogue.lua
 DialogueWindow.lua
 Integrations.lua

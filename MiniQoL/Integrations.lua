@@ -575,6 +575,151 @@ feature({ id = "altmail.howto", page = "altmail", group = "Mail groups", kind = 
 ---------------------------------------------------------------------------
 -- Mini QoL itself
 ---------------------------------------------------------------------------
+do
+    local MIN_SCALE, MAX_SCALE = 0.35, 1.15
+    local UI_REFERENCE_HEIGHT = 768
+    local TEXT_SIZES = { 10, 12, 14 }
+    local previousScale, appliedScale, pending
+
+    local function scaleAvailable()
+        return UIParent and UIParent.GetScale and UIParent.SetScale
+    end
+
+    local function scaleEnabled()
+        return ns.db and ns.db.uiScaleEnabled == true
+    end
+
+    local function normalizeScale(value)
+        local number = tonumber(value)
+        if not number or number ~= number then number = UIParent:GetScale() end
+        return math.max(MIN_SCALE, math.min(MAX_SCALE, number))
+    end
+
+    local function sameScale(a, b)
+        return a and b and math.abs(a - b) < 0.0000001
+    end
+
+    local function scalePercent(scale)
+        return ("%.2f"):format(scale * 100):gsub("0+$", ""):gsub("%.$", "") .. "%"
+    end
+
+    local function pixelScale()
+        if not GetPhysicalScreenSize then return end
+        local _, height = GetPhysicalScreenSize()
+        if type(height) == "number" and height > 0 then return UI_REFERENCE_HEIGHT / height end
+    end
+
+    local function smallFontSize()
+        if GameFontNormalSmall and GameFontNormalSmall.GetFont then
+            local _, size = GameFontNormalSmall:GetFont()
+            if type(size) == "number" and size > 0 then return size end
+        end
+        return 10
+    end
+
+    local function scalePresets()
+        local choices = {}
+        local onePixel = pixelScale()
+        if not onePixel then return choices end
+        local fontSize = smallFontSize()
+        if onePixel >= MIN_SCALE and onePixel <= MAX_SCALE then
+            choices[#choices + 1] = {
+                onePixel, ("Pixel perfect (1:1) · %s · %g px text"):format(scalePercent(onePixel), fontSize),
+            }
+        end
+        for _, pixels in ipairs(TEXT_SIZES) do
+            local scale = onePixel * pixels / fontSize
+            if scale >= MIN_SCALE and scale <= MAX_SCALE and not sameScale(scale, onePixel) then
+                choices[#choices + 1] = { scale, ("%d px small text · %s"):format(pixels, scalePercent(scale)) }
+            end
+        end
+        return choices
+    end
+
+    local function selectedScale()
+        return normalizeScale(ns.db.uiScale)
+    end
+
+    local function applyScale()
+        if not (scaleAvailable() and scaleEnabled()) or InCombatLockdown() then return end
+        local current, target = UIParent:GetScale(), selectedScale()
+        if not sameScale(current, appliedScale) then previousScale = current end
+        if not sameScale(current, target) then UIParent:SetScale(target) end
+        appliedScale = UIParent:GetScale()
+    end
+
+    local function setScale(value)
+        ns.db.uiScale = normalizeScale(value)
+        applyScale()
+    end
+
+    local function restoreScale()
+        local current = UIParent:GetScale()
+        if sameScale(current, appliedScale) then
+            local scale = previousScale
+            if C_CVar and C_CVar.GetCVar then
+                if C_CVar.GetCVar("useUiScale") == "1" then
+                    scale = tonumber(C_CVar.GetCVar("uiScale")) or scale
+                elseif GetDefaultScale then
+                    scale = GetDefaultScale() or scale
+                end
+            end
+            if type(scale) == "number" and scale > 0 and not sameScale(current, scale) then UIParent:SetScale(scale) end
+        end
+        previousScale, appliedScale = nil, nil
+    end
+
+    local scaleEvents = CreateFrame("Frame")
+    scaleEvents:RegisterEvent("PLAYER_LOGIN")
+    scaleEvents:SetScript("OnEvent", function(frame, event)
+        if event == "PLAYER_LOGIN" then
+            frame:RegisterEvent("UI_SCALE_CHANGED")
+            frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+        end
+        if not scaleEnabled() or pending then return end
+        pending = true
+        -- Read the root scale after the game's handlers have applied their value.
+        C_Timer.After(0, function()
+            pending = nil
+            applyScale()
+        end)
+    end)
+
+    checkbox("miniqol.uiScaleEnabled", "settings", "UI scale", "Use Mini QoL UI scale", nil, scaleEnabled,
+        function(value)
+            ns.db.uiScaleEnabled = value == true
+            if value then
+                setScale(selectedScale())
+            else
+                restoreScale()
+            end
+        end,
+        "Scales the whole game interface. Turn this off to use the scale from WoW's Graphics settings.",
+        false, scaleAvailable)
+    feature({ id = "miniqol.uiScalePreset", page = "settings", group = "UI scale", label = "Recommended scales",
+        kind = "select", wide = true, controlWidth = 274, placeholder = "Choose a preset",
+        options = scalePresets, get = selectedScale, set = setScale,
+        available = function() return scaleAvailable() and scaleEnabled() and #scalePresets() > 0 end,
+        unavailable = "Enable Mini QoL UI scale. Available presets depend on the game's window height.",
+        tooltip = "Calculated from the current game window. Pixel perfect maps one UI unit to one screen pixel. "
+            .. "The other presets target a whole-pixel size for the game's standard small font." })
+    feature({ id = "miniqol.uiScale", page = "settings", group = "UI scale", label = "Interface scale",
+        kind = "slider", min = MIN_SCALE, max = MAX_SCALE, step = 0.01, format = scalePercent, applyOnRelease = true,
+        available = function() return scaleAvailable() and scaleEnabled() end,
+        unavailable = "Turn on Use Mini QoL UI scale first.",
+        get = selectedScale,
+        set = function(value) setScale(math.floor(value * 100 + 0.5) / 100) end,
+        tooltip = "Applies the new size when you release the slider." })
+    feature({ id = "miniqol.uiScaleCurrent", page = "settings", group = "UI scale", label = "Current UI scale",
+        kind = "info", available = scaleAvailable,
+        get = function()
+            local scale, onePixel = UIParent:GetScale(), pixelScale()
+            local text = "Current UI scale: " .. scalePercent(scale)
+            if onePixel then text = text .. (" · Small text ≈ %.1f px"):format(smallFontSize() * scale / onePixel) end
+            return text
+        end })
+end
+
 checkbox("miniqol.icon", "settings", "Panel", "Show minimap button", nil,
     function() return not ns.db.minimap.hide end,
     function(value) ns.db.minimap.hide = not value; ns:UpdateMinimapButton() end,

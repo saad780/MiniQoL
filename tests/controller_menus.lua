@@ -211,6 +211,34 @@ radios, removals, clear, more, rows = Rows()
 equal(radios, 15, "a screenful of waypoints at most, since this menu can't scroll")
 equal(more, "and 27 more", "saying how many are left out")
 assert(rows <= 40, "short enough to fit: " .. rows)
+
+local routeStops, completed = {}, nil
+for i = 1, 10 do routeStops[i] = { task = { key = i, label = "Stop " .. i } } end
+wf.QuestRoute = {
+    Enabled = function() return true end,
+    GetView = function() return { stops = routeStops } end,
+    Click = function(_, key, action) assert(action == "complete"); completed = key end,
+}
+Rows()
+local function FindRow(wanted)
+    local elements = Safe.Flatten(Safe.Describe(owner, captured.generator))
+    for _, row in ipairs(elements) do
+        if row.element.text == wanted then return row.element end
+    end
+end
+assert(FindRow("Zone route") and FindRow("Cancel zone route") and FindRow("8. Stop 8"))
+assert(not FindRow("9. Stop 9"))
+assert(Safe.Activate(FindRow("More route stops")), "paging redraws the menu")
+assert(FindRow("9. Stop 9") and not FindRow("8. Stop 8"))
+assert(not FindRow("Mark complete"), "completion is in the stop's own menu")
+local openActions
+C_Timer = { After = function(_, fn) openActions = fn end }
+assert(not Safe.Activate(FindRow("9. Stop 9"), "RightButton"), "the actions replace the waypoint menu")
+assert(not completed, "the right click only opens the actions")
+assert(FindRow("9. Stop 9"), "wait for the waypoint menu to close")
+openActions()
+Safe.Activate(FindRow("Mark complete"))
+equal(completed, 9, "a stop on a later page can be marked complete")
 Safe.CreateContextMenu = draw
 
 print("Controller menus: game menus with the Gamepad UI off, our own with it on, dropdowns refreshed, the waypoint list's removal lines passed")

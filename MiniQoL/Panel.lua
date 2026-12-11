@@ -537,7 +537,7 @@ local function OptionLabel(feature, value)
     for _, option in ipairs(Options(feature)) do
         if option[1] == value then return option[2] end
     end
-    return "—"
+    return feature.placeholder or "—"
 end
 
 -- Why a setting is greyed out: its module is off, or another setting first.
@@ -648,11 +648,21 @@ function ns:FeatureRow(feature, x, y, showSource, searchResult)
             row.value:SetJustifyH("RIGHT")
             row.value:SetJustifyV("MIDDLE")
             row.value:SetPoint("RIGHT", -CONTROL_INSET, 0)
-            -- A drag writes every step at once, so the change shows live, but
-            -- leaves repainting the page until the button comes up.
+            -- A drag can preview the value and apply it on release if the
+            -- setting would move the slider itself.
             row.control = T:Slider(row, 270, function(value, dragging)
-                if ns:Write(feature, value, dragging) then row.value:SetText(ns:Format(feature, value)) end
-            end, function() ns:Refresh() end)
+                if dragging and feature.applyOnRelease then
+                    row.pendingValue = value
+                    row.value:SetText(ns:Format(feature, value))
+                elseif ns:Write(feature, value, dragging) then
+                    row.value:SetText(ns:Format(feature, value))
+                end
+            end, function()
+                local value = row.pendingValue
+                row.pendingValue = nil
+                if value ~= nil then ns:Write(feature, value, true) end
+                ns:Refresh()
+            end)
             row.control:SetPoint("LEFT", 284, 0)
             row.control:Configure(feature.min, feature.max, feature.step)
         elseif kind ~= "info" then

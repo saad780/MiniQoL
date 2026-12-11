@@ -262,19 +262,19 @@ function Navigation:ClearWaypoint()
 	return self:RemoveWaypoint(current)
 end
 
-function Navigation:ClearAllWaypoints()
-	if #list == 0 then
-		return false
-	end
+-- The arrow menu can clear the ordinary list while keeping the route waypoint.
+function Navigation:ClearAllWaypoints(keep)
 	local removed = {}
 	for index = #list, 1, -1 do
-		removed[#removed + 1] = list[index]
-		list[index] = nil
+		if list[index] ~= keep then
+			removed[#removed + 1] = table.remove(list, index)
+		end
 	end
-	current = nil
+	if #removed == 0 then return false end
+	current = list[1]
 	Save()
 	Sound("UI_MAP_WAYPOINT_REMOVE")
-	ns:Fire("WAYPOINT_CHANGED", nil)
+	ns:Fire("WAYPOINT_CHANGED", current)
 	for _, rec in ipairs(removed) do
 		ns:Fire("WAYPOINT_REMOVED", rec)
 	end
@@ -1336,7 +1336,8 @@ end
 ---------------------------------------------------------------------------
 -- The arrow's waypoint list
 ---------------------------------------------------------------------------
-local PLAIN_MENU_WAYPOINTS = 15 -- waypoints listed at most in the controller-safe menu
+local PLAIN_MENU_LIMIT = 15 -- stops and waypoints listed at most in the controller-safe menu
+local PLAIN_MENU_ROUTE_STOPS = 8
 
 local function MenuLabel(rec)
 	local text = rec.n or "Waypoint"
@@ -1402,32 +1403,110 @@ local function AddRemoveButton(row, rec)
 end
 
 function Navigation:OpenWaypointMenu(owner)
-	if #list == 0 then
+	local route = ns.QuestRoute
+	if #list == 0 and not (route and route:Enabled()) then
 		ns.Print("No waypoints. Middle-click the map, or type /way 42 65, to set one.")
 		return false
 	end
 	if not (MenuUtil and MenuUtil.CreateContextMenu) then
 		-- No menu system: step the arrow along the list rather than do nothing.
-		self:SetActiveWaypoint(list[(IndexOf(current) or #list) % #list + 1])
+		if #list > 0 then self:SetActiveWaypoint(list[(IndexOf(current) or #list) % #list + 1]) end
 		return false
 	end
-	-- The controller-safe menu has no row frames to put an x on, and can't
-	-- scroll: there each waypoint gets a removal line, the arrow's own and the
-	-- most recent first, a screenful at most, with clearing them all on top.
 	local plainRows = ns.OwnMenus and ns.OwnMenus()
-	local shown = list
-	if plainRows and #list > PLAIN_MENU_WAYPOINTS then
-		shown = { current }
-		for index = #list, 1, -1 do
-			if #shown >= PLAIN_MENU_WAYPOINTS then break end
-			if list[index] ~= current then shown[#shown + 1] = list[index] end
-		end
-	end
+	local page = 1
 	local open = ns.ContextMenu or MenuUtil.CreateContextMenu
-	open(owner or arrow, function(_, root)
-		root:CreateTitle(#list == 1 and "Waypoint" or (#list .. " waypoints"))
-		if plainRows and #list > 1 then
-			root:CreateButton("Clear all waypoints", function() Navigation:ClearAllWaypoints() end)
+	local menuOwner = owner or arrow
+	local function ShowStopActions(label, key)
+		-- Let the original menu process its close response before opening
+		-- the actions at the cursor, with the arrow as the stable owner.
+		C_Timer.After(0, function()
+			if not route:Enabled() then return end
+			open(menuOwner, function(_, actions)
+				actions:CreateTitle(label)
+				actions:CreateButton("Mark complete", function() route:Click(key, "complete") end)
+			end)
+		end)
+		return MenuResponse and MenuResponse.CloseAll or 4
+	end
+	open(menuOwner, function(_, root)
+		local routeEnabled = route and route:Enabled()
+		local routeCount, routeShown = 0, 0
+		if routeEnabled then
+			local view = route:GetView()
+			local stops = view and view.stops or {}
+			routeCount = #stops
+			root:CreateTitle("Zone route")
+			root:CreateButton("Cancel zone route", function() route:Stop() end)
+			if routeCount == 0 then root:CreateTitle(route:Status()) end
+
+			local first, last = 1, routeCount
+			if plainRows and routeCount > PLAIN_MENU_ROUTE_STOPS then
+				local pages = math.ceil(routeCount / PLAIN_MENU_ROUTE_STOPS)
+				page = math.min(page, pages)
+				first = (page - 1) * PLAIN_MENU_ROUTE_STOPS + 1
+				last = math.min(routeCount, page * PLAIN_MENU_ROUTE_STOPS)
+				if page > 1 then
+					root:CreateButton("Previous route stops", function()
+						page = page - 1
+						return MenuResponse and MenuResponse.Refresh or 2
+					end)
+				end
+				if page < pages then
+					root:CreateButton("More route stops", function()
+						page = page + 1
+						return MenuResponse and MenuResponse.Refresh or 2
+					end)
+				end
+			end
+			for index = first, last do
+				local task = stops[index].task
+				local label = task.label
+				if task.kind == "objective" and task.quest ~= label then label = task.quest .. " · " .. label end
+				label = ("%d. %s"):format(index, label)
+				local row = root:CreateRadio(label,
+					function() return current and current.source == "route" and current.routeKey == task.key end,
+					function(_, input)
+						if input and input.buttonName == "RightButton" then return ShowStopActions(label, task.key) end
+						route:Click(task.key, "follow")
+					end)
+				row:SetTooltip(function(tooltip) tooltip:SetText("Right-click to mark this stop complete.") end)
+				if plainRows then
+					row:SetOnRightClick(function() return ShowStopActions(label, task.key) end)
+				else
+					row:AddInitializer(function(button) button:RegisterForClicks("LeftButtonUp", "RightButtonUp") end)
+					row:AddResetter(function(button) button:RegisterForClicks("LeftButtonUp") end)
+				end
+			end
+			routeShown = last - first + 1
+		end
+
+		local waypoints = {}
+		for _, rec in ipairs(list) do
+			if rec.source ~= "route" then waypoints[#waypoints + 1] = rec end
+		end
+		if root.SetScrollMode and #waypoints + routeCount > 12 then
+			root:SetScrollMode(320)
+		end
+		if #waypoints == 0 then return end
+		-- Keep the controller-safe menu to a screenful, with the currently
+		-- tracked waypoint and the most recent waypoints first.
+		local shown, limit = waypoints, PLAIN_MENU_LIMIT - routeShown
+		if plainRows and #waypoints > limit then
+			shown = {}
+			if current and current.source ~= "route" then shown[1] = current end
+			for index = #waypoints, 1, -1 do
+				if #shown >= limit then break end
+				if waypoints[index] ~= current then shown[#shown + 1] = waypoints[index] end
+			end
+		end
+		local function ClearWaypoints()
+			Navigation:ClearAllWaypoints(Navigation:GetSourceWaypoint("route"))
+		end
+		if routeEnabled then root:CreateDivider() end
+		root:CreateTitle(#waypoints == 1 and "Waypoint" or (#waypoints .. " waypoints"))
+		if plainRows and #waypoints > 1 then
+			root:CreateButton("Clear all waypoints", ClearWaypoints)
 			root:CreateDivider()
 		end
 		for _, rec in ipairs(shown) do
@@ -1441,15 +1520,12 @@ function Navigation:OpenWaypointMenu(owner)
 				end)
 			end
 		end
-		if shown ~= list then
-			root:CreateTitle(("and %d more"):format(#list - #shown))
+		if shown ~= waypoints then
+			root:CreateTitle(("and %d more"):format(#waypoints - #shown))
 		end
 		if not plainRows then
 			root:CreateDivider()
-			root:CreateButton("Clear all waypoints", function() Navigation:ClearAllWaypoints() end)
-		end
-		if root.SetScrollMode and #list > 12 then
-			root:SetScrollMode(320)
+			root:CreateButton("Clear all waypoints", ClearWaypoints)
 		end
 	end)
 	return true

@@ -4,7 +4,7 @@
 local _, ns = ...
 local Route = ns:NewModule("QuestRoute")
 local SOURCE, MOVE_YARDS = "route", 118
-local jobs, transient = {}, { skips = {} }
+local jobs, transient = {}, { skips = {}, completed = {} }
 local function setting(key) return ns:GetSetting("questRoute" .. key) end
 local function enabled() return ns.db and ns:GetSetting("questRoute") end
 local function prefs()
@@ -12,7 +12,9 @@ local function prefs()
     if not key or key == "unknown" then return transient end
     local all = ns.db.questRoutes
     all[key] = all[key] or { skips = {} }
-    return all[key]
+    local state = all[key]
+    state.completed = state.completed or {}
+    return state
 end
 
 local function queue(slot, fn)
@@ -155,11 +157,12 @@ end
 
 function Route:Solve(progressOnly)
     local data, origin, walk = self.data, self.origin, self.walk
-    if not data then return end
+    if not (data and walk) then return end
     local old = self.view
     local previous = {}
     for _, stop in ipairs(old and old.stops or {}) do previous[#previous + 1] = stop.task.key end
-    local skipped = prefs().skips
+    local state = prefs()
+    local skipped, completed = state.skips, state.completed
     local forced = self.forced
     self.solving = true
     queue("solve", function(tick)
@@ -193,7 +196,7 @@ function Route:Solve(progressOnly)
             self.takeFocus = nil
             announce()
         end
-        local options = { previous = previous, forced = forced, skips = skipped, slots = data.slots,
+        local options = { previous = previous, forced = forced, skips = skipped, completed = completed, slots = data.slots,
             worth = setting("Worth"), progressOnly = progressOnly and #previous > 0,
             previousWhy = self.plannerWhy, tick = tick, distance = function(a,b) return metric:Estimate(a,b) end,
             publish = function(plan) publish(plan); measure() end }
@@ -259,16 +262,18 @@ local function collect(force)
         local moved = setting("Move") and oldOrigin and ns.Distance(pos.x,pos.y,oldOrigin.x,oldOrigin.y) >= MOVE_YARDS
         local progressOnly = same and not force and not moved and data.slots == (Route.data and Route.data.slots)
         if not same or moved or not Route.data or data.slots ~= Route.data.slots then Route.rounds = 0 end
-        local skips = prefs().skips
-        for k, entry in pairs(skips) do
-            if data.activeIDs[entry.id] then
-                entry.logged = true
-            elseif entry.logged then
-                local ok, logged = pcall(C_QuestLog and C_QuestLog.IsOnQuest, entry.id)
-                if ok and ns.Readable(logged) and logged == false then skips[k] = nil end
-            elseif C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
-                local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, entry.id)
-                if ok and ns.Readable(done) and done == true then skips[k] = nil end
+        local state = prefs()
+        for _, marks in ipairs({ state.skips, state.completed }) do
+            for k, entry in pairs(marks) do
+                if data.activeIDs[entry.id] then
+                    entry.logged = true
+                elseif entry.logged then
+                    local ok, logged = pcall(C_QuestLog and C_QuestLog.IsOnQuest, entry.id)
+                    if ok and ns.Readable(logged) and logged == false then marks[k] = nil end
+                elseif C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+                    local ok, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, entry.id)
+                    if ok and ns.Readable(done) and done == true then marks[k] = nil end
+                end
             end
         end
         if Route.walk:SetTowns(data.towns, tick) then
@@ -311,13 +316,18 @@ end
 function Route:Click(key, action)
     local stop = self.view and self.view.byKey[key]
     if not stop then return end
-    local skips = prefs().skips
+    local state = prefs()
+    local skips = state.skips
+    if state.completed[key] then return end
     if action == "follow" then
         self.followed, self.dismissed = key, nil
         arrow(true)
         return
-    elseif action == "skip" then
-        if skips[key] then skips[key] = nil
+    elseif action == "skip" or action == "complete" then
+        if action == "complete" then
+            if skips[key] then return end
+            state.completed[key] = { id = stop.task.questID, logged = not stop.task.optional }
+        elseif skips[key] then skips[key] = nil
         else skips[key] = { id = stop.task.questID, logged = not stop.task.optional } end
         if self.forced == key then self.forced = nil end
         if self.followed == key then self.followed = nil end
@@ -334,10 +344,11 @@ function Route:Command(arg)
     if arg == "" or arg == "on" then self:Start(); ns.Print("Zone quest route enabled for your current zone.")
     elseif arg == "off" then self:Stop(); ns.Print("Zone quest route off.")
     elseif arg == "reset" then
-        prefs().skips = {}
+        local state = prefs()
+        state.skips, state.completed = {}, {}
         self.forced, self.followed, self.dismissed = nil, nil, nil
         self:Request(0, true)
-        ns.Print("Restored skipped quest route stops.")
+        ns.Print("Reset skipped and manually completed quest route stops.")
     elseif arg == "why" or arg:match("^why%s+%d+$") then
         local list = self.view and self.view.why
         if not list or #list == 0 then ns.Print(self:Status() .. (self.view and " No omitted quests reported." or "")); return end
@@ -359,7 +370,10 @@ function Route:OnLogin()
     for _, event in ipairs({"QUEST_TURNED_IN","QUEST_REMOVED"}) do
         ns:RegisterEvent(event, function(_, id)
             if ns.Readable(id) then
-                for k, e in pairs(prefs().skips) do if e.id == id then prefs().skips[k] = nil end end
+                local state = prefs()
+                for _, marks in ipairs({ state.skips, state.completed }) do
+                    for k, e in pairs(marks) do if e.id == id then marks[k] = nil end end
+                end
             end
             if enabled() then ns.QuestRouteData:Invalidate(); update() end
         end)

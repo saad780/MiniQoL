@@ -226,11 +226,14 @@ local peddler = {
 }
 MiniQoLRuntime = { namespaces = { Peddler = not vendorDisabled and peddler or nil } }
 local classes = { [1] = 7, [2] = 2, [3] = 7 }
+local requestedItems = {}
 ItemLocation = { CreateFromBagAndSlot = function(_, b, s) return { bag = b, slot = s } end }
 C_Item = {
     GetItemInfo = function() if vendorValue then return "Cached", nil, nil, nil, nil, nil, nil, nil, nil, nil, vendorValue end end,
     GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, classes[id] end,
     GetItemClassInfo = function(id) return classInfo(id) end,
+    GetItemName = function(loc) return bag[loc.slot].itemName end,
+    RequestLoadItemDataByID = function(id) requestedItems[id] = true end,
     DoesItemExist = function(loc) return bag[loc.slot] ~= nil end,
     GetItemGUID = function(loc) return bag[loc.slot] and bag[loc.slot].guid end,
 }
@@ -275,7 +278,7 @@ C_AuctionHouse = {
     GetNumCommoditySearchResults = function(id) return id == 1 and #herbRows or #oreRows end,
     GetCommoditySearchResultInfo = function(id, i) return (id == 1 and herbRows or oreRows)[i] end,
     GetNumItemSearchResults = function() return #swordRows end, GetItemSearchResultInfo = function(_, i) return swordRows[i] end,
-    GetItemKeyFromItem = function(loc) return bag[loc.slot].key end,
+    GetItemKeyFromItem = function(loc) local item = bag[loc.slot]; if not item.keyLoading then return item.key end end,
     GetItemCommodityStatus = function(loc) return bag[loc.slot].key.itemID == 2 and 1 or 2 end,
     IsSellItemValid = function(loc) return bag[loc.slot] ~= nil and not bag[loc.slot].bound end,
     GetAvailablePostCount = function(loc) local item = bag[loc.slot]; return item.key.itemID == 2 and 1 or countOf(item.key.itemID) end,
@@ -583,6 +586,19 @@ assert(not buy.shown and not next(buy.registered))
 local bagRows = sell.bags.shown
 assert(bagRows[1].heading == "Trade Goods" and bagRows[4].heading == "Weapons" and bagRows[5].name == "Sword")
 assert(bagRows[2].name == "Herb" and bagRows[2].count == 10 and bagRows[3].name == "Ore", "stacks counted together")
+do
+    bag[2].itemName = nil
+    A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
+    assert(sell:FindRow("2:37").name == "Item #2", "a known auction key keeps its row while the name loads")
+    local inventory = sell.inventory
+    event(sell, "GET_ITEM_INFO_RECEIVED", 99, true)
+    runTimers()
+    assert(sell.inventory == inventory, "loading a market item never rebuilds the bag list")
+    bag[2].itemName = "Sword"
+    event(sell, "ITEM_DATA_LOAD_RESULT", 2, true)
+    runTimers()
+    assert(sell:FindRow("2:37").name == "Sword", "loading a pending bag item fills in its name")
+end
 if not vendorDisabled then
     local herbRow = rows(sell.bags)[2]
     local callsBefore = #calls
@@ -592,7 +608,7 @@ if not vendorDisabled then
     rows(sell.bags)[5]:Click("RightButton")
     assert(not next(vendorMarks) and #calls == callsBefore, "a vanished item cannot mark a replacement")
     bag[2] = swordInBag
-    sell:PaintBags()
+    A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
     bag[1], bag[4] = bag[4], bag[1]
     herbRow:Click("RightButton")
     assert(vendorMarks[herb] and not vendorMarks[ore] and not sell.item and #calls == callsBefore,
@@ -605,7 +621,7 @@ if not vendorDisabled then
     peddler.toggleBagMark(0, 3)
     bag[1], bag[4] = bag[4], bag[1]
     modified = false
-    sell:PaintBags()
+    A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
 end
 do
     local herbRow, oreRow = rows(sell.bags)[2], rows(sell.bags)[3]
@@ -679,18 +695,47 @@ do
     row:UpdateTooltip()
     assert(not GameTooltip:IsShown() and not row:GetBagID(), "a vanished item clears its tooltip")
     bag[1], bag[4] = bag[4], originalOre
+    A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
     type_(sell.search, "")
     table.remove(tooltipCalls)
 end
+cached = false
 rows(sell.bags)[2]:Click()
 assert(sell.item.name == "Herb" and sell.qty:GetText() == "10", "the whole stack by default")
+assert(sell.request.sent and last("search")[2] == herb, "a known bag commodity can query before auction key details arrive")
+assert(sell.useSuggested:IsShown() and sell.useSuggested:GetText() == "Use last price" and not sell.post.enabled,
+    "the recorded price is offered explicitly and never used automatically")
+ready = false
+click(sell.useSuggested)
+assert(sell.priceEdited and sell.money:GetValue() == A:PriceOf("1") and sell.deposit:GetText() ~= "-"
+    and not sell.post.enabled, "the deposit is calculated locally while the server is busy")
+ready, cached = true, true
+event(sell, "AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+assert(sell.post.enabled and not sell.live, "an explicitly accepted price can post before the live search returns")
 sell.iconFrame:Fire("OnEnter")
 assert(GameTooltip:IsOwned(sell.iconFrame) and GameTooltip:IsShown() and GameTooltip.bag == 0 and GameTooltip.slot == 1)
 sell.iconFrame:Fire("OnLeave")
 assert(not GameTooltip:IsShown(), "leaving the selected icon hides its item tooltip")
 assert(sell.duration == 1 and sell.durations[1].checked, "the default duration from settings")
 event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+assert(sell.money:GetValue() == 105 and sell.useSuggested:GetText() == "Use suggested", "a new quote does not override the chosen price")
+click(sell.useSuggested)
 assert(sell.money:GetValue() == 12 and sell.reason:GetText():find("own"), "keeps your own cheapest price")
+do
+    local callCount = #calls
+    tabs:SetSelected("OtherAddon"); tabs:SetSelected("MiniQoLSell")
+    assert(#calls == callCount and sell.post.enabled and sell.money:GetValue() == 12,
+        "returning to an item with a fresh live quote requires no additional server request")
+    now = now + 21
+    tabs:SetSelected("OtherAddon"); tabs:SetSelected("MiniQoLSell")
+    assert(#calls == callCount + 1 and sell.request.sent and not sell.post.enabled, "expired quotes are searched again")
+    event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+    callCount = #calls
+    A.listener:Fire("OnEvent", "AUCTION_CANCELED")
+    tabs:SetSelected("OtherAddon"); tabs:SetSelected("MiniQoLSell")
+    assert(#calls == callCount + 1 and sell.request.sent, "an auction change invalidates the cached quote")
+    event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+end
 A:Pricing().keepOwn = false
 A:SettingsChanged()
 assert(sell.money:GetValue() == 11, "6% below 12, rounded down")
@@ -733,10 +778,12 @@ assert(A:Postings("1")[1].p == 11 and A:Postings("1")[1].q == 10, "posting remem
 assert(not sell.item and sell.pendingNext == "3", "the next item waits for the bags to update")
 assert(not sell.post.enabled, "double click cannot repost")
 assert(not sell.iconFrame:IsShown(), "the empty form has no item hover target")
+sell:RefreshInventory()
+assert(not sell.item and sell.pendingNext == "3", "refreshing item details cannot advance before the bag update")
 AuctionHouseFrame:SetDialogOverlayShown(false)
 assert(not AuctionHouseFrame.CommoditiesSellFrame.pendingPost, "dismissed warning cannot confirm an old sale")
 bag[1], bag[3] = nil, nil
-event(sell, "BAG_UPDATE_DELAYED")
+A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
 assert(sell.item and sell.item.name == "Ore" and sell.qty:GetText() == "20", "moves on to the next item")
 event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 3)
 assert(sell.money:GetValue() == 30 and sell.reason:GetText():find("vendor"), "nobody selling: twice the vendor price")
@@ -757,7 +804,7 @@ sell.post.enabled = true
 sell:Post()
 assert(#calls == before and not sell.item and sell.note:GetText():find("changed"), "bag slot reused before the click")
 bag[2].key, bag[2].guid = sword, "S"
-event(sell, "BAG_UPDATE_DELAYED")
+A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
 sell.histTabs:Select(2)
 rows(sell.bags)[4]:Click()
 assert(sell.prices.shown and visibleRows(sell.prices) == 1, "price history for the item")
@@ -831,6 +878,31 @@ assert(not buy.scanButton.enabled and buy.scanButton:GetText():find("Waiting for
 assert(not A:FullScan(), "a scan waiting for its listings blocks a second request")
 assert(A.scanBar:IsVisible() and A.scanBar.label:GetText():find("0%%") and A.scanBar.label:GetText():find("Waiting"))
 tabs:SetSelected("MiniQoLSell")
+do
+    local inventory = sell.inventory
+    local swordRow = assert(sell:FindRow("2:37"))
+    bag[2].keyLoading = true
+    event(sell, "GET_ITEM_INFO_RECEIVED", 99, true)
+    tabs:SetSelected("MiniQoLBuy"); tabs:SetSelected("MiniQoLSell")
+    assert(sell.inventory == inventory and sell:FindRow("2:37") == swordRow,
+        "switching back during a full scan keeps the known items even if an item key is temporarily unavailable")
+    type_(sell.search, "sword")
+    assert(#sell.bagRows == 1 and sell.bagRows[1] == swordRow, "filtering uses the same bag inventory during a scan")
+    type_(sell.search, "")
+    bag[2].keyLoading = nil
+
+    tabs:SetSelected("MiniQoLBuy")
+    bag[1] = { itemID = 8, itemName = "New Ore", stackCount = 3, key = key(8), guid = "new", keyLoading = true }
+    bag[4].stackCount = 21
+    A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
+    tabs:SetSelected("MiniQoLSell")
+    assert(sell:FindRow("3").count == 21 and not sell:FindRow("8") and requestedItems[8],
+        "real bag updates are reflected across tabs during a scan and missing keys request item data")
+    bag[1].keyLoading = nil
+    event(sell, "ITEM_DATA_LOAD_RESULT", 8, true)
+    tabs:SetSelected("MiniQoLCancel"); tabs:SetSelected("MiniQoLSell")
+    assert(not sell:FindRow("8"), "loading scan data leaves bag list membership stable until completion")
+end
 now = now + 6
 A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
 assert(A.scan and A.scan.index == 1000, "a thousand a frame")
@@ -840,6 +912,9 @@ runTimers()
 assert(not A.scan and A:PriceOf("1") == 9 and A:PriceOf("2:37") == 5000 and A:PriceOf("9") == 104)
 assert(A:PriceOf("10") == 4 and A.scanBar.label:GetText():find("100%%"), "reads the last listing before completing")
 assert(not buy.scanButton.enabled and buy.scanButton:GetText() == "Scanned · 14:54", "cooldown starts at request time")
+assert(sell:FindRow("8").count == 3 and sell:FindRow("2:37"), "finishing the scan reconciles the pending bag entries")
+bag[1], bag[4].stackCount = nil, 20
+A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
 tabs:SetSelected("MiniQoLBuy")
 buy.scanButton:Fire("OnEnter")
 local finishedAt = date("%Y-%m-%d %H:%M:%S", now)
@@ -1147,7 +1222,7 @@ type_(buy.qty, "12")
 snapshots.item = dump()
 tabs:SetSelected("MiniQoLSell")
 bag[1] = { itemName = "Herb", stackCount = 4, key = herb, guid = "H1", iconFileID = 11 }
-sell:PaintBags()
+A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
 rows(sell.bags)[2]:Click()
 event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
 snapshots.sell = dump()

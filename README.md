@@ -14,6 +14,7 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | Character | **Alt Gear** | Every character's gear, viewable from the character sheet |
 | Character | **Professions** | Skill-up chances and sorting in the recipe list |
 | Character | **Regen** | A bar under the player frame that times every health and power tick |
+| Character | **Movement Speed** | A small, movable percentage of your normal running speed |
 | Bags & mail | **Vendor** | Sells junk and marked items at any vendor |
 | Bags & mail | **Auction House** | Saved shopping searches, live price comparisons and posting from your bags |
 | Bags & mail | **Mail** | Says who new mail is from, and lists your alts and contacts beside Send Mail |
@@ -30,8 +31,8 @@ into tabs. Search, at the top, finds settings and modules by name or description
 Click a result's name to jump to its setting, or press Enter for the first match.
 `/mqol maps`, `/mqol alt mail` and so on open a module's
 page directly; `/mqol nearby`, `/mqol find` and `/mqol planner` open Explore's tools.
-Dialogue, Alt Gear, Regen and the Quick Bar switch on and off at once; the other
-modules start or stop when you reload, and the panel says when one is waiting.
+Dialogue, Alt Gear, Regen, Movement Speed and the Quick Bar switch on and off at once.
+The panel shows which modules are waiting for a reload.
 The game's AddOns list holds a single **Mini QoL** entry whose only job is to
 open the panel. Other addons keep their own settings and minimap icons.
 
@@ -42,6 +43,11 @@ any button. Its page in `/mqol` chooses the buttons, a row or a column, their
 size and spacing, the backing, fading until you point at it, hiding in combat
 and locking it in place. A button steps aside while its module is off, and
 `/mqol bar` hides or shows the whole bar.
+
+Open `/mqol speed` and turn on **Movement Speed** to see your current speed.
+It starts at 12 px in white and hides at 100% and while standing still. Both
+filters, text size and speed colors are adjustable. Tick **Unlock to move**,
+drag the highlighted percentage, then untick it to lock it in place.
 
 Open **Explore → Next Up** or type `/mqol next` to compare nearby turn-ins,
 unfinished quests, new quest pickups, and enemies worth grinding. Each row
@@ -86,8 +92,11 @@ the route when the detour fits your settings and you have a free quest slot.
 Click a stop to follow its quest with MiniQoL's arrow. Click a shared marker
 again to cycle quests. **Ctrl-click** skips or restores a stop for this
 character. **Shift-click** makes it next, following any prerequisites first.
-`/mqol route why` explains omissions, `/mqol route reset` restores skips,
-and `/mqol route off` stops routing. **Maps → Quest route**
+Right-click the waypoint arrow and look under **Zone route**. Right-click a
+stop and choose **Mark complete** to advance the plan. **Cancel zone route**
+ends the route. Manual completion applies to the route planner only.
+`/mqol route why` explains omissions, `/mqol route reset` restores skipped and
+manually completed stops, and `/mqol route off` stops routing. **Maps → Quest route**
 controls the pickup level window, walking preferences and map appearance.
 
 The continuous map keeps where you panned and zoomed for as long as it is open,
