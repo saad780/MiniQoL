@@ -6,7 +6,7 @@
 ## Notes: Standalone consolidation for WoW Forever.
 ## LoadSavedVariablesFirst: 1
 ## IconTexture: Interface\AddOns\MiniQoL\Media\Logo
-## OptionalDeps: Baganator, Bagnon, OpenMap, Questie
+## OptionalDeps: Baganator, Bagnon, OpenMap, Questie, QuestieDB
 ## SavedVariables: IconPlacement, MiniQoLDB, ModifierKey, SellLimit, SilenceSaleSummary, Silent, WayfinderDB, XPCounterDB
 ## SavedVariablesPerCharacter: AutoSellBlueItems, AutoSellGreenItems, AutoSellGreyItems, AutoSellPurpleItems, AutoSellUnwantedItems, AutoSellWhiteItems, BaganatorAltMailGroups, BaganatorAltMailRoutes, GearwiseDB, ItemsToSell, SoulboundOnly, UnmarkedItems
 
@@ -138,6 +138,7 @@ AltGear.lua
 Mail.lua
 Regen.lua
 MovementSpeed.lua
+QuestItems.lua
 Dialogue.lua
 DialogueWindow.lua
 Integrations.lua

@@ -162,15 +162,20 @@ function ns:Initialize()
 end
 
 local questieRequest, questieDB
-function ns:QuestieFieldReader(entity, fallback)
+function ns:QuestieData()
     local request = GetLibQuestieDB
-    if type(request) ~= "function" then return fallback end
+    if type(request) ~= "function" then return end
     if questieRequest ~= request then
         questieRequest = request
         local ok, library = pcall(request, 6, self.name)
         questieDB = ok and library or nil
     end
-    local reader = questieDB and questieDB[entity]
+    return questieDB
+end
+
+function ns:QuestieFieldReader(entity, fallback)
+    local library = self:QuestieData()
+    local reader = library and library[entity]
     local get = reader and reader.Get
     if type(get) ~= "function" then return fallback end
     return function(id, field)

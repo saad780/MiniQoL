@@ -49,6 +49,11 @@ It starts at 12 px in white and hides at 100% and while standing still. Both
 filters, text size and speed colors are adjustable. Tick **Unlock to move**,
 drag the highlighted percentage, then untick it to lock it in place.
 
+Hover a quest item in your bags or bank for **Quest item advice**. Mini QoL shows
+which quest uses it, when to carry it, and when your character bank can hold it
+for later. It suggests discarding dedicated quest items only after verified
+turn-ins. Toggle it under **Settings → Item tooltips**.
+
 Open **Explore → Next Up** or type `/mqol next` to compare nearby turn-ins,
 unfinished quests, new quest pickups, and enemies worth grinding. Each row
 shows its estimated XP per minute, including the walk and any known return to

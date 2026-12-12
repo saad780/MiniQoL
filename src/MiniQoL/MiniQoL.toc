@@ -6,7 +6,7 @@
 ## X-License: GPL-3.0-only
 ## SavedVariables: MiniQoLDB
 ## IconTexture: Interface\AddOns\MiniQoL\Media\Logo
-## OptionalDeps: Baganator, Bagnon, Questie, OpenMap
+## OptionalDeps: Baganator, Bagnon, Questie, QuestieDB, OpenMap
 
 Core.lua
 Theme.lua
@@ -26,6 +26,7 @@ Auctions\Cancel.lua
 Professions\Thresholds.lua
 Professions\RecipeList.lua
 MovementSpeed.lua
+QuestItems.lua
 Dialogue.lua
 DialogueWindow.lua
 Integrations.lua

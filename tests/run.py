@@ -109,6 +109,9 @@ pin_guard.execute((root / "tests/pin_guard.lua").read_text(), str(package).repla
 convergences = LuaRuntime(unpack_returned_tuples=True)
 convergences.execute((root / "tests/convergences.lua").read_text(encoding="utf-8"), str(package).replace("\\", "/"))
 
+LuaRuntime(unpack_returned_tuples=True).execute(
+    (root / "tests/quest_items.lua").read_text(encoding="utf-8"), package.resolve().as_posix())
+
 map_tracking = LuaRuntime(unpack_returned_tuples=True)
 map_tracking.execute((root / "tests/map_tracking.lua").read_text(), str(package).replace("\\", "/"))
 
