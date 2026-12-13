@@ -14,16 +14,25 @@ Small improvements count too: an otherwise identical 10-armor chest upgrades an 
 
 Profession and utility tools, including fishing poles, mining picks, skinning knives, blacksmith hammers, spanners and chisels, receive no combat gear arrows, red unusable tint, or equip recommendation. Detection uses item categories rather than localized names.
 
-What each build is advised follows how it fights:
+## How Gearwise chooses a build
 
-- Warriors and rogues weigh a ranged weapon mostly by the stats on it, and a little by its damage, so a plainly better throwing knife, bow or gun is an upgrade. Hunters weigh a melee weapon the same way.
-- Hunters are not offered a throwing weapon for the ranged slot: shots need a bow, gun or crossbow.
+Automatic reads the three groups of the active Forever talent tree and selects the group with the most points. It keeps the last applied build during a respec preview. Feral with Natural Reaction selects Bear. Pick Cat or Bear manually for a hybrid build. Enhancement Tank and Survival (Melee) are manual choices.
+
+- Warriors and rogues give ranged weapons a little damage value for pulls. Beast Mastery and Marksmanship give melee weapons a little damage value for close quarters.
+- Survival scores both melee swings and shots. Use `/gw spec survival_melee` for a melee rotation. All hunters need a bow, gun or crossbow for shots.
+- Cat and Bear count the equipped weapon's DPS in form. Bear gets no credit for block or parry.
 - Shield builds (Protection, Enhancement Tank) keep the off hand for a shield. A second weapon or a held item is not weighed against one.
 - With two weapons, the harder-hitting one is offered for the main hand; the weapon it pushes out is then offered for the off hand.
 
 Leveling caster/healer builds value melee weapon DPS below level 20. Weapon changes use precise API DPS, or calculate DPS from damage and speed when the API value is missing; rounding is applied only to the final displayed change. For example, Worn Mace to Forsaken Maul shows +0.8 Weapon DPS even though the individual tooltips round to 1.1 and 1.8 DPS.
 
-The values behind the advice can be changed. The Gear advice page lists what one point of each stat is worth to your build, one row per stat the build weighs, so the list differs by class and build. Drag a value to say how much you care about it; it applies to that build on that character only, and the build's own value is shown beside it. Setting a value back, **Reset**, or `/gw values reset` restores the defaults, which are never overwritten. Tooltips say "Your values" while any are changed.
+## Stat values
+
+The sliders show points per stat for this build on this character. Defaults include learned ranks of Careful Aim, Mental Dexterity, Mental Quickness, Champion of the Light, Spiritual Guidance and Natural Instinct. Destruction favors Fire damage with Fire and Brimstone or Emberstorm. These adjustments use English talent names. A manual value overrides its adjusted default. Leveling then adds health and recovery bonuses, with the resulting values shown beside the sliders. **Reset** or `/gw values reset` restores the current defaults.
+
+The December 2026 review used [Blizzard's hotfix log through December 11](https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-11-2026/2403040/1), [class tuning](https://us.forums.blizzard.com/en/wow/t/class-tuning-incoming-%E2%80%93-december-4-7/2438971) and [SixtySim](https://sixtysim.com/data/) stat weights for game build 1.60.1.71346, engine 8527e00147. SixtySim's snapshot includes the December 8–10 hotfixes. The profiles use rounded relative values informed by three-, four- and five-minute Phase 1 boss fights. Tank values balance survival and threat. Enhancement Tank uses a shield and a blend of tank and Enhancement priorities. Feral weapon values and the [Survival](https://www.method.gg/wow-forever/class-guides/survival-hunter/bis-gear-and-stats) melee and ranged split are estimates.
+
+One percent is worth the same by default as the equivalent [rating](https://maxdps.com/forever/stat-caps). For example, 14 crit rating is worth 1% crit. Percentage and rating overrides remain independent. The scores assume hit and expertise still help and do not simulate the character's current caps, weapon speed interactions or exact rotation. Adjust both hit controls if you already have enough hit.
 
 - `/gw` opens settings.
 - `/gw spec <build>` or `/gw spec auto` chooses a build.
