@@ -4,7 +4,7 @@ local T = ns.Theme
 -- One window: the header (brand, search), a sidebar of pages grouped the way
 -- the modules are, a fixed page head (icon, title, the module's switch, its
 -- tabs) and a scrolling list of settings under it.
-local WIDTH, HEIGHT, HEADER, SIDEBAR, FOOTER = 900, 600, 48, 196, 44
+local WIDTH, HEIGHT, HEADER, SIDEBAR, FOOTER = 900, 640, 48, 196, 44
 local HEAD_H, TABS_H = 66, 28
 local CONTENT_X = SIDEBAR + 20
 local CONTENT_W, COL_W, COL_GAP, ROW_H = 640, 317, 6, 30
@@ -12,10 +12,12 @@ local CARD_H, CARD_GAP = 58, 8
 local LABEL_X, CONTROL_INSET, PIN_W = 25, 22, 18
 local LABEL_W = COL_W - LABEL_X - PIN_W - 8
 local SOURCE_W = 70
-local SELECT_W, ACTION_W = 110, 100
-local NAV_H = 26
-ns.layout = { WIDTH = WIDTH, HEIGHT = HEIGHT, CONTENT_W = CONTENT_W, COL_W = COL_W,
-    LABEL_X = LABEL_X, CONTROL_INSET = CONTROL_INSET, ACTION_W = ACTION_W, ROW_H = ROW_H }
+local SELECT_W, ACTION_W = 124, 100
+-- Sidebar rows and the gap after each, and a group's heading.
+local NAV_H, NAV_GAP, NAV_HEADING = 24, 1, 22
+ns.layout = { WIDTH = WIDTH, HEIGHT = HEIGHT, CONTENT_W = CONTENT_W, COL_W = COL_W, SIDEBAR = SIDEBAR,
+    HEADER = HEADER, FOOTER = FOOTER, NAV_H = NAV_H, NAV_GAP = NAV_GAP,
+    LABEL_X = LABEL_X, CONTROL_INSET = CONTROL_INSET, ACTION_W = ACTION_W, SELECT_W = SELECT_W, ROW_H = ROW_H }
 
 local SEARCH_ICON = "Interface\\Icons\\INV_Misc_Spyglass_02"
 local PIN_ATLAS = "PetJournal-FavoritesIcon"
@@ -215,35 +217,18 @@ local function NavItem(parent, page)
     return item
 end
 
+-- The foot (Settings, and above it Mini QoL's own module, the Quick Bar)
+-- stays put. Everything else is a list above it, which scrolls with the wheel
+-- once there are more modules than room, rather than running into the foot.
 function ns:CreateSidebar()
     local panel = self.panel
     self.tabs = {}
-    local y = HEADER + 10
-    local function place(page)
-        local item = NavItem(panel, page)
-        item:SetPoint("TOPLEFT", 8, -y)
-        self.tabs[page.id] = item
-        y = y + NAV_H + 1
-    end
-    place(self:Page("home"))
-    for _, group in ipairs(self.groups) do
-        if group ~= self.footGroup then
-            local header = T:Text(panel, group:upper(), "GameFontDisableSmall", SIDEBAR - 30, T.FAINT)
-            header:SetPoint("TOPLEFT", 19, -(y + 9))
-            y = y + 25
-            for _, module in ipairs(self.modules) do
-                if module.group == group then place(module) end
-            end
-        end
-    end
-    -- The foot, apart from the modules: Settings, and above it Mini QoL's
-    -- own module (the Quick Bar).
     local bottom = FOOTER + 8
     local function stack(page)
         local item = NavItem(panel, page)
         item:SetPoint("BOTTOMLEFT", 8, bottom)
         self.tabs[page.id] = item
-        bottom = bottom + NAV_H + 1
+        bottom = bottom + NAV_H + NAV_GAP
     end
     stack(self:Page("settings"))
     for index = #self.modules, 1, -1 do
@@ -253,6 +238,73 @@ function ns:CreateSidebar()
     local rule = T:Rule(panel)
     rule:SetPoint("BOTTOMLEFT", 12, bottom + 5)
     rule:SetWidth(SIDEBAR - 24)
+
+    local list = CreateFrame("ScrollFrame", nil, panel)
+    self.navList = list
+    list:SetPoint("TOPLEFT", 0, -(HEADER + 1))
+    list:SetPoint("BOTTOMRIGHT", panel, "BOTTOMLEFT", SIDEBAR - 1, bottom + 10)
+    local child = CreateFrame("Frame", nil, list)
+    list:SetScrollChild(child)
+    local y = 9
+    local function place(page)
+        local item = NavItem(child, page)
+        item:SetPoint("TOPLEFT", 8, -y)
+        item.top = y
+        self.tabs[page.id] = item
+        y = y + NAV_H + NAV_GAP
+    end
+    place(self:Page("home"))
+    for _, group in ipairs(self.groups) do
+        if group ~= self.footGroup then
+            local header = T:Text(child, group:upper(), "GameFontDisableSmall", SIDEBAR - 30, T.FAINT)
+            header:SetPoint("TOPLEFT", 19, -(y + 8))
+            y = y + NAV_HEADING
+            for _, module in ipairs(self.modules) do
+                if module.group == group then place(module) end
+            end
+        end
+    end
+    child:SetSize(SIDEBAR - 1, y + 6)
+
+    -- A slim marker on the sidebar's edge shows where the list is scrolled to.
+    local thumb = list:CreateTexture(nil, "OVERLAY")
+    thumb:SetColorTexture(T.GOLD_SOFT[1], T.GOLD_SOFT[2], T.GOLD_SOFT[3], 0.45)
+    thumb:SetWidth(2)
+    list.thumb = thumb
+    function list:Range()
+        return math.max(0, child:GetHeight() - self:GetHeight())
+    end
+    function list:Scroll(offset)
+        local range = self:Range()
+        offset = math.max(0, math.min(range, offset))
+        self:SetVerticalScroll(offset)
+        self.thumb:SetShown(range > 0)
+        if range > 0 then
+            local view = self:GetHeight()
+            local size = math.max(24, view * view / child:GetHeight())
+            self.thumb:SetHeight(size)
+            self.thumb:ClearAllPoints()
+            self.thumb:SetPoint("TOPRIGHT", 0, -(view - size) * offset / range)
+        end
+    end
+    list:EnableMouseWheel(true)
+    list:SetScript("OnMouseWheel", function(frame, delta)
+        frame:Scroll(frame:GetVerticalScroll() - delta * (NAV_H + NAV_GAP) * 2)
+    end)
+    list:SetScript("OnSizeChanged", function(frame) frame:Scroll(frame:GetVerticalScroll()) end)
+    list:Scroll(0)
+end
+
+-- Brings a page's entry into view when the list is scrolled away from it.
+function ns:RevealNav(id)
+    local list, item = self.navList, self.tabs[id]
+    if not (list and item and item.top) then return end
+    local offset, view = list:GetVerticalScroll(), list:GetHeight()
+    if item.top < offset + 4 then
+        list:Scroll(item.top - 8)
+    elseif item.top + NAV_H > offset + view - 4 then
+        list:Scroll(item.top + NAV_H - view + 8)
+    end
 end
 
 function ns:PaintSidebar(page, searching)
@@ -271,6 +323,14 @@ function ns:PaintSidebar(page, searching)
         nav.icon:SetAlpha(dimmed and 0.45 or 1)
         nav.label:SetTextColor(T.Color(selected and T.GOLD or dimmed and T.MUTED or T.TEXT))
     end
+    -- Keeps the scroll marker in step, and the open page's entry in view
+    -- when the page changes (not on every repaint, which would fight the wheel).
+    local list = self.navList
+    if list then
+        list:Scroll(list:GetVerticalScroll())
+        if not searching and self.navShown ~= page.id then self:RevealNav(page.id) end
+    end
+    self.navShown = not searching and page.id or self.navShown
 end
 
 ---------------------------------------------------------------------------
@@ -279,14 +339,17 @@ end
 function ns:CreateHead()
     local panel = self.panel
     local top = HEADER + 14
+    -- The switch shares the title's line, so the description below can run
+    -- the full width of the page instead of wrapping early beside it.
     self.headIcon = T:Icon(panel, 36)
     self.headIcon:SetPoint("TOPLEFT", CONTENT_X, -top)
-    self.headTitle = T:Text(panel, "", "GameFontNormalLarge", 380, T.GOLD)
+    self.headTitle = T:Text(panel, "", "GameFontNormalLarge", WIDTH - CONTENT_X - 48 - 220, T.GOLD)
     self.headTitle:SetPoint("TOPLEFT", CONTENT_X + 48, -top)
     self.headTitle:SetWordWrap(false)
-    self.headText = T:Text(panel, "", "GameFontHighlightSmall", 420, T.MUTED)
-    self.headText:SetPoint("TOPLEFT", CONTENT_X + 48, -(top + 20))
+    self.headText = T:Text(panel, "", "GameFontHighlightSmall", WIDTH - CONTENT_X - 48 - 28, T.MUTED)
+    self.headText:SetPoint("TOPLEFT", CONTENT_X + 48, -(top + 22))
     self.headText:SetMaxLines(2)
+    self.headText:SetSpacing(2)
 
     self.headSwitch = T:Switch(panel, function(button)
         local module = ns:Module(ns.db.page)
@@ -295,7 +358,7 @@ function ns:CreateHead()
         end
         ns:Render()
     end)
-    self.headSwitch:SetPoint("TOPRIGHT", -30, -(top + 2))
+    self.headSwitch:SetPoint("TOPRIGHT", -28, -top)
     T:Tip(self.headSwitch, function()
         local module = ns:Module(ns.db.page)
         return module and ("Switch " .. module.label .. " on or off") or nil
@@ -619,7 +682,8 @@ function ns:FeatureRow(feature, x, y, showSource, searchResult)
         row.label = T:Text(row, "", kind == "info" and "GameFontDisableSmall" or "GameFontHighlight", labelWidth)
         row.label:SetPoint("LEFT", kind == "info" and 2 or LABEL_X, 0)
         row.label:SetJustifyV("MIDDLE")
-        row.label:SetWordWrap(false)
+        row.label:SetWordWrap(kind == "info")
+        if kind == "info" then row.label:SetMaxLines(3); row.label:SetSpacing(2) end
         row.source = T:Text(row, "", "GameFontDisableSmall", SOURCE_W, T.FAINT)
         row.source:SetPoint("RIGHT", -PIN_W - 2, 0)
         row.source:SetJustifyH("RIGHT")
@@ -717,6 +781,8 @@ function ns:FeatureRow(feature, x, y, showSource, searchResult)
 
     if feature.kind == "info" then
         row.label:SetText(available and (self:Read(feature) or feature.label) or feature.label)
+        -- A line of text that runs on takes the room it needs.
+        row:SetHeight(math.max(ROW_H, math.ceil(row.label:GetStringHeight() or 0) + 14))
     else
         row.label:SetText(available and LabelText(feature) or feature.label)
     end
@@ -735,6 +801,7 @@ function ns:FeatureRow(feature, x, y, showSource, searchResult)
         row.control:Apply(value)
         row.value:SetText(available and self:Format(feature, value) or "—")
     end
+    return row:GetHeight()
 end
 
 function ns:Format(feature, value)
@@ -784,8 +851,7 @@ function ns:FeatureBlock(list, y, showSource, searchResults)
     end
     y = y + math.ceil(#narrow / 2) * ROW_H
     for _, feature in ipairs(wide) do
-        self:FeatureRow(feature, 0, y, showSource, searchResults)
-        y = y + ROW_H
+        y = y + (self:FeatureRow(feature, 0, y, showSource, searchResults) or ROW_H)
     end
     return y
 end
@@ -821,11 +887,11 @@ function ns:ModuleCard(module, x, y)
         card.icon = T:Icon(card, 32, module.icon)
         card.icon:SetPoint("LEFT", 12, 0)
         card.label = T:Text(card, module.label, "GameFontNormal", COL_W - 120, T.GOLD)
-        card.label:SetPoint("TOPLEFT", 54, -12)
         card.label:SetWordWrap(false)
-        card.detail = T:Text(card, "", "GameFontDisableSmall", COL_W - 116, T.MUTED)
-        card.detail:SetPoint("TOPLEFT", 54, -31)
-        card.detail:SetWordWrap(false)
+        -- Up to two lines, so a summary reads in full instead of trailing off.
+        card.detail = T:Text(card, "", "GameFontDisableSmall", COL_W - 112, T.MUTED)
+        card.detail:SetMaxLines(2)
+        card.detail:SetSpacing(1)
         card.switch = T:Switch(card, function(button)
             if not ns:SetModule(module, button:GetChecked()) then
                 button:SetChecked(ns:ModuleWanted(module))
@@ -861,6 +927,13 @@ function ns:ModuleCard(module, x, y)
         card.detail:SetText(label)
         card.detail:SetTextColor(T.Color(color))
     end
+    -- The name and summary sit together in the middle of the card.
+    local block = 14 + 4 + math.min(21, math.max(10, card.detail:GetStringHeight() or 10))
+    local top = math.floor((CARD_H - block) / 2 + 0.5)
+    card.label:ClearAllPoints()
+    card.label:SetPoint("TOPLEFT", 54, -top)
+    card.detail:ClearAllPoints()
+    card.detail:SetPoint("TOPLEFT", 54, -(top + 18))
     card.switch:SetEnabled(ns:ModuleAvailable(module))
     card.switch:SetChecked(ns:ModuleWanted(module))
 end

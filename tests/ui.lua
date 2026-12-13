@@ -129,6 +129,20 @@ assert(loadfile(root .. "/MovementSpeed.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/QuickBar.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Panel.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Minimap.lua"))("MiniQoL", ns)
+-- The Auction House page's own rows, over a stand-in for the auction module.
+local auctionMarks, auctionPricing, heldKeys = { a = true, b = true }, { tooltip = true }, {}
+local Auctions = { UI = {} }
+ns.Auctions = Auctions
+function Auctions:Pricing() return auctionPricing end
+function Auctions:SettingsChanged() end
+function Auctions:PriceDB() return { a = {}, b = {}, c = {} } end
+function Auctions:LastScan() return nil end
+function Auctions:AuctionMarks() return auctionMarks end
+function Auctions:AuctionMarkClick(button) return button == "RightButton" and IsAltKeyDown() end
+function IsAltKeyDown() return heldKeys.alt == true end
+function IsControlKeyDown() return heldKeys.ctrl == true end
+function IsShiftKeyDown() return heldKeys.shift == true end
+assert(loadfile(root .. "/Auctions/Settings.lua"))("MiniQoL", ns)
 ns:CreateMinimapButton()
 assert(ns.minimapButton:IsShown(), "minimap button visible by default")
 ns:Toggle()
@@ -447,8 +461,26 @@ local function featureById(id)
 end
 local function setTo(id, value) assert(ns:Write(featureById("quickbar." .. id), value), id) end
 local bar = ns.QuickBar
-assert(ns.tabs.quickbar.point[1] == "BOTTOMLEFT" and ns.tabs.quickbar.point[3] == ns.tabs.settings.point[3] + 27,
+assert(ns.tabs.quickbar.point[1] == "BOTTOMLEFT" and ns.tabs.quickbar.point[3] == ns.tabs.settings.point[3] + L.NAV_H + L.NAV_GAP,
     "the Quick Bar sits at the sidebar's foot, just above Settings")
+-- The module list scrolls on its own above the foot, so however many modules
+-- there are, none of them runs into Quick Bar and Settings.
+local navList = ns.navList
+assert(ns.tabs.quickbar.parent == ns.panel and ns.tabs.settings.parent == ns.panel
+    and ns.tabs.maps.parent ~= ns.panel and ns.tabs.maps.parent == ns.tabs.home.parent,
+    "the foot stays put while the modules share a list")
+navList:SetHeight(200)
+navList:Scroll(0)
+navList.scripts.OnMouseWheel(navList, -1)
+assert(navList:GetVerticalScroll() > 0 and navList.thumb:IsShown(), "a list taller than its room scrolls with the wheel")
+navList:Scroll(0)
+ns:ShowPage("altmail")
+assert(navList:GetVerticalScroll() > 0, "opening a page brings its entry into view")
+navList:Scroll(10000)
+assert(navList:GetVerticalScroll() == navList:Range(), "and the list stops at its end")
+navList:SetHeight(2000)
+navList:Scroll(0)
+assert(not navList.thumb:IsShown(), "a list with room to spare shows no scroll marker")
 ns:ShowPage("home")
 assert(ns.rows["section.group.Mini QoL"].label:GetText() == "MINI QOL" and ns.rows["card.quickbar"]:IsShown(),
     "and has its card on the Overview")
@@ -605,6 +637,42 @@ do
         "Reset restores the default position")
     assert(ns:SetModule(module, false) and not tick, "the module can be switched off live")
     GetUnitSpeed, issecretvalue, C_Timer = nil, nil, nil
+end
+
+-- Marking for auction sits on the Auction House page the way marking for sale
+-- sits on the Vendor page: a modifier, a count and a way to clear it.
+do
+    local function auctionRow(id) return ns.rows["feature.auctions." .. id] end
+    local function listed(id) return auctionRow(id) ~= nil and auctionRow(id):IsShown() end
+    ns:ShowPage("auctions")
+    assert(auctionRow("markModifier"):IsShown() and auctionRow("markModifier").control:GetText() == "Alt",
+        "auction marking starts on Alt")
+    assert(auctionRow("markHowTo"):IsShown() and auctionRow("markHowTo").label:GetText():find("^Alt %+ right%-click"),
+        "the page says how to mark")
+    assert(auctionRow("clearMarks").label:GetText() == "2 items marked for auction" and auctionRow("clearMarks").control.enabled,
+        "the page counts the marks")
+    assert(not listed("markClash"), "no warning while the keys differ from vendor marking")
+    heldKeys.alt = true
+    assert(Auctions:AuctionMarkClick("RightButton") and not Auctions:AuctionMarkClick("LeftButton"), "Alt + right-click marks")
+    heldKeys.ctrl = true
+    assert(not Auctions:AuctionMarkClick("RightButton"), "Ctrl-Alt is not Alt")
+    assert(ns:Write(featureById("auctions.markModifier"), "CTRL-ALT"))
+    assert(Auctions:AuctionMarkClick("RightButton"), "the chosen keys mark instead")
+    heldKeys.ctrl = false
+    assert(not Auctions:AuctionMarkClick("RightButton"), "and Alt alone no longer does")
+    LOADED.Peddler, ModifierKey = true, "CTRL"
+    ns:Render()
+    assert(listed("markClash") and auctionRow("markHowTo").label:GetText():find("^Ctrl%-Alt"),
+        "keys that include vendor marking's are called out")
+    assert(ns:Write(featureById("auctions.markModifier"), "ALT"))
+    assert(not listed("markClash"), "and the warning clears once they differ")
+    LOADED.Peddler, ModifierKey, heldKeys.alt = nil, nil, false
+    assert(ns:Run(featureById("auctions.clearMarks")) and next(auctionMarks) == nil, "Clear forgets every auction mark")
+    ns:Render()
+    assert(auctionRow("clearMarks").label:GetText() == "Items marked for auction"
+        and not auctionRow("clearMarks").control.enabled, "and the button rests until something is marked")
+    assert(ns:Write(featureById("auctions.tooltip"), false) and auctionPricing.tooltip == false,
+        "the tooltip prices switch from the page")
 end
 
 -- A summary row spans the page with its label worked out at repaint, and
