@@ -15,9 +15,8 @@
 -- camps below; its nearest finisher for the turn-in), else the game's quest
 -- markers on the player's continent.
 --
--- Hooks are post-hooks on unprotected frames (HookScript on frames that already
--- take the mouse, hooksecurefunc on the tracker and the log's update), so the
--- game's own clicks are left exactly as they were.
+-- The objective tracker is observed from the global mouse events. Its update
+-- and edit-mode callbacks can enter Blizzard's secret-aura code.
 local _, ns = ...
 
 local QuestWaypoints = ns:NewModule("QuestWaypoints")
@@ -595,21 +594,22 @@ function QuestWaypoints.QuestOf(frame)
 	end
 end
 
-local function OnMouseUp(frame, button)
-	if button == "MiddleButton" then
-		local id = QuestWaypoints.QuestOf(frame)
-		if id and IsShiftKeyDown and IsShiftKeyDown() and not IsControlKeyDown() and not IsAltKeyDown() then
-			ns.TargetFinder:ImportQuest(id)
-		else
-			QuestWaypoints:Click(id)
-		end
+local function QuestClick(id)
+	if id and IsShiftKeyDown and IsShiftKeyDown() and not IsControlKeyDown() and not IsAltKeyDown() then
+		ns.TargetFinder:ImportQuest(id)
+	else
+		QuestWaypoints:Click(id)
 	end
 end
 
--- Only frames that already take clicks: a mouse script on any other frame could
--- start catching clicks meant for what lies under it.
+local function OnMouseUp(frame, button)
+	if button == "MiddleButton" then QuestClick(QuestWaypoints.QuestOf(frame)) end
+end
+
+-- Keep click handling on the existing hit targets, and leave protected quest
+-- item buttons to Blizzard.
 local function Clickable(frame)
-	if type(frame) ~= "table" or not frame.HookScript then return false end
+	if type(frame) ~= "table" then return false end
 	if frame.IsForbidden and frame:IsForbidden() then return false end
 	if frame.IsProtected and frame:IsProtected() then return false end
 	local enabled = frame.IsMouseClickEnabled or frame.IsMouseEnabled
@@ -617,19 +617,9 @@ local function Clickable(frame)
 end
 
 local function Hook(frame)
-	if hooked[frame] or not Clickable(frame) then return end
+	if hooked[frame] or not Clickable(frame) or not frame.HookScript then return end
 	hooked[frame] = true
 	frame:HookScript("OnMouseUp", OnMouseUp)
-end
-
-local function HookTree(frame, depth)
-	if type(frame) ~= "table" or depth > 3 or (frame.IsProtected and frame:IsProtected()) then return end
-	Hook(frame)
-	if frame.GetChildren then
-		for _, child in ipairs({ frame:GetChildren() }) do
-			HookTree(child, depth + 1)
-		end
-	end
 end
 
 -- The quest log's rows, after it lays them out.
@@ -646,14 +636,19 @@ local function OnLogUpdate()
 	end
 end
 
--- An objective tracker block, after it shows a quest: its title, lines and quest icon.
-local function OnTrackerUpdate(module, quest)
-	local id = type(quest) == "table" and quest.GetID and quest:GetID()
-	if not ValidID(id) or type(module.GetExistingBlock) ~= "function" then return end
-	local block = module:GetExistingBlock(id)
-	if type(block) == "table" then
-		HookTree(block, 0)
-		Hook(block.poiButton)
+local function FocusedTrackerQuest()
+	local frame = (GetMouseFoci() or {})[1]
+	local target
+	for _ = 1, 10 do
+		if type(frame) ~= "table" or (frame.IsForbidden and frame:IsForbidden())
+			or (frame.IsProtected and frame:IsProtected()) then return end
+		if not target and Clickable(frame) then target = frame end
+		local module = frame.parentModule
+		if target and module ~= nil and (module == QuestObjectiveTracker or module == CampaignQuestObjectiveTracker)
+			and ValidID(frame.id) then
+			return target, frame.id
+		end
+		frame = frame.GetParent and frame:GetParent()
 	end
 end
 
@@ -671,33 +666,11 @@ function QuestWaypoints:HookQuestie()
 	return index > 1
 end
 
--- Each surface: ready() once the game defines what install() hooks.
-local SURFACES = {
-	{
-		ready = function() return type(QuestLogQuests_Update) == "function" end,
-		install = function() hooksecurefunc("QuestLogQuests_Update", OnLogUpdate) end,
-	},
-	{
-		ready = function()
-			return type(QuestObjectiveTracker) == "table" and type(QuestObjectiveTracker.UpdateSingle) == "function"
-		end,
-		install = function() hooksecurefunc(QuestObjectiveTracker, "UpdateSingle", OnTrackerUpdate) end,
-	},
-	{
-		ready = function()
-			return type(CampaignQuestObjectiveTracker) == "table"
-				and type(CampaignQuestObjectiveTracker.UpdateSingle) == "function"
-		end,
-		install = function() hooksecurefunc(CampaignQuestObjectiveTracker, "UpdateSingle", OnTrackerUpdate) end,
-	},
-}
-
-local function InstallSurfaces()
-	for _, surface in ipairs(SURFACES) do
-		if not surface.done and surface.ready() then
-			surface.done = true
-			surface.install()
-		end
+local logHooked
+local function InstallLogHook()
+	if not logHooked and type(QuestLogQuests_Update) == "function" then
+		hooksecurefunc("QuestLogQuests_Update", OnLogUpdate)
+		logHooked = true
 	end
 end
 
@@ -714,8 +687,19 @@ function QuestWaypoints:OnLogin()
 			self:Stop(true)
 		end
 	end
-	InstallSurfaces()
-	ns:RegisterEvent("ADDON_LOADED", InstallSurfaces)
+	InstallLogHook()
+	ns:RegisterEvent("ADDON_LOADED", InstallLogHook)
+	local pressed, pressedQuest
+	ns:RegisterEvent("GLOBAL_MOUSE_DOWN", function(_, button)
+		if button == "MiddleButton" then pressed, pressedQuest = FocusedTrackerQuest() end
+	end)
+	ns:RegisterEvent("GLOBAL_MOUSE_UP", function(_, button)
+		if button ~= "MiddleButton" or not pressed then return end
+		local target, id = FocusedTrackerQuest()
+		local sameQuest = target == pressed and id == pressedQuest
+		pressed, pressedQuest = nil, nil
+		if sameQuest then QuestClick(id) end
+	end)
 	local questieHooked = false
 	if type(Questie) == "table" and type(Questie.API) == "table" and type(Questie.API.RegisterOnReady) == "function" then
 		pcall(Questie.API.RegisterOnReady, function() questieHooked = self:HookQuestie() end)

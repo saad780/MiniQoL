@@ -150,10 +150,12 @@ function Mini:SyncTracking()
 	-- Writing minimap tracking runs Blizzard's own layout path with our taint
 	-- still on the stack. While Edit Mode is open that path walks every UI
 	-- system, and a system that reads auras is then refused. Stay out of it
-	-- until the player is done rearranging, and out of combat too; the dirty
-	-- flag brings us straight back.
+	-- until the player is done rearranging and the aura data is readable.
+	-- The dirty flag lets the next update retry.
 	local editMode = EditModeManagerFrame
-	if InCombatLockdown() or (editMode and editMode.IsShown and editMode:IsShown()) then
+	if InCombatLockdown() or (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret())
+		or (editMode and ((editMode.IsShown and editMode:IsShown())
+			or (editMode.IsEditModeActive and editMode:IsEditModeActive()))) then
 		self.trackingDirty = true
 		return
 	end

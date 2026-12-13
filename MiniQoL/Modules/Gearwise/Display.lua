@@ -11,7 +11,8 @@ local labels = { str = "Strength", agi = "Agility", sta = "Stamina", int = "Inte
 	armor = "Armor", bonusArmor = "Bonus armor", health = "Health", mana = "Mana", mp5 = "Mana / 5 sec",
 	hp5 = "Health / 5 sec", dps = "Weapon DPS", crit = "Crit", hit = "Hit", dodge = "Dodge", parry = "Parry",
 	block = "Block", defense = "Defense", blockValue = "Block value", critRating = "Crit rating",
-	hitRating = "Hit rating", hasteRating = "Haste rating", expertiseRating = "Expertise", dodgeRating = "Dodge rating",
+	hitRating = "Hit rating", hasteRating = "Haste rating", expertiseRating = "Expertise rating", dodgeRating = "Dodge rating",
+	armorPenRating = "Armor penetration",
 	parryRating = "Parry rating", blockRating = "Block rating", fire = "Fire damage", frost = "Frost damage",
 	shadow = "Shadow damage", nature = "Nature damage", arcane = "Arcane damage", holy = "Holy damage",
 	holyResist = "Holy resistance", fireResist = "Fire resistance", natureResist = "Nature resistance",
@@ -28,7 +29,6 @@ function Display:Changes(result, limit, perLine)
 			if key == "dps" then
 				weight = result.item and result.slot and ns.Compare:DamageWeight(result.item, result.slot, ns.profile) or 0
 			end
-			if key == ns.profile.school then weight = ns.profile.weights.sp or 0 end
 			rows[#rows + 1] = { key = key, value = value, importance = math.abs(value * weight) }
 		end
 	end

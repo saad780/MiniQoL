@@ -163,4 +163,12 @@ r:Click("return","complete"); advance(1)
 assert(#r:GetView().stops==0 and not pin, "completing the last stop clears the route arrow")
 event("QUEST_TURNED_IN",1); advance(2)
 assert(not ns.db.questRoutes["Birch@12345"].completed["return"], "finished quests release completion marks")
+local note=t("note","pickup",3,x)
+note.bagItem,note.optional,note.label=123,true,"Right-click the note in your bags"
+function ns.QuestRouteData:Collect()
+    return {tasks={note,t("receipt","turnin",3,200,{"note"})},activeIDs={},towns={},slots=2,why={}}
+end
+event("BAG_UPDATE_DELAYED"); advance(2)
+r:Click("note","follow")
+assert(r:GetView().byKey.note and not pin and chat[#chat]:find("Right%-click the note"),"inventory steps have no world arrow")
 print("Zone quest route: arrival handoff, quest changes, movement, walking feedback, manual completion, safe arrow and cleanup passed")

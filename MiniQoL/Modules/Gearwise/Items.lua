@@ -30,6 +30,8 @@ local aliases = {
 	ITEM_MOD_HIT_RANGED_RATING_SHORT = "hitRating", ITEM_MOD_HIT_SPELL_RATING_SHORT = "hitRating",
 	ITEM_MOD_SPELL_HIT_RATING_SHORT = "hitRating", ITEM_MOD_SPELL_HASTE_RATING_SHORT = "hasteRating",
 	ITEM_MOD_HASTE_RATING_SHORT = "hasteRating", ITEM_MOD_HASTE_SPELL_RATING_SHORT = "hasteRating",
+	ITEM_MOD_HASTE_MELEE_RATING_SHORT = "hasteRating", ITEM_MOD_HASTE_RANGED_RATING_SHORT = "hasteRating",
+	ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT = "armorPenRating",
 	ITEM_MOD_EXPERTISE_RATING_SHORT = "expertiseRating", ITEM_MOD_DODGE_RATING_SHORT = "dodgeRating",
 	ITEM_MOD_PARRY_RATING_SHORT = "parryRating", ITEM_MOD_BLOCK_RATING_SHORT = "blockRating",
 }
@@ -39,6 +41,7 @@ end
 
 local names = { strength = "str", agility = "agi", stamina = "sta", intellect = "int", spirit = "spi",
 	["attack power"] = "ap", ["ranged attack power"] = "rap", ["spell power"] = "sp",
+	["spell power from weapon damage"] = "sp", ["armor penetration"] = "armorPenRating",
 	["spell damage"] = "sp", ["spell damage and healing"] = "sp", healing = "heal",
 	["healing spells"] = "heal", armor = "armor", health = "health", mana = "mana", block = "blockValue" }
 for _, school in ipairs({ "fire", "frost", "shadow", "nature", "arcane", "holy" }) do
@@ -57,6 +60,22 @@ end
 
 local function Add(stats, key, value)
 	if key and ns.Number(value) then stats[key] = (stats[key] or 0) + value end
+end
+
+local percentages = { crit = "crit", ["critical strike"] = "crit", ["critical strike chance"] = "crit",
+	hit = "hit", ["hit chance"] = "hit", dodge = "dodge", parry = "parry", block = "block",
+	haste = "hasteRating", expertise = "expertiseRating" }
+
+-- Short percentage lines and their equip/set equivalents. Only haste and
+-- expertise have no separate percent control in the stat panel.
+function Items:PercentBonus(text)
+	local value, label = text:match("^%+?([%d%.]+)%%%s+(.+)$")
+	if not value then label, value = text:match("^increases your (.-) by ([%d%.]+)%%$") end
+	if not value then label, value = text:match("^improves your (.-) by ([%d%.]+)%%$") end
+	local key = percentages[label]
+	if not key or not tonumber(value) then return end
+	local scale = (key == "hasteRating" or key == "expertiseRating") and 10 or 1
+	return key, tonumber(value) * scale
 end
 
 local function ParseLine(text, out, item)
@@ -91,6 +110,10 @@ local function ParseLine(text, out, item)
 	end
 	local all = tonumber(line:match("^%+(%d+) all stats$"))
 	if all then for _, key in ipairs({ "str", "agi", "sta", "int", "spi" }) do Add(out, key, all) end; return end
+	local stat, bonus = Items:PercentBonus(plain or line)
+	if stat then Add(out, stat, bonus); return end
+	-- A conversion printed beside a rating is a description of the same stat.
+	if line:find("rating", 1, true) then line = line:gsub("%s*%([^()]*%%[^()]*%)", "") end
 	local value = tonumber(line:match("([%d%.]+)%%")) or tonumber(line:match("by up to ([%d%.]+)"))
 		or tonumber(line:match("by ([%d%.]+)")) or tonumber(line:match("^%+([%d%.]+)"))
 		or (plain and (tonumber(plain:match("^%+([%d%.]+)")) or tonumber(plain:match("%+([%d%.]+)$"))))
@@ -103,13 +126,16 @@ local function ParseLine(text, out, item)
 		return
 	end
 	local rating = line:find("rating", 1, true) ~= nil and not line:find("%%")
-	if line:find("critical", 1, true) then Add(out, rating and "critRating" or "crit", value)
+	if line:find("critical", 1, true) or line:find("crit rating", 1, true) then Add(out, rating and "critRating" or "crit", value)
+	elseif line:find("%%") and (line:find("expertise", 1, true) or line:find("dodged or parried", 1, true)
+		or line:find("parried or dodged", 1, true)) then Add(out, "expertiseRating", value * 10)
 	elseif line:find("chance to hit", 1, true) or line:find("hit rating", 1, true) then Add(out, rating and "hitRating" or "hit", value)
 	elseif line:find("chance to dodge", 1, true) or line:find("dodge rating", 1, true) then Add(out, rating and "dodgeRating" or "dodge", value)
 	elseif line:find("chance to parry", 1, true) or line:find("parry rating", 1, true) then Add(out, rating and "parryRating" or "parry", value)
 	elseif line:find("block value", 1, true) or line:find("block value of", 1, true) then Add(out, "blockValue", value)
 	elseif line:find("chance to block", 1, true) or line:find("block rating", 1, true) then Add(out, rating and "blockRating" or "block", value)
 	elseif line:find("defense", 1, true) then Add(out, "defense", value)
+	elseif line:find("armor penetration", 1, true) and not line:find("%%") then Add(out, "armorPenRating", value)
 	elseif line:find("haste rating", 1, true) then Add(out, "hasteRating", value)
 	elseif line:find("expertise", 1, true) then Add(out, "expertiseRating", value)
 	elseif line:find("attack power in cat", 1, true) or line:find("feral attack power", 1, true) then Add(out, "feralAP", value)

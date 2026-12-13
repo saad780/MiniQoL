@@ -385,6 +385,7 @@ function A:BrowseRows()
         rows[#rows + 1] = { key = key, id = self:KeyString(key),
             name = info and info.itemName or ("Item #" .. key.itemID), icon = info and info.iconFileID,
             quality = info and info.quality, commodity = info and info.isCommodity,
+            equipment = info and info.isEquipment,
             itemLevel = key.itemLevel and key.itemLevel > 0 and key.itemLevel or nil,
             count = result.totalQuantity, price = result.minPrice, owned = result.containsOwnerItem }
     end

@@ -184,8 +184,15 @@ local function UIFrame(parent, fields)
     end
     return frame
 end
+local clickedFrame
+function GetMouseFoci() return { clickedFrame } end
 local function click(frame, button)
-    if frame.hooks.OnMouseUp then frame.hooks.OnMouseUp(frame, button or "MiddleButton") end
+    button = button or "MiddleButton"
+    clickedFrame = frame
+    event("GLOBAL_MOUSE_DOWN", button)
+    if frame.hooks.OnMouseUp then frame.hooks.OnMouseUp(frame, button) end
+    event("GLOBAL_MOUSE_UP", button)
+    clickedFrame = nil
 end
 
 -- The quest log: a title row per quest.
@@ -207,6 +214,7 @@ QuestObjectiveTracker = {
     GetExistingBlock = function(_, id) return blocks[id] end,
     UpdateSingle = function() end,
 }
+local nativeTrackerUpdate = QuestObjectiveTracker.UpdateSingle
 local block = UIFrame(nil, { parentModule = QuestObjectiveTracker, id = 200 })
 local header = UIFrame(block, { mouse = true })
 local poi = UIFrame(block, { mouse = true })
@@ -298,9 +306,17 @@ equal(arrow(), inn, "the arrow goes back to what is left")
 ---------------------------------------------------------------------------
 -- 3. The objective tracker: the quest icon, the title, never a quest item
 ---------------------------------------------------------------------------
-assert(poi.hooks.OnMouseUp and header.hooks.OnMouseUp, "the block's quest icon and title take the middle-click")
+equal(QuestObjectiveTracker.UpdateSingle, nativeTrackerUpdate, "the tracker's update runs without an addon hook")
+assert(not poi.hooks.OnMouseUp and not header.hooks.OnMouseUp, "Blizzard owns the tracker row scripts")
 equal(item.hooks.OnMouseUp, nil, "its protected quest item button is left alone")
 equal(block.hooks.OnMouseUp, nil, "and nothing that didn't take clicks already")
+click(item)
+click(block)
+clickedFrame = poi
+event("GLOBAL_MOUSE_DOWN", "MiddleButton")
+clickedFrame = header
+event("GLOBAL_MOUSE_UP", "MiddleButton")
+equal(mark(), nil, "protected items, blank space and a release on a different target are ignored")
 click(poi)
 equal(Quests:GetFollowed(), 200, "the quest icon's quest, found through its block")
 near(mark().x, 1300, "its nearest objective, in the next zone")

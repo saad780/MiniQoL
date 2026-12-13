@@ -38,6 +38,7 @@ end
 -- The native marker may represent several objectives. It has no reliable
 -- camp identity, so never share those kills with another quest.
 local function effort(stage, point, quest, ctx, camps)
+    if stage.bagItem then return 5, 0 end
     if stage.kind == "pickup" then return 18, 0 end
     if stage.kind == "turnin" then return 12, 0 end
     if stage.parts then
@@ -179,7 +180,10 @@ local function itinerary(quests, ctx)
             seen[q] = true
             ids[#ids + 1], titles[#titles + 1] = q.id, q.title
         end
-        local yards = ctx.distance(from, point)
+        -- Items can be used wherever the previous stop ended, even when
+        -- another turn-in must first release a log slot.
+        if stage.bagItem then point = from end
+        local yards = stage.bagItem and 0 or ctx.distance(from, point)
         if yards == math.huge then return end
         local seconds, gain = effort(stage, point, q, ctx, camps)
         trip = trip + yards / ctx.speed
@@ -207,6 +211,13 @@ local function itinerary(quests, ctx)
         firstAction = action .. " " .. q.title
         label = firstAction .. " · " .. label
     end
+    if stage.bagItem then
+        firstAction = stage.label
+        label = stage.label .. " · " .. q.title
+    elseif stage.kind == "pickup" and first.object and first.name then
+        firstAction = "Interact with " .. first.name
+        label = firstAction .. " · " .. q.title
+    end
     local gain = Guide.WithRest(base, ctx.rested)
     local scale = ctx.timeScale and ctx.timeScale[loop and "loop" or stage.kind] or 1
     trip, doing = trip * scale, doing * scale
@@ -215,7 +226,7 @@ local function itinerary(quests, ctx)
         xp = reward + gain, questXP = reward, killXP = gain, estimatedXP = estimated or gain > 0,
         trip = trip, work = doing, partial = partial, uncertain = uncertain, stops = stops,
         loop = loop, titles = titles, nextQuest = q.nextQuest, scale = scale, firstAction = firstAction,
-        forecast = future > 0 and future or nil,
+        forecast = future > 0 and future or nil, bagItem = stage.bagItem,
     }
 end
 

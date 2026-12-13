@@ -64,6 +64,9 @@ function ns:SetOption(key, value)
 end
 
 local events = CreateFrame("Frame")
+local talentEvents = { PLAYER_TALENT_UPDATE = true, CHARACTER_POINTS_CHANGED = true, ACTIVE_TALENT_GROUP_CHANGED = true,
+	TRAIT_CONFIG_UPDATED = true, TRAIT_CONFIG_LIST_UPDATED = true, PLAYER_SPECIALIZATION_CHANGED = true,
+	SPELLS_CHANGED = true, PLAYER_ENTERING_WORLD = true, PLAYER_REGEN_ENABLED = true }
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(_, event, ...)
@@ -88,13 +91,13 @@ events:SetScript("OnEvent", function(_, event, ...)
 		ns.Sidegrades:Init()
 		ns.Options:Init()
 		for _, name in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP",
-			"PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED",
-			"PLAYER_SPECIALIZATION_CHANGED", "SPELLS_CHANGED", "SKILL_LINES_CHANGED", "UPDATE_FACTION", "PLAYER_ENTERING_WORLD",
+			"SKILL_LINES_CHANGED", "UPDATE_FACTION",
 			"GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT", "QUEST_DETAIL", "QUEST_COMPLETE", "QUEST_ITEM_UPDATE",
-			"QUEST_LOG_UPDATE", "PLAYER_REGEN_ENABLED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
+			"QUEST_LOG_UPDATE", "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
 			"PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED" }) do
 			pcall(events.RegisterEvent, events, name)
 		end
+		for name in pairs(talentEvents) do pcall(events.RegisterEvent, events, name) end
 	elseif ns.loggedIn then
 		if event == "QUEST_DETAIL" or event == "QUEST_COMPLETE" or event == "QUEST_LOG_UPDATE" or event == "QUEST_ITEM_UPDATE" then
 			ns.Display:Schedule()
@@ -103,6 +106,7 @@ events:SetScript("OnEvent", function(_, event, ...)
 			-- waiting on changes anything here.
 			if ns.Items:Arrived(...) then ns:Stale(true) end
 		else
+			if talentEvents[event] then ns.Profiles.traitsDirty = true end
 			if event == "PLAYER_LEVEL_UP" then
 				local level = ...
 				if ns.Number(level) then ns.level = level end

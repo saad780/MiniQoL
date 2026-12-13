@@ -527,7 +527,8 @@ function A:AskText(owner, title, text, onAccept)
 end
 
 function A:Confirm(owner, text, onAccept)
-    local f = self.confirmDialog
+    self.confirmDialogs = self.confirmDialogs or {}
+    local f = self.confirmDialogs[owner]
     if not f then
         f = UI.Dialog(owner, "", 380, 124)
         f.title:SetFontObject("GameFontHighlight")
@@ -540,7 +541,7 @@ function A:Confirm(owner, text, onAccept)
         f.yes:SetPoint("BOTTOMRIGHT", f, "BOTTOM", -4, 18)
         f.no = UI.Button(f, NO or "No", 110, function() f:Hide() end)
         f.no:SetPoint("BOTTOMLEFT", f, "BOTTOM", 4, 18)
-        self.confirmDialog = f
+        self.confirmDialogs[owner] = f
     end
     f.title:SetText(text)
     f.onAccept = onAccept

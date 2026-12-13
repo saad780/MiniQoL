@@ -171,4 +171,60 @@ scan("QUEST_TURNED_IN",802)
 now=now+3
 scan("QUEST_LOG_UPDATE")
 assert(not record and not guide.following, "a missing follow-up releases its stale waypoint")
+
+-- The Corrupter. Questie marks the quest available and lists the Burning
+-- Blade as item sources even when the character doesn't have the skin.
+local skin, bag = 20310, 0
+local first=quest(1480,1,2,2600)
+first.startedBy,first.name,first.sourceItemId={[3]={skin}},"The Corrupter",skin
+quest(1481,2,3,4500,1480)
+db.QueryItemSingle=get({[skin]={name="Flayed Demon Skin",startQuest=1480,npcDrops={1}},
+    [710]={name="Deed",startQuest=8100,vendors={2}},
+    [711]={name="Map",startQuest=8101,itemDrops={712}},
+    [712]={name="Chest",npcDrops={1}},
+    [713]={name="Sealed Letter",startQuest=8102},
+    [714]={name="Rare journal",startQuest=8103,npcDrops={1}}})
+for id,item in pairs({[8100]=710,[8101]=711,[8102]=713,[8103]=714}) do
+    quest(id,1,2,15000,id==8103 and 804 or nil).startedBy={[3]={item}}
+    offers[id]=id~=8103
+end
+db.GetItem=function() return {Sources={{Type="monster",Id=1}}} end
+C_Item={GetItemCount=function(id,bank) return bank and 1 or id==skin and bag or 0 end}
+Questie.db.char={complete=done}
+offers[1480]=true
+local missing=collect()
+assert(not missing.byQuest[1480] and not missing.rows[1].forecast and missing.rows[1].ids[1]==804,
+    "a random drop cannot win solo or bring its follow-ups into the ranking")
+assert(not missing.byQuest[8100] and not missing.byQuest[8101] and not missing.byQuest[8102])
+local function prepStart(id)
+    local steps,waiting=prep.Route(prep.ZoneRecords(6,noop),prep.Character(),nil,noop)
+    for _,step in ipairs(steps) do if step.id==(id or 1480) and step.kind==1 then return step end end
+    for _,step in ipairs(waiting) do if step.id==id then return step end end
+end
+assert(prepStart().label:find("Chance drop") and prepStart().place.name:find("Flayed Demon Skin"))
+assert(prepStart(8100).label=="Buy Deed" and prepStart(8101).label=="Open Chest for Map")
+assert(prepStart(8102).label:find("Sealed Letter") and not prepStart(8102).place)
+assert(not prep.Unlocks(prep.ZoneRecords(6,noop),prep.Character(),noop)[8103],
+    "a missing drop cannot inflate the score of its prerequisite")
+record={nextUpKey="quest:1480",nextUpIDs={1480},label="Pick up The Corrupter"}
+scan("PLAYER_ENTERING_WORLD")
+now=now+3
+scan("QUEST_LOG_UPDATE")
+assert(not guide.following and not record,"release an outdated pickup restored from an earlier version")
+bag=1
+scan("BAG_UPDATE_DELAYED")
+local held=guide.result.byQuest[1480]
+assert(held.bagItem==skin and held.step:find("Right%-click Flayed Demon Skin in your bags"))
+assert(held.work==17 and math.abs(held.trip-200*1.3/7)<0.001 and held.killXP==0)
+assert(guide.result.rows[1].forecast==1 and guide.result.rows[1].bagItem==skin)
+assert(not prepStart().place and prepStart().label:find("your bags"),"bag state is live in the cached zone plan")
+guide:Follow(held)
+assert(guide.following and not record,"do not place a waypoint at the player or a drop source")
+bag=0
+scan("BAG_UPDATE_DELAYED")
+assert(not guide.result.byQuest[1480])
+active[1480],ready[1480],offers[1480],log={},true,nil,{804,1480}
+scan("QUEST_ACCEPTED",1480)
+assert(record and record.x==300 and record.label:find("Turn in The Corrupter"),"acceptance resumes the real waypoint")
+print("Next Up item starters, bag events, follow-up gating, completion hints and stale pin recovery passed")
 print("Zone and Next Up share prerequisites, eligibility, cached records, live hand-off and conditional route ranking")

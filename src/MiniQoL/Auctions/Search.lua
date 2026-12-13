@@ -3,14 +3,20 @@ local A, AH, UI = ns.Auctions, C_AuctionHouse, ns.Auctions.UI
 local sorts = {
     {"cheap", "Lowest price first", "Price"}, {"expensive", "Highest price first", "Price", true},
     {"name", "Name A-Z", "Name"}, {"level", "Highest level first", "Level", true},
+    {"upgrade", "Highest upgrade %", "Price"},
 }
+
+function A:GearAdvisor()
+    if Gearwise and Gearwise.profile and Gearwise.Compare and Gearwise.Compare.Get then return Gearwise end
+end
 
 -- A search: text, category path, filter flags, level range, price limit, sort,
 -- and for shopping-list terms an optional quantity wanted.
 function A:SearchSpec(value)
     local src = type(value) == "table" and value or {text = value}
     local spec = {text = src.text or "", sort = src.sort or "cheap", flags = {}, path = {},
-        minLevel = src.minLevel, maxLevel = src.maxLevel, maxPrice = src.maxPrice, quantity = src.quantity}
+        minLevel = src.minLevel, maxLevel = src.maxLevel, maxPrice = src.maxPrice, quantity = src.quantity,
+        upgradesOnly = src.upgradesOnly == true or nil}
     for i, id in ipairs(src.path or {}) do spec.path[i] = id end
     for id, on in pairs(src.flags or {}) do if on then spec.flags[id] = true end end
     return spec
@@ -46,7 +52,7 @@ end
 
 function A:FilterCount(s)
     return #sortedFlags(s.flags) + (#s.path > 0 and 1 or 0) + ((s.minLevel or s.maxLevel) and 1 or 0)
-        + (s.sort ~= "cheap" and 1 or 0) + (s.maxPrice and 1 or 0)
+        + (s.sort ~= "cheap" and 1 or 0) + (s.maxPrice and 1 or 0) + (s.upgradesOnly and 1 or 0)
 end
 
 function A:DescribeSearch(s, short)
@@ -56,6 +62,7 @@ function A:DescribeSearch(s, short)
     if #s.path > 0 then parts[#parts + 1] = names and names[#names] or "Unavailable category" end
     if s.minLevel or s.maxLevel then parts[#parts + 1] = ("level %s-%s"):format(s.minLevel or 1, s.maxLevel or "max") end
     if s.maxPrice then parts[#parts + 1] = "up to " .. GetMoneyString(s.maxPrice, true) end
+    if s.upgradesOnly then parts[#parts + 1] = "Gearwise upgrades" end
     if not short then
         for _, id in ipairs(sortedFlags(s.flags)) do
             if id ~= Enum.AuctionHouseFilter.ExactMatch then parts[#parts + 1] = filterName(id) end
@@ -67,6 +74,9 @@ function A:DescribeSearch(s, short)
 end
 
 function A:BrowseQuery(s)
+    if (s.upgradesOnly or s.sort == "upgrade") and not self:GearAdvisor() then
+        return nil, "Gearwise must be active to search by upgrade."
+    end
     if #s.text > 64 then return nil, "The auction house accepts up to 64 bytes of search text." end
     local category, names = categoryNames(s.path)
     if not names then return nil, "This category has changed. Pick a category again." end
@@ -94,7 +104,7 @@ end
 
 function A:Signature(s)
     return table.concat({s.text:lower(), table.concat(s.path, "."), table.concat(sortedFlags(s.flags), "."),
-        s.minLevel or "", s.maxLevel or "", s.sort, s.maxPrice or "", s.quantity or ""}, "\031")
+        s.minLevel or "", s.maxLevel or "", s.sort, s.maxPrice or "", s.quantity or "", s.upgradesOnly and "upgrades" or ""}, "\031")
 end
 
 ---------------------------------------------------------------------------
@@ -177,6 +187,11 @@ local function filtersDialog(view)
     f.sort:SetPoint("TOPLEFT", FIELD, y)
     y = y - 36
 
+    label("Gearwise", y)
+    f.upgrades = UI.Check(f, "Upgrades only", function(_, on) f.draft.upgradesOnly = on or nil end)
+    f.upgrades:SetPoint("TOPLEFT", FIELD - 4, y + 2)
+    y = y - 32
+
     f.checks = {}
     local seen = {}
     local function group(title, ids)
@@ -215,6 +230,8 @@ local function filtersDialog(view)
             self.price.setting = false
         end
         for id, box in pairs(self.checks) do box:SetChecked(self.draft.flags[id] == true) end
+        self.upgrades:SetChecked(self.draft.upgradesOnly == true)
+        self.upgrades:SetEnabled(A:GearAdvisor() ~= nil or self.draft.upgradesOnly == true)
         self.error:SetText("")
     end
     f.reset = UI.Button(f, "Reset", 96, function() f:Load(A:SearchSpec()) end)

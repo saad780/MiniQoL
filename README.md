@@ -76,6 +76,13 @@ The top recommendation starts with the action you can take now. Hover to
 see its stops. Possible follow-ups count toward the estimate only when
 Questie can verify their prerequisites and the local stops are mapped.
 Next Up waits for the actual offer before pointing you to a new pickup.
+For quests started by an item, Next Up and the live zone route wait until
+the item is in your bags. They name the item to right-click. A banked copy
+doesn't count. The arrow resumes after you accept the quest. If a quest
+also starts at an NPC or an object, that option stays available. The Zone
+planner checklist shows where to look for a missing starter, including
+chance drops, containers and vendors when the source is known.
+
 **Follow** sends the first stop to the arrow and updates the route as you
 progress. Completed follows help calibrate times for the current session.
 **Skip** hides a recommendation for 30 minutes. Skipping a route leaves its
@@ -337,6 +344,7 @@ includes these contributions from other projects:
 | Component or contribution | Credit | Terms |
 | --- | --- | --- |
 | [Gearwise](https://github.com/saad780/Gearwise) | saad780 | MIT; original notice retained |
+| [Gearwise stat values](src/Modules/Gearwise/README.md#stat-values) | Informed by [SixtySim](https://sixtysim.com/data/) for WoW Forever build 1.60.1.71346 | Free to use with credit |
 | [Wayfinder](https://github.com/saad780/Wayfinder) and [XP Counter](https://github.com/saad780/XPCounter) | saad780, with the Wayfinder contributions below | GPLv3 in this distribution |
 | [Peddler](https://www.curseforge.com/wow/addons/peddler) | Cartas @ Bloodfang-Classic and upstream contributors; Forever adaptations by saad780 | Upstream public-domain dedication; local adaptations GPLv3 |
 | [Carbonite All-in-One](https://github.com/IrcDirk/Carbonite-All-in-One-Retail-Classic) town-service and transport data | Carbonite contributors, maintained by IrcDirk | GPLv3 |
@@ -375,7 +383,14 @@ for its listings: a commodity shows its price tiers with a quantity box, **Max**
 and the running total; other items list each auction to buy out or bid on. The
 price is checked again on the click, and the game confirms the final total.
 
-On the left, **Lists** holds shopping lists. **Add search** puts the current
+The category browser is on the right. With Gearwise active, choose **Filters**
+and turn on **Upgrades only** to show gear it recommends for your current build
+and equipment. Click **Upgrade %** to sort the loaded results, or choose
+**Highest upgrade %** in the filters. Browse scores use the auction's sample
+item and individual auctions use their own item links.
+
+**Lists & recent**, below the categories, opens your shopping lists and recent searches.
+**Add search** puts the current
 search (with its filters) on the list, **Search list** runs every search on it
 in turn and gathers the results, and right-clicking a search moves, edits or
 removes it. The list menu makes, renames and deletes lists, and copies your

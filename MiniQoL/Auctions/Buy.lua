@@ -6,7 +6,22 @@ local A, AH, UI = ns.Auctions, C_AuctionHouse, ns.Auctions.UI
 local Buy = {}
 A.BuyView = Buy
 
-local LEFT_W, TABS_H, FOOTER_H, HEADER_H = 236, 28, 30, 46
+local CATEGORY_W, SHOPPING_W, FOOTER_H, HEADER_H = 186, 370, 30, 46
+local BROWSE_UPGRADE_COLUMN, LISTING_UPGRADE_COLUMN = 5, 3
+
+local UPGRADE_COLUMN = {
+    title = "Upgrade %", width = 91, align = "RIGHT", sortDown = true,
+    sort = function(row) return row.gear and row.gear.percent end,
+    draw = function(cell, row)
+        local gear = row.gear
+        if not gear then return end
+        if gear.percent then cell.text:SetText(("%+.1f%%"):format(gear.percent))
+        elseif gear.status == "upgrade" then cell.text:SetText(gear.empty and "Empty slot" or "Upgrade")
+        else return end
+        if gear.status == "upgrade" then UI.Color(cell.text, UI.GREEN)
+        elseif gear.status == "downgrade" then UI.Color(cell.text, UI.RED) end
+    end,
+}
 
 local TIME_LEFT = { AUCTION_TIME_LEFT1 or "Short", AUCTION_TIME_LEFT2 or "Medium",
     AUCTION_TIME_LEFT3 or "Long", AUCTION_TIME_LEFT4 or "Very long" }
@@ -91,23 +106,45 @@ function Buy:Build()
     self.search:HookScript("OnTextChanged", function() self:PaintControls() end)
 
     local body = self.body
-    -- Left: shopping lists and recent searches.
-    self.left = UI.Inset(body)
-    self.left:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -TABS_H)
-    self.left:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 0, 0)
-    self.left:SetWidth(LEFT_W)
-    self.leftTabs = UI.TopTabs(body, { "Lists", "Recent" }, function(index) self:ShowLeft(index) end)
+    local categories = UI.Inset(body)
+    categories:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, 0)
+    categories:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+    categories:SetWidth(CATEGORY_W)
+    self.categories = UI.Table(categories, { noHeader = true, rowHeight = 23,
+        columns = { { draw = function(cell, row)
+            local indent = string.rep("   ", math.max(0, #row.path - 1))
+            cell.text:SetText(indent .. (row.branch or "") .. row.name)
+            if row.selected then UI.Color(cell.text, UI.GOLD) end
+        end } },
+        onClick = function(row)
+            self.filters.path = row.path
+            self:Search()
+        end,
+        selected = function(row) return row.selected end })
+    self.categories:SetPoint("TOPLEFT", 5, -5)
+    self.categories:SetPoint("BOTTOMRIGHT", -4, 35)
+    self.shoppingButton = UI.Button(categories, "Lists & recent", CATEGORY_W - 18, function()
+        self:PaintLeft()
+        self.shopping:Show()
+    end)
+    self.shoppingButton:SetPoint("BOTTOM", 0, 7)
+
+    self.shopping = UI.Dialog(self, "Shopping lists and recent searches", SHOPPING_W, 360)
+    self.left = UI.Inset(self.shopping)
+    self.left:SetPoint("TOPLEFT", 12, -68)
+    self.left:SetPoint("BOTTOMRIGHT", -12, 12)
+    self.leftTabs = UI.TopTabs(self.shopping, { "Lists", "Recent" }, function(index) self:ShowLeft(index) end)
     self.leftTabs[1]:SetPoint("BOTTOMLEFT", self.left, "TOPLEFT", 6, -2)
 
     self.listPage = CreateFrame("Frame", nil, self.left)
     self.listPage:SetAllPoints()
-    self.listDropdown = UI.Dropdown(self.listPage, LEFT_W - 20, function(_, root) self:ListMenu(root) end)
+    self.listDropdown = UI.Dropdown(self.listPage, SHOPPING_W - 44, function(_, root) self:ListMenu(root) end)
     self.listDropdown:SetPoint("TOPLEFT", 10, -10)
     if self.listDropdown.SetDefaultText then self.listDropdown:SetDefaultText("No shopping lists") end
     self.terms = UI.Table(self.listPage, { noHeader = true, rowHeight = 22,
         columns = { { draw = function(cell, row) cell.text:SetText(A:DescribeSearch(row.term, true)) end } },
         onClick = function(row, button, frame)
-            if button == "RightButton" then self:TermMenu(frame, row) else self:Search(row.term) end
+            if button == "RightButton" then self:TermMenu(frame, row) else self.shopping:Hide(); self:Search(row.term) end
         end,
         onEnter = function(frame, row)
             GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
@@ -117,8 +154,8 @@ function Buy:Build()
         end })
     self.terms:SetPoint("TOPLEFT", 6, -40)
     self.terms:SetPoint("BOTTOMRIGHT", -4, 38)
-    local half = (LEFT_W - 26) / 2
-    self.searchList = UI.Button(self.listPage, "Search list", half, function() self:SearchList() end)
+    local half = (SHOPPING_W - 50) / 2
+    self.searchList = UI.Button(self.listPage, "Search list", half, function() self.shopping:Hide(); self:SearchList() end)
     self.searchList:SetPoint("BOTTOMLEFT", 9, 9)
     self.addTerm = UI.Button(self.listPage, "Add search", half, function() self:AddCurrent() end)
     self.addTerm:SetPoint("BOTTOMRIGHT", -9, 9)
@@ -128,7 +165,7 @@ function Buy:Build()
     self.recentPage:SetAllPoints()
     self.recent = UI.Table(self.recentPage, { noHeader = true, rowHeight = 22,
         columns = { { draw = function(cell, row) cell.text:SetText(A:DescribeSearch(row.term, true)) end } },
-        onClick = function(row) self:Search(row.term) end,
+        onClick = function(row) self.shopping:Hide(); self:Search(row.term) end,
         empty = "Your searches will be listed here." })
     self.recent:SetPoint("TOPLEFT", 6, -10)
     self.recent:SetPoint("BOTTOMRIGHT", -4, 38)
@@ -138,10 +175,10 @@ function Buy:Build()
     end)
     self.clearRecent:SetPoint("BOTTOM", 0, 9)
 
-    -- Right: results, or one item's listings.
+    -- Results and individual listings share the space beside the categories.
     self.main = CreateFrame("Frame", nil, body)
-    self.main:SetPoint("TOPLEFT", body, "TOPLEFT", LEFT_W + 8, 0)
-    self.main:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
+    self.main:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
+    self.main:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -CATEGORY_W - 8, 0)
 
     self.resultsPage = CreateFrame("Frame", nil, self.main)
     self.resultsPage:SetAllPoints()
@@ -157,6 +194,7 @@ function Buy:Build()
               sort = function(r) return r.count or 0 end, draw = UI.Cells.Number("count") },
             { title = "Lowest price", width = 128, align = "RIGHT",
               sort = function(r) return r.price or math.huge end, draw = UI.Cells.Money("price") },
+            UPGRADE_COLUMN,
         },
         onClick = function(row) self:OpenItem(row) end,
         onEnter = UI.ItemTooltip,
@@ -231,12 +269,13 @@ function Buy:BuildItemPage()
         empty = "Nobody is selling this right now." })
     self.auctions = UI.Table(inset, {
         columns = {
-            { title = "Buyout", width = 128, align = "RIGHT", sort = function(r) return r.price or math.huge end, draw = UI.Cells.Money("price") },
-            { title = "Bid", width = 116, align = "RIGHT", sort = function(r) return r.bid or math.huge end, draw = UI.Cells.Money("bid") },
+            { title = "Buyout", width = 110, align = "RIGHT", sort = function(r) return r.price or math.huge end, draw = UI.Cells.Money("price") },
+            { title = "Bid", width = 100, align = "RIGHT", sort = function(r) return r.bid or math.huge end, draw = UI.Cells.Money("bid") },
+            UPGRADE_COLUMN,
             { title = "iLvl", width = 56, align = "RIGHT", sortDown = true,
               sort = function(r) return r.itemLevel or 0 end, draw = UI.Cells.Number("itemLevel") },
             { title = "Qty", width = 44, align = "RIGHT", draw = UI.Cells.Number("count") },
-            { title = "Time left", width = 78, sort = function(r) return r.timeLeft or 0 end,
+            { title = "Time left", width = 68, sort = function(r) return r.timeLeft or 0 end,
               draw = function(cell, row) cell.text:SetText(row.timeLeft and TIME_LEFT[row.timeLeft + 1] or "") end },
             { title = "Seller", draw = function(cell, row)
                 cell.text:SetText(row.own and "Yours" or row.seller or "")
@@ -281,6 +320,7 @@ function Buy:Opened()
     if self.stale then
         self.stale = false
         self.rowsAll, self.item, self.page, self.listRun, self.current = nil, nil, "results", nil, nil
+        self.listResult = nil
         self.results:SetRows({})
         self.results:SetEmpty("Search for an item, browse with Filters, or pick a shopping list.")
         self:Status("")
@@ -288,12 +328,22 @@ function Buy:Opened()
     self.leftTabs:Select(self.leftTab or 1)
     self:ShowPage(self.page)
     self:PaintLeft()
+    local advisor = A:GearAdvisor()
+    if advisor and advisor ~= self.gearAdvisor and advisor.Invalidate then
+        hooksecurefunc(advisor, "Invalidate", function()
+            if self:IsVisible() then self:QueueGearRefresh() end
+        end)
+        self.gearAdvisor = advisor
+    end
     if self.page == "item" and self.item then self:LoadItem() end
+    self:RefreshGear()
 end
 
 function Buy:Closed()
     self.search:ClearFocus()
     self.listRun = nil
+    self.gearJob = nil
+    self.shopping:Hide()
 end
 
 function Buy:ShowLeft(index)
@@ -303,10 +353,32 @@ function Buy:ShowLeft(index)
 end
 
 function Buy:ShowPage(page)
+    self.gearJob = nil
+    self.gearPending = nil
     self.page = page
     self.resultsPage:SetShown(page ~= "item")
     self.itemPage:SetShown(page == "item")
     self:PaintControls()
+    self:PaintCategories()
+end
+
+function Buy:PaintCategories()
+    local path = self.current and self.current.path or self.filters.path
+    local rows = { { name = "All categories", path = {}, selected = #path == 0 } }
+    local function add(nodes, prefix, depth)
+        for index, node in ipairs(nodes or {}) do
+            if not (node.HasFlag and node:HasFlag("WOW_TOKEN_FLAG")) or C_WowTokenUI.ShouldDisplayInAuctionHouse() then
+                local nextPath = { unpack(prefix) }
+                nextPath[depth] = index
+                local match = path[depth] == index
+                local branch = node.subCategories and #node.subCategories > 0 and (match and "− " or "+ ") or nil
+                rows[#rows + 1] = { name = node.name, path = nextPath, branch = branch, selected = match and #path == depth }
+                if match then add(node.subCategories, nextPath, depth + 1) end
+            end
+        end
+    end
+    add(AuctionCategories, {}, 1)
+    self.categories:SetRows(rows)
 end
 
 function Buy:CurrentList()
@@ -371,6 +443,112 @@ Buy.Paint = Buy.PaintControls
 function Buy:SettingsChanged() self:PaintControls() end
 
 ---------------------------------------------------------------------------
+-- Gearwise scores
+---------------------------------------------------------------------------
+local PENDING_GEAR = { status = "pending" }
+
+local function scoreGear(advisor, row, item)
+    local compare = advisor.Compare
+    local key = item and item.key or row.key
+    if not key or row.commodity or row.equipment == false or (key.battlePetSpeciesID or 0) > 0
+        or (compare.MayFit and not compare:MayFit(key.itemID)) then return end
+    -- A browse result summarizes an item key. Score its sample link, and use
+    -- the real hyperlink when the player opens the individual auctions.
+    local link = row.link
+    if not item and AH.GetItemKeySampleLink then link = AH.GetItemKeySampleLink(key) end
+    if not link and not item and (key.itemSuffix or 0) == 0 and C_Item.GetItemInfo then
+        local _, baseLink = C_Item.GetItemInfo(key.itemID)
+        local level = key.itemLevel or 0
+        if baseLink and (level == 0
+            or C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(baseLink) == level) then link = baseLink end
+    end
+    if not link then
+        if not item and advisor.Items and advisor.Items.Request then advisor.Items:Request(key.itemID) end
+        return PENDING_GEAR
+    end
+    if not item then row.link = link end
+    return compare:Get(link)
+end
+
+function Buy:FilterGearRows(rows, term)
+    local shown, pending = {}, false
+    for _, row in ipairs(rows) do
+        local spec = term or row.term
+        local gear = row.gear
+        if not spec or not spec.upgradesOnly or (gear and gear.status == "upgrade") then
+            shown[#shown + 1] = row
+        elseif gear and gear.status == "pending" then
+            pending = true
+        end
+    end
+    return shown, pending
+end
+
+function Buy:PaintBrowse(rows, scoring)
+    local shown, pending = self:FilterGearRows(rows)
+    self.results:SetRows(shown)
+    self.results:SetEmpty(scoring and "Checking for gear upgrades..." or
+        pending and "Waiting for gear data..." or
+        (#rows > 0 and "No loaded items are Gearwise upgrades."
+        or "Nothing loaded so far passes your filters."))
+    if self.current and not self:Busy() then
+        local what = self.favoritesSearch and "Favorites" or A:DescribeSearch(self.current, true)
+        self:Status(("%s: %d %s%s"):format(what, #shown, #shown == 1 and "item" or "items",
+            self.full and "" or ", more to load"))
+    elseif self.listResult then
+        self:Status(("%s: %d %s found"):format(self.listResult, #shown, #shown == 1 and "item" or "items"))
+    end
+end
+
+function Buy:RefreshGear()
+    local item = self.page == "item" and self.item
+    if item and (item.commodity or not self.live) then return end
+    local rows = item and self.listingsRows or (self.listRun and self.listRun.rows or self.rowsAll)
+    if not rows then return end
+    local advisor = A:GearAdvisor()
+    local job = { pending = {} }
+    self.gearJob = job
+    local paint = item and self.PaintItemRows or self.PaintBrowse
+    local revision = advisor and advisor.revision or 0
+    local index = 1
+    local function batch()
+        if self.gearJob ~= job or not self:IsVisible() then return end
+        local last = math.min(index + 15, #rows)
+        while index <= last do
+            local row = rows[index]
+            if row.gearRevision ~= revision or (row.gear and row.gear.status == "pending") then
+                row.gear = advisor and scoreGear(advisor, row, item) or nil
+                row.gearRevision = revision
+            end
+            if row.gear and row.gear.status == "pending" then job.pending[(item or row).key.itemID] = true end
+            index = index + 1
+        end
+        if index <= #rows then C_Timer.After(0, batch)
+        else
+            self.gearPending = next(job.pending) and job.pending or nil
+            paint(self, rows, false)
+        end
+    end
+    if advisor and #rows > 16 then paint(self, rows, true) end
+    if advisor then batch() else paint(self, rows, false) end
+end
+
+function Buy:QueueGearRefresh()
+    if self.gearRefresh then return end
+    self.gearRefresh = true
+    C_Timer.After(0, function()
+        self.gearRefresh = nil
+        if self:IsVisible() then self:RefreshGear() end
+    end)
+end
+
+function Buy:SetBrowseSort(sort)
+    if sort == "upgrade" then self.results.sortIndex, self.results.sortDown = BROWSE_UPGRADE_COLUMN, true
+    elseif self.upgradeSort then self.results.sortIndex = nil end
+    self.upgradeSort = sort == "upgrade"
+end
+
+---------------------------------------------------------------------------
 -- Searching
 ---------------------------------------------------------------------------
 function Buy:Search(spec, favorites)
@@ -387,6 +565,8 @@ function Buy:Search(spec, favorites)
     if not ok then self:Status(err, UI.RED); return end
     if not favorites then A:AddRecent(spec) end
     self.listRun = nil
+    self.listResult = nil
+    self:SetBrowseSort(spec.sort)
     self.current, self.favoritesSearch, self.rowsAll, self.full = spec, favorites, nil, nil
     self.search:ClearFocus()
     self.results:SetRows({})
@@ -401,12 +581,7 @@ function Buy:GotResults(rows)
         if A:Passes(self.current, row) then row.term = self.current; shown[#shown + 1] = row end
     end
     self.rowsAll, self.full = shown, AH.HasFullBrowseResults()
-    self.results:SetRows(shown)
-    self.results:SetEmpty(#rows == 0 and "Nothing for sale matches this search."
-        or "Nothing loaded so far passes your filters.")
-    local what = self.favoritesSearch and "Favorites" or A:DescribeSearch(self.current, true)
-    self:Status(("%s: %d %s%s"):format(what, #shown, #shown == 1 and "item" or "items",
-        self.full and "" or ", more to load"))
+    self:RefreshGear()
 end
 
 function Buy:LoadMore()
@@ -426,8 +601,12 @@ end
 function Buy:SearchList()
     local list = self:CurrentList()
     if not list or #list.terms == 0 then return end
+    local sort
+    for _, term in ipairs(list.terms) do if term.sort == "upgrade" then sort = "upgrade"; break end end
+    self:SetBrowseSort(sort)
     local run = { list = list, index = 0, rows = {}, seen = {} }
     self.listRun, self.current, self.rowsAll, self.favoritesSearch = run, nil, nil, nil
+    self.listResult = nil
     self.results:SetRows({})
     self.results:SetEmpty("")
     self:ShowPage("results")
@@ -441,8 +620,8 @@ function Buy:NextTerm(run)
     if not term then
         self.listRun = nil
         self.rowsAll, self.full = run.rows, true
-        self.results:SetEmpty("Nothing on this list is for sale right now.")
-        self:Status(("%s: %d %s found"):format(run.list.name, #run.rows, #run.rows == 1 and "item" or "items"))
+        self.listResult = run.list.name
+        self:RefreshGear()
         self:PaintControls()
         return
     end
@@ -450,13 +629,19 @@ function Buy:NextTerm(run)
     local ok = self:BrowseQuery(spec, false, function(rows)
         if self.listRun ~= run then return end
         for _, row in ipairs(rows) do
-            if A:Passes(spec, row) and not run.seen[row.id] then
-                run.seen[row.id] = true
-                row.term = spec
-                run.rows[#run.rows + 1] = row
+            if A:Passes(spec, row) then
+                local id = A:BagKey(row.key)
+                local prior = run.seen[id]
+                if not prior then
+                    run.seen[id] = row
+                    row.term = spec
+                    run.rows[#run.rows + 1] = row
+                elseif prior.term.upgradesOnly and not spec.upgradesOnly then
+                    prior.term = spec
+                end
             end
         end
-        self.results:SetRows(run.rows)
+        self:RefreshGear()
         self:NextTerm(run)
     end, function() if self.listRun == run then self:NextTerm(run) end end)
     if not ok then return self:NextTerm(run) end
@@ -470,6 +655,7 @@ function Buy:StopList()
     self.listRun = nil
     self:CancelQueries()
     self.rowsAll, self.full = run.rows, true
+    self:RefreshGear()
     self:Status(("Stopped after %d of %d searches."):format(math.max(0, run.index - 1), #run.list.terms))
     self:PaintControls()
 end
@@ -486,7 +672,7 @@ function Buy:ListMenu(root)
     end
     if #lists > 0 then root:CreateDivider() end
     root:CreateButton("New list...", function()
-        A:AskText(AuctionHouseFrame, "New shopping list", "", function(name)
+        A:AskText(self.shopping, "New shopping list", "", function(name)
             local list = A:NewList(name)
             if list then ns.db.auctionList = list.name end
             self:PaintLeft()
@@ -494,13 +680,13 @@ function Buy:ListMenu(root)
     end)
     if current then
         root:CreateButton("Rename list...", function()
-            A:AskText(AuctionHouseFrame, "Rename shopping list", current.name, function(name)
+            A:AskText(self.shopping, "Rename shopping list", current.name, function(name)
                 if A:RenameList(current, name) then ns.db.auctionList = current.name end
                 self:PaintLeft()
             end)
         end)
         root:CreateButton("Delete list", function()
-            A:Confirm(AuctionHouseFrame, ("Delete the shopping list \"%s\"?"):format(current.name), function()
+            A:Confirm(self.shopping, ("Delete the shopping list \"%s\"?"):format(current.name), function()
                 A:DeleteList(current)
                 ns.db.auctionList = nil
                 self:PaintLeft()
@@ -521,12 +707,13 @@ function Buy:TermMenu(frame, row)
     local list = self:CurrentList()
     ns.ContextMenu(frame, function(_, root)
         root:CreateTitle(A:DescribeSearch(row.term, true))
-        root:CreateButton("Search", function() self:Search(row.term) end)
+        root:CreateButton("Search", function() self.shopping:Hide(); self:Search(row.term) end)
         root:CreateButton("Put in the search bar", function()
             self.search:SetText(row.term.text)
             self.filters = A:SearchSpec(row.term)
             self.filters.text = ""
             self:PaintControls()
+            self.shopping:Hide()
         end)
         if row.index > 1 then root:CreateButton("Move up", function() A:MoveTerm(list, row.index, -1); self:PaintLeft() end) end
         if list and row.index < #list.terms then
@@ -558,6 +745,12 @@ function Buy:OpenItem(row)
     UI.Color(self.itemName, UI.QualityColor(row.quality))
     self.qty:SetText(tostring(row.term and row.term.quantity or 1))
     self.tiers:SetRows({})
+    if row.term and row.term.sort == "upgrade" then
+        self.auctions.sortIndex, self.auctions.sortDown = LISTING_UPGRADE_COLUMN, true
+    elseif self.itemUpgradeSort then
+        self.auctions.sortIndex = nil
+    end
+    self.itemUpgradeSort = row.term and row.term.sort == "upgrade"
     self.auctions:SetRows({})
     self:ShowPage("item")
     self:LoadItem()
@@ -567,6 +760,7 @@ function Buy:CloseItem()
     self:CancelQueries()
     self.item, self.choice = nil, nil
     self:ShowPage("results")
+    self:RefreshGear()
 end
 
 function Buy:ItemNote(text, colour)
@@ -584,7 +778,23 @@ function Buy:LoadItem()
         if self.item == item then self:GotListings(rows, full) end
     end, function(text)
         if self.item == item then self:ItemNote(text, UI.RED) end
-    end, not item.commodity and self.current or nil)
+    end, not item.commodity and item.term or nil)
+end
+
+function Buy:PaintItemRows(rows, scoring)
+    local shown, pending = self:FilterGearRows(rows, self.item.term)
+    if self.choice then
+        local found
+        for _, row in ipairs(shown) do if row == self.choice then found = true; break end end
+        if not found then self.choice = nil end
+    end
+    self.auctions:SetRows(shown)
+    self.auctions:SetEmpty(scoring and "Checking for gear upgrades..." or pending and "Waiting for gear data..."
+        or (#rows > 0 and "No loaded auctions are Gearwise upgrades." or "Nobody is selling this right now."))
+    local text = ("%d %s"):format(#shown, #shown == 1 and "auction" or "auctions")
+    if not self.listingsFull then text = text .. ", more listed" end
+    self:ItemNote(text)
+    self:PaintBuy()
 end
 
 function Buy:GotListings(rows, full)
@@ -597,14 +807,10 @@ function Buy:GotListings(rows, full)
     end
     self.tiers:SetShown(item.commodity == true)
     self.auctions:SetShown(item.commodity ~= true)
-    if item.commodity then self.tiers:SetRows(rows) else self.auctions:SetRows(rows) end
-    local text
-    if item.commodity then
-        local n = A:Available(rows)
-        text = ("%s for sale"):format(BreakUpLargeNumbers and BreakUpLargeNumbers(n) or n)
-    else
-        text = ("%d %s"):format(#rows, #rows == 1 and "auction" or "auctions")
-    end
+    if not item.commodity then self:RefreshGear(); return end
+    self.tiers:SetRows(rows)
+    local n = A:Available(rows)
+    local text = ("%s for sale"):format(BreakUpLargeNumbers and BreakUpLargeNumbers(n) or n)
     if not full then text = text .. ", more listed" end
     self:ItemNote(text)
     self:PaintBuy()
@@ -694,22 +900,28 @@ function Buy:BuyNow(bid)
     end
 end
 
-function Buy:OnEvent(event, arg)
+function Buy:OnEvent(event, arg, success)
     if event == "AUCTION_HOUSE_PURCHASE_COMPLETED" and self.item then
         self.choice = nil
         self:LoadItem()
-    elseif event == "ITEM_KEY_ITEM_INFO_RECEIVED" and self.rowsAll then
+    elseif event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
         local changed = false
-        for _, row in ipairs(self.rowsAll) do
-            if row.key.itemID == arg then
+        local id = type(arg) == "table" and arg.itemID or arg
+        for _, row in ipairs(self.rowsAll or (self.listRun and self.listRun.rows) or {}) do
+            if row.key.itemID == id then
                 local info = AH.GetItemKeyInfo(row.key)
                 if info then
                     row.name, row.icon, row.quality, row.commodity = info.itemName, info.iconFileID, info.quality, info.isCommodity
+                    row.equipment = info.isEquipment
+                    row.gearRevision = nil
                     changed = true
                 end
             end
         end
         if changed then self.results:Repaint() end
+        if A:GearAdvisor() and (changed or self.item and self.item.key.itemID == id) then self:QueueGearRefresh() end
+    elseif (event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT") and success ~= false and A:GearAdvisor() then
+        if self.gearPending and self.gearPending[arg] then self:QueueGearRefresh() end
     elseif event == "PLAYER_MONEY" or event == "AUCTION_HOUSE_FAVORITES_UPDATED"
         or event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
         self:PaintControls()

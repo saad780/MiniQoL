@@ -376,4 +376,28 @@ Settle()
 Offered(160, "a separate variant is offered as new loot")
 assert(U.current.link == BAG[2], "the newly looted variant is the one offered")
 
+-- Talent selection updates on a committed configuration change without a
+-- reload. Bag noise while shopping must not fetch the tree all over again.
+local group, reads = 1, 0
+C_ClassTalents = { GetActiveConfigID = function() return 1 end }
+C_Traits = {
+    GetConfigInfo = function() return { treeIDs = { 1111 } } end,
+    GetGroupDisplayInfoByTreeID = function() return { {groupID=1}, {groupID=2}, {groupID=3} } end,
+    GetGroupCurrencyInfo = function()
+        reads = reads + 1
+        return { { traitNodeGroupID = group, currencyInfos = { { spent = 10 } } } }
+    end,
+}
+Fire("TRAIT_CONFIG_LIST_UPDATED")
+Settle()
+assert(ns.profile.key == "assassination" and reads == 1)
+Fire("BAG_UPDATE_DELAYED")
+Settle()
+assert(reads == 1)
+group = 3
+Fire("TRAIT_CONFIG_UPDATED", 1)
+Fire("PLAYER_TALENT_UPDATE")
+Settle()
+assert(ns.profile.key == "subtlety" and reads == 2)
+
 print("Gear events: wearable gear, queue order, event coalescing, and remembered upgrade dismissals passed")

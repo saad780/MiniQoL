@@ -106,7 +106,8 @@ opts.requirements={[90]={12}}
 r,rows=collect()
 assert(rows["90:o1:106"].remaining==12 and not rows["90:o1:106"].unknownCount)
 opts.requirements=nil
-assert(rows["99:start:106"].candidates[1].name=="Fallen branch")
+assert(not rows["99:start:106"],"an object dropping an item isn't a direct quest starter")
+assert(rows["90:start:106"].candidates[1].name=="Fallen branch","a direct world object remains a pickup")
 assert(rows["91:start:106"] and not rows["91:o1:106"] and not rows["91:end:106"])
 assert(rows["94:start:106"] and not rows["94:end:106"])
 assert(not rows["92:start:106"] and not rows["93:start:106"] and not rows["95:start:106"] and not rows["96:start:106"])
@@ -156,4 +157,50 @@ assert(rows["103:start:106"].candidates[1].x==600)
 opts.avoidTowns=false
 r,rows=collect()
 assert(rows["104:o1:106"], "turning avoidance off restores optional guarded work")
+
+-- Never flatten item sources into physical pickups. Includes a quest with
+-- several starter items, two mixed starts, and a missing or banked item.
+local bags={}
+C_Item={GetItemCount=function(id,bank,uses,reagent,account)
+    if bank or uses or reagent or account then return 99 end
+    return bags[id] or 0
+end}
+local items={[10]={name="Torn note",startQuest=105},[11]={name="Folded note",startQuest=105},
+    [12]={name="Contract",startQuest=106,requiredLevel=35},[13]={name="Other",startQuest=999}}
+db.QueryItemSingle=get(items)
+local note=quest(105,"A lost message",{{Type="item",Id=11}},true)
+note.startedBy={[3]={10,11}}
+quest(106,"License",{},true).startedBy={[3]={12}}
+quest(107,"Alternate",{},true).startedBy={{1},nil,{10}}
+quest(108,"Direct interaction",{},true).startedBy={nil,{5},{10}}
+quest(109,"Bad reverse link",{},true).startedBy={[3]={13}}
+quest(110,"Stale offer",{},true).requiredLevel=25
+quest(111,"No spell target",{{Type="spell", Id=777, ItemSourceId=6}},true)
+objects[19]={name="Placeholder",spawns={[6]={{0,0},{-1,-1}}}}
+quest(112,"Broken location",{},true).startedBy={nil,{19}}
+quest(113,"Unknown starter",{},true).startedBy={}
+local farNote=quest(114,"A delivery abroad",{},true)
+farNote.startedBy,farNote.Finisher={[3]={14}},{NPC={4}}
+bags[14]=1
+bags[6],bags[10],bags[11],bags[12],bags[13]=secret,0,1,1,1
+r,rows=collect()
+assert(not rows["99:start:106"] and not rows["106:start:106"] and not rows["109:start:106"] and not rows["110:start:106"])
+assert(rows["107:start:106"].candidates[1].name=="Guide" and rows["108:start:106"].candidates[1].name=="Fallen branch")
+assert(rows["108:start:106"].candidates[1].object and not rows["107:start:106"].candidates[1].object)
+assert(not rows["111:end:106"] and not rows["111:o1:106"], "a tool's source isn't its spell target")
+assert(not rows["112:start:106"] and not rows["113:start:106"],"no zero, dungeon or invented pickup coordinates")
+assert(not rows["114:start:106"],"carrying an item does not tie its quest to every zone")
+assert(rows["105:start:106"].bagItem==11 and rows["105:start:106"].label:find("Folded note"))
+assert(not rows["105:o1:106"] and rows["105:end:106"],"do not farm an already carried hand-in")
+opts.requirements={[105]={3}}
+r,rows=collect()
+assert(rows["105:o1:106"].remaining==2,"only the missing copies need collecting")
+bags[11]=nil
+r,rows=collect()
+assert(not rows["105:start:106"] and not rows["105:end:106"],"no cached possession")
+bags[10]=1
+Questie.db={char={hidden={[105]=true},complete={[107]=true}}}
+r,rows=collect()
+assert(not rows["105:start:106"] and not rows["107:start:106"],"hidden and completed offers cannot leak through")
+print("Quest starts distinguish inventory, direct objects, mixed sources, stale offers and repeat objectives")
 print("Quest route data: local camps, progress, outside work, special objectives, real log slots, filters and hostile towns passed")

@@ -85,6 +85,8 @@ Minimap:SetSize(200, 200)
 function UIParent:GetScale() return self.scale or 0.61 end
 function UIParent:SetScale(value)
     assert(not InCombatLockdown(), "scaling the root in combat is blocked")
+    assert(not (C_Secrets and C_Secrets.ShouldAurasBeSecret()), "scaling must wait for readable auras")
+    assert(not (EditModeManagerFrame and EditModeManagerFrame:IsEditModeActive()), "scaling must wait for Edit Mode")
     self.scale = value
 end
 UISpecialFrames, SlashCmdList = {}, {}
@@ -124,7 +126,12 @@ for _, file in ipairs({ "Core", "Search", "Upgrades", "SourceDetails", "Page", "
     "Leveling", "LevelingDungeons", "LevelingData", "LevelingPage" }) do
     assert(loadfile(root .. "/Explorer/" .. file .. ".lua"))("MiniQoL", ns)
 end
+local editModeExit
+EventRegistry = { RegisterCallback = function(_, name, callback)
+    if name == "EditMode.Exit" then editModeExit = callback end
+end }
 assert(loadfile(root .. "/Integrations.lua"))("MiniQoL", ns)
+EventRegistry = nil
 assert(loadfile(root .. "/MovementSpeed.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/QuickBar.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Panel.lua"))("MiniQoL", ns)
@@ -252,13 +259,30 @@ do
     assert(#queued == 1, "coalesce scale updates")
     flush()
     assert(UIParent:GetScale() == 0.53, "reapply the custom scale when safe")
+    local editing, secret = true, true
+    EditModeManagerFrame = { IsShown = function() return false end, IsEditModeActive = function() return editing end }
+    C_Secrets = { ShouldAurasBeSecret = function() return secret end }
     scaleToggle.scripts.OnClick(scaleToggle)
+    assert(UIParent:GetScale() == 0.53 and not scaleToggle:GetChecked(), "disabling queues restore during restrictions")
+    editing = false
+    assert(editModeExit, "watch the native Edit Mode exit callback")
+    editModeExit()
+    flush()
+    assert(UIParent:GetScale() == 0.53, "exiting Edit Mode still waits for readable auras")
+    secret = false
+    dispatch("ZONE_CHANGED_NEW_AREA")
+    flush()
     assert(UIParent:GetScale() == 0.8 and not scaleToggle:GetChecked(), "disable returns to the latest Graphics scale")
 
     manual = "0"
     scaleToggle.scripts.OnClick(scaleToggle)
     UIParent.scale = 0.61
+    editing = true
     dispatch("PLAYER_LOGIN")
+    flush()
+    assert(UIParent:GetScale() == 0.61, "an active Edit Mode layout defers applying even when its window is hidden")
+    editing = false
+    editModeExit()
     flush()
     assert(UIParent:GetScale() == 0.53, "login applies the saved custom scale")
     scaleToggle.scripts.OnClick(scaleToggle)
@@ -303,6 +327,7 @@ do
     assert(#choices == 1, "presets outside the available scale range are omitted")
     scaleToggle.scripts.OnClick(scaleToggle)
     C_Timer, C_CVar, GetDefaultScale = nil, nil, nil
+    EditModeManagerFrame, C_Secrets = nil, nil
     GetPhysicalScreenSize, MenuUtil = nil, nil
 end
 -- The themed tick box owns its own state, so a click toggles it and then
@@ -719,16 +744,16 @@ if gearwise then
     assert(Row("value.meleeDPS") and Row("value.rangedDPS"), "and weapon damage, both kinds")
     assert(not Row("value.sp") and not Row("value.defense") and not Row("value.heal"), "but not stats a rogue has no use for")
     assert(Row("values.about").label:GetText():find("Combat Rogue", 1, true), "the list says whose it is")
-    assert(agi.label:GetText() == "Agility" and agi.value:GetText() == "2.30", "it starts on the build's own value")
+    assert(agi.label:GetText() == "Agility" and agi.value:GetText() == "2.00", "it starts on the build's own value")
     assert(Row("value.armor").value:GetText() == "0.015", "small values keep their decimals")
-    assert(Row("value.meleeDPS").value:GetText() == "15.00", "and quarter steps theirs")
+    assert(Row("value.meleeDPS").value:GetText() == "8.00", "and quarter steps theirs")
     local reset = Row("values.reset")
     assert(reset.control.enabled == false, "with nothing changed there is nothing to reset")
     -- Dragging the slider sets the value; the row then names the default.
     agi.control.slider:SetValue(3.0000001)
     assert(gear.db.custom.combat.agi == 3, "a dragged value is kept: " .. tostring(gear.db.custom.combat.agi))
     assert(gear.profile.weights.agi == 3 and gear.profile.custom, "and scores with at once")
-    assert(agi.label:GetText():find("(default 2.3)", 1, true), "the row shows what it replaced: " .. agi.label:GetText())
+    assert(agi.label:GetText():find("(default 2)", 1, true), "the row shows what it replaced: " .. agi.label:GetText())
     assert(agi.value:GetText() == "3.00", "beside the new value")
     ns.db.tabs.gear = 1; ns:Render()
     assert(ns.rows["feature.gearwise.status"].label:GetText():find("your values", 1, true), "the build line says the values are yours")
@@ -736,8 +761,8 @@ if gearwise then
     ns.db.tabs.gear = 2; ns:Render()
     assert(reset.control.enabled == true and reset.label:GetText() == "1 of Combat's values is yours", "and reset counts them")
     reset.control.scripts.OnClick()
-    assert(gear.db.custom.combat == nil and gear.profile.weights.agi == 2.3, "reset puts the build's own back")
-    assert(agi.label:GetText() == "Agility" and agi.value:GetText() == "2.30", "on the page as well")
+    assert(gear.db.custom.combat == nil and gear.profile.weights.agi == 2, "reset puts the build's own back")
+    assert(agi.label:GetText() == "Agility" and agi.value:GetText() == "2.00", "on the page as well")
     assert(GEAR_SAID == "Combat is back on its own values.", "and says so")
     -- A drag writes every step at once but leaves repainting the page until
     -- the button comes up, and a repaint never hides a row that stays on the
@@ -753,11 +778,11 @@ if gearwise then
     assert(gear.db.custom.combat.agi == 3, "and every step after it")
     assert(agi.value:GetText() == "3.00", "the row's number follows the thumb")
     assert(renders == 0, "but the page isn't repainted under the mouse")
-    agi.control:Apply(2.3)
+    agi.control:Apply(2)
     assert(slider:GetValue() == 3, "nor is the thumb pulled back mid-drag")
     slider.scripts.OnMouseUp(slider, "LeftButton")
     assert(renders == 1, "letting go repaints the page")
-    assert(agi.label:GetText():find("(default 2.3)", 1, true), "with what the drag changed")
+    assert(agi.label:GetText():find("(default 2)", 1, true), "with what the drag changed")
     ns:Render()
     assert(hides == 0 and agi:IsShown(), "repaints leave rows that stay on the page alone")
     ns.Render = render
@@ -768,6 +793,18 @@ if gearwise then
     ns:Render()
     assert(Row("value.sp") and Row("value.int") and Row("value.mp5"), "a priest sets spell power, intellect and mana")
     assert(not Row("value.agi") and not Row("value.meleeDPS"), "and is not asked about agility or melee damage")
+    GetNumTalents = function(tab) return tab == 2 and 1 or 0 end
+    GetTalentInfo = function() return "Spiritual Guidance", 0, 0, 0, 5 end
+    gear.db.mode = "leveling"
+    gear.profile = gear.Profiles:Detect()
+    ns:Render()
+    assert(Row("value.spi").value:GetText() == "2.05", "the slider includes the purchased talent")
+    assert(Row("value.spi").label:GetText():find("includes talents", 1, true)
+        and Row("value.spi").label:GetText():find(("leveling %.3f"):format(2.05 * 1.15), 1, true),
+        "the label explains talent and leveling bonuses")
+    GetNumTalents, GetTalentInfo = nil, nil
+    gear.db.mode = "standard"
+    gear.profile = gear.Profiles:Detect()
     -- A pinned value follows the same rule on the Overview.
     ns.db.favorites["gearwise.value.agi"], ns.db.favorites["gearwise.value.sp"] = true, true
     ns:ShowPage("home")

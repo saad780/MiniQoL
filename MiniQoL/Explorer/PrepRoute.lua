@@ -22,12 +22,24 @@ local function dependencies(records, character, origin, tick, linksOnly)
         if q.maxLevel > 0 and q.maxLevel < character.level then return true end
         for _, id in ipairs(q.exclusive) do if used(id) then return true end end
     end
+    local function start(q)
+        local s = state(q.id)
+        if not s.checkedStart then
+            s.start, s.checkedStart = q.start, true
+            if not s.active and q.startItems and character.carriedStarter then
+                local item, label = character.carriedStarter(q)
+                if item then s.start = { starterID=item, startLabel=label, inBags=true, here=true } end
+            end
+        end
+        return s.start
+    end
     local function add(id)
         local q, s = records[id], state(id)
         if not q or s.done or needed[id] or (not s.active and excluded(q)) then return end
         needed[id] = true
         tick()
         s.requires = {}
+        start(q)
         if not s.active then
             local function requireQuest(dep, accept, optionalIntro)
                 s.requires[#s.requires + 1] = { id = dep, accept = accept, optionalIntro = optionalIntro }
@@ -39,7 +51,10 @@ local function dependencies(records, character, origin, tick, linksOnly)
                 if state(dep).done then anyMet = true; break end
                 local alt = records[dep]
                 if alt and not excluded(alt) then
-                    local score = state(dep).active and 0 or character.doable(dep) and alt.level <= character.level and 1
+                    local p = start(alt)
+                    local unavailable = not p or (p.starterID and not p.inBags)
+                    local score = state(dep).active and 0 or unavailable and 4
+                        or character.doable(dep) and alt.level <= character.level and 1
                         or alt.relevant and 2 or 3
                     if not best or score < best or (score == best and dep < choice) then choice, best = dep, score end
                 end
@@ -80,7 +95,9 @@ local function dependencies(records, character, origin, tick, linksOnly)
         end
         if not (s.active and character.ready(id)) then
             for i, obj in ipairs(q.work) do
-                if not (s.active and character.finishedObjective and character.finishedObjective(id, obj)) then
+                local acquired = not s.active and s.start and s.start.starterID and s.start.starterID == obj.target
+                    and (obj.kind == "item" or obj.kind == "sourceItem")
+                if not acquired and not (s.active and character.finishedObjective and character.finishedObjective(id, obj)) then
                     s.remaining[i] = true
                 end
             end
@@ -109,7 +126,8 @@ function Prep.Unlocks(records, character, tick)
     local unlocks = {}
     for id in pairs(needed) do
         local s, q = states[id], records[id]
-        if not s.active and not s.block and q.start and q.start.here and q.finish and q.finish.here then
+        if not s.active and not s.block and s.start and s.start.here and q.finish and q.finish.here
+            and (not s.start.starterID or s.start.inBags) then
             local gates = {}
             for _, req in ipairs(s.requires) do
                 if not req.optionalIntro or states[req.id].active then
@@ -150,7 +168,7 @@ function Prep.Route(records, character, origin, tick)
             if onExcursion and not p.here and (p.area == last.area or p.mapID and p.mapID == last.mapID) then
                 tier = 0
             end
-            local d = distance(p)
+            local d = p.inBags and 0 or distance(p)
             if not best or tier < bestTier or (tier == bestTier and
                 (d < bestDistance or (d == bestDistance and
                 (kind < best.kind or (kind == best.kind and
@@ -163,7 +181,9 @@ function Prep.Route(records, character, origin, tick)
             local s, q = states[id], records[id]
             if not s.done and not s.block then
                 if not s.accepted then
-                    if not dependencyMissing(s) then offer(q, 1, 0, q.start, "Pick up") end
+                    if s.start and not dependencyMissing(s) then
+                        offer(q, 1, 0, s.start, s.start.startLabel or "Pick up")
+                    end
                 elseif next(s.remaining) then
                     for i in pairs(s.remaining) do
                         offer(q, 2, i, q.work[i].place, q.work[i].name)
@@ -200,8 +220,12 @@ function Prep.Route(records, character, origin, tick)
             elseif best.kind == 2 then s.remaining[best.index] = nil
             else s.done = true end
             route[#route + 1] = best
-            last = best.place
-            onExcursion = not prep and not last.here
+            if best.place.inBags then
+                best.place = nil
+            else
+                last = best.place
+                onExcursion = not prep and not last.here
+            end
         elseif prep then
             prep = false
         elseif not skipUnavailableIntros then
@@ -220,13 +244,14 @@ function Prep.Route(records, character, origin, tick)
                 reason = (req.accept and "Requires accepting " or "Requires turning in ") .. character.title(req.id)
             end
             if not reason then
-                if not s.accepted then reason = "Pickup location unknown"
+                if not s.accepted then reason = q.missingStart or "Pickup location unknown"
                 elseif next(s.remaining) then
                     reason = "Locate " .. q.work[next(s.remaining)].name
                 elseif q.finish then reason = "Waiting on a child quest"
                 else reason = "Turn-in location unknown" end
             end
-            waiting[#waiting + 1] = { id = id, quest = q.name, label = reason, place = not s.accepted and q.start or nil }
+            waiting[#waiting + 1] = { id = id, quest = q.name, label = reason,
+                place = not s.accepted and s.start and not s.start.inBags and s.start or nil }
         end
     end
     table.sort(waiting, function(a, b) return a.quest < b.quest or a.quest == b.quest and a.id < b.id end)

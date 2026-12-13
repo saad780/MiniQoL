@@ -7,12 +7,18 @@ ns.Effects = Effects
 local attributes = { strength = "str", agility = "agi", stamina = "sta", intellect = "int", spirit = "spi",
     ["attack power"] = "ap", ["ranged attack power"] = "rap", ["spell power"] = "sp", armor = "armor",
     defense = "defense", health = "health", mana = "mana", ["hit rating"] = "hitRating",
-    ["critical strike rating"] = "critRating", ["haste rating"] = "hasteRating" }
+    ["critical strike rating"] = "critRating", ["haste rating"] = "hasteRating", ["expertise rating"] = "expertiseRating",
+    ["dodge rating"] = "dodgeRating", ["parry rating"] = "parryRating", ["block rating"] = "blockRating",
+    ["armor penetration rating"] = "armorPenRating", ["feral attack power"] = "feralAP" }
 local chances = { ["hit"] = "hit", ["get a critical strike"] = "crit", ["dodge"] = "dodge",
     ["parry"] = "parry", ["block attacks with a shield"] = "block" }
 
 -- Match the whole bonus. A class ability or a trigger can also mention a stat.
 local function FlatStats(text)
+    if ns.Items and ns.Items.PercentBonus then
+        local key, amount = ns.Items:PercentBonus(text)
+        if key then return { [key] = amount } end
+    end
     local value, name = text:match("^%+([%d%.]+) (.+)$")
     if not value then name, value = text:match("^increases (.-) by ([%d%.]+)$") end
     if name then name = name:gsub("^your ", "") end

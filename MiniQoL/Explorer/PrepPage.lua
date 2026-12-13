@@ -289,10 +289,11 @@ function Prep:Render(y)
         if not step then break end
         if job.view == 5 then
             local t, p = step.task, step.point
-            local rect = Wayfinder.GetMapRect(live.mapID)
-            local place = { mapID = live.mapID, name = p.name }
+            local rect = not t.bagItem and Wayfinder.GetMapRect(live.mapID)
+            local place = not t.bagItem and { mapID = live.mapID, name = p.name } or nil
             if rect then place.x, place.y = Wayfinder.WorldToMapRect(rect, p.x, p.y) end
-            step = { routeKey = t.key, title = index .. ". " .. t.label, label = t.quest,
+            local action = t.kind == "pickup" and p.object and p.name and ("Interact with " .. p.name) or t.label
+            step = { routeKey = t.key, title = index .. ". " .. action, label = t.quest,
                 after = t.progress, place = place }
         end
         if step.phase ~= phase then
@@ -306,7 +307,7 @@ end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "ZONE_CHANGED_NEW_AREA",
-    "PLAYER_LEVEL_UP", "UPDATE_FACTION", "SKILL_LINES_CHANGED", "PLAYER_ENTERING_WORLD" }) do
+    "PLAYER_LEVEL_UP", "UPDATE_FACTION", "SKILL_LINES_CHANGED", "BAG_UPDATE_DELAYED", "PLAYER_ENTERING_WORLD" }) do
     events:RegisterEvent(event)
 end
 local queued

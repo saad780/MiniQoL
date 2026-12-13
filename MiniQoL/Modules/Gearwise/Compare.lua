@@ -96,13 +96,14 @@ function Compare:Score(item, slot, profile)
 	-- supplies one third as much damage; credit it once, never as two full bonuses.
 	local power = math.max(stats.sp or 0, (stats.heal or 0) / 3)
 	local healing = math.max(stats.sp or 0, stats.heal or 0)
-	if profile.school then power = power + (stats[profile.school] or 0) end
-	if profile.secondarySchool then power = power + (stats[profile.secondarySchool] or 0) * 0.6 end
 	score = score + power * (weights.sp or 0) + healing * (weights.heal or 0)
 	-- General AP benefits ranged attacks too. The two fields on an item can be
 	-- aliases for the same aura, so don't blindly add both for hunters.
-	if profile.class == "HUNTER" then score = score + math.max(stats.ap or 0, stats.rap or 0) * (weights.rap or 1)
-	else score = score + (stats.ap or 0) * (weights.ap or 0) end
+	local ap = (stats.ap or 0) * (weights.ap or 0)
+	if profile.class == "HUNTER" then
+		ap = ap + math.max(0, (stats.rap or 0) - (stats.ap or 0)) * (weights.rap or 0)
+	end
+	score = score + ap
 	score = score + (stats.dps or 0) * self:DamageWeight(item, slot, profile)
 		+ (stats.bonusArmor or 0) * (weights.armor or 0)
 	return score

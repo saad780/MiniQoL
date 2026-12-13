@@ -30,7 +30,8 @@ local function Prefer(a, b)
     -- An item available from vendors worldwide isn't a reason to travel to
     -- every cloth quartermaster. Preserve alternatives as we combine sources.
     if p.here and not p.shared and (not a.here or not b.here or a.shared or b.shared) then
-        return { area = p.area, mapID = p.mapID, here = true, shared = true, name = p.name, x = p.x, y = p.y }
+        return { area = p.area, mapID = p.mapID, here = true, shared = true, name = p.name, x = p.x, y = p.y,
+            starterID = p.starterID, startLabel = p.startLabel }
     end
     return p
 end
@@ -67,6 +68,10 @@ function Prep.ScanZone(area, tick)
     end
     local getters = { ns:QuestieFieldReader("Npc", db.QueryNPCSingle), ns:QuestieFieldReader("Object", db.QueryObjectSingle),
         db.QueryItemSingle }
+    local sourceKeys = { "npcDrops", "objectDrops", "itemDrops", "vendors" }
+    local function friendly(id)
+        return not db.IsFriendlyToPlayer or db.IsFriendlyToPlayer(db.QueryNPCSingle(id, "friendlyToFaction"))
+    end
     local entitiesRead = 0
     local function entity(kind, id, visiting)
         if not id then return end
@@ -82,9 +87,11 @@ function Prep.ScanZone(area, tick)
             visiting = visiting or {}
             if visiting[id] then return end
             visiting[id] = true
-            for i, key in ipairs({ "npcDrops", "objectDrops", "itemDrops", "vendors" }) do
+            for i, key in ipairs(sourceKeys) do
                 for _, source in ipairs(get(id, key) or {}) do
-                    place = Prefer(place, entity(i == 4 and 1 or i, source, visiting))
+                    if i ~= 4 or friendly(source) then
+                        place = Prefer(place, entity(i == 4 and 1 or i, source, visiting))
+                    end
                 end
             end
             visiting[id] = nil
@@ -92,21 +99,47 @@ function Prep.ScanZone(area, tick)
         cache[id] = place or false
         return place
     end
-    local function participants(groups)
+    local function participants(groups, pickup)
         local result
-        for kind = 1, 3 do
+        for kind = 1, 2 do
             for _, id in ipairs(groups and groups[kind] or {}) do
-                local friendly = kind ~= 1 or not db.IsFriendlyToPlayer
-                    or db.IsFriendlyToPlayer(db.QueryNPCSingle(id, "friendlyToFaction"))
-                local p = friendly and entity(kind, id) or nil
-                if kind == 3 and p then
-                    p = { area = p.area, mapID = p.mapID, here = p.here, shared = p.shared, x = p.x, y = p.y,
-                        name = (db.QueryItemSingle(id, "name") or "Quest item") .. " from " .. (p.name or "item source") }
+                local p = (kind ~= 1 or friendly(id)) and entity(kind, id)
+                if p and p.x then
+                    if pickup and kind == 2 and p.name then
+                        p = { area=p.area, mapID=p.mapID, here=p.here, shared=p.shared, x=p.x, y=p.y,
+                            name=p.name, startLabel="Interact with " .. p.name }
+                    end
+                    result = Prefer(result, p)
                 end
-                result = Prefer(result, p)
             end
         end
         return result
+    end
+    -- The completion checklist may suggest finding a starter. Keep the
+    -- acquisition method separate from a real giver or clickable object.
+    local function itemStart(items)
+        local result, missing
+        for _, item in ipairs(items) do
+            local name = db.QueryItemSingle(item, "name") or ("item #" .. item)
+            missing = missing or ("Find " .. name .. " and right-click it")
+            for kind, key in ipairs(sourceKeys) do
+                for _, source in ipairs(db.QueryItemSingle(item, key) or {}) do
+                    local p = (kind ~= 4 or friendly(source)) and entity(kind == 4 and 1 or kind, source)
+                    local label
+                    if kind == 1 then label = "Chance drop · " .. name
+                    elseif kind == 2 then label = "Loot " .. name
+                    elseif kind == 3 then
+                        label = "Open " .. (db.QueryItemSingle(source, "name") or "container") .. " for " .. name
+                        missing = label
+                    else label = "Buy " .. name end
+                    if p and p.x then
+                        result = Prefer(result, { area=p.area, mapID=p.mapID, here=p.here, shared=p.shared, x=p.x, y=p.y,
+                            name=name .. " from " .. (p.name or "item source"), starterID=item, startLabel=label })
+                    end
+                end
+            end
+        end
+        return result, missing
     end
     local function requirements(id)
         return not hidden[id]
@@ -115,8 +148,12 @@ function Prep.ScanZone(area, tick)
     end
     local function read(id)
         if not db.QuestPointers[id] or not requirements(id) then return end
-        local q = { id = id, work = {}, start = participants(query(id, "startedBy")),
+        local starters = query(id, "startedBy") or {}
+        local q = { id = id, work = {}, start = participants(starters, true), startItems = starters[3],
             finish = participants(query(id, "finishedBy")) }
+        if q.startItems and not (q.start and q.start.x) then
+            q.start, q.missingStart = itemStart(q.startItems)
+        end
         local function associate(p)
             if p and p.here then
                 q.possible = q.possible or p
@@ -247,8 +284,13 @@ function Prep.Character()
     local log = C_QuestLog or {}
     local char = Questie.db.char
     local progress = {}
+    local data = Wayfinder and Wayfinder.QuestRouteData
+    local level = modules.QuestiePlayer.GetPlayerLevel()
     return {
-        level = modules.QuestiePlayer.GetPlayerLevel(),
+        level = level,
+        carriedStarter = function(q)
+            if data and data.CarriedStarter then return data:CarriedStarter(db, q.id, q.startItems, level) end
+        end,
         hidden = function(id) return char.hidden and char.hidden[id] end,
         done = function(id) return (char.complete and char.complete[id]) or flag(log.IsQuestFlaggedCompleted, id) == true end,
         active = function(id) return flag(log.IsOnQuest, id) == true end,

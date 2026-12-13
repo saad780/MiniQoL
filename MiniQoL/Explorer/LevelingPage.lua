@@ -38,12 +38,21 @@ end
 local function place(row, focus, tracking)
     local navigation, p = nav(), row.point
     if not (navigation and p) then return end
+    if row.bagItem then
+        if focus or tracking.waitingItem ~= row.bagItem then
+            stop()
+            Guide.following, tracking.waitingItem = tracking, row.bagItem
+            ns:Print(row.step)
+        end
+        return true
+    end
+    tracking.waitingItem = nil
     local current = navigation:GetWaypoint()
     if focus and current and current.source == "corpse" then
         ns:Print("Follow this recommendation after you recover your corpse.")
         return false
     end
-    local label = row.loop and row.step or row.kind == "turnin" and #row.ids > 1 and row.title
+    local label = row.firstAction and row.step or row.kind == "turnin" and #row.ids > 1 and row.title
         or (names[row.kind] and (names[row.kind] .. " " .. row.title) or row.title)
     navigation.nextUpWalk = row.ids and Guide.result and Guide.result.walk or nil
     local record = navigation:PlaceSourceWaypoint(SOURCE, p.cont, p.x, p.y, label, p.mapID, {
@@ -227,7 +236,9 @@ local function collect()
                             tracking.missingSince = nil
                             if tracking.run then tracking.ids, tracking.key = row.ids, row.key end
                             place(row, false, tracking)
-                        elseif tracking.chain and not result.scanArea and not result.reason then
+                        elseif not tracking.run and not result.reason and
+                            (tracking.chain and not result.scanArea or tracking.waitingItem or
+                             result.hasQuestie and result.unaccepted and tracking.ids and tracking.ids[1] == result.unaccepted) then
                             -- Allow the live offer list to catch up with a hand-in.
                             -- Never send the player to a forecast-only pickup.
                             tracking.missingSince = tracking.missingSince or GetTime()
@@ -265,10 +276,16 @@ function Guide:Start()
     local frame = CreateFrame("Frame")
     self.events = frame
     for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN",
-        "QUEST_REMOVED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "UPDATE_EXHAUSTION", "GROUP_ROSTER_UPDATE" }) do
+        "QUEST_REMOVED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "UPDATE_EXHAUSTION", "GROUP_ROSTER_UPDATE",
+        "BAG_UPDATE_DELAYED", "UPDATE_FACTION", "SKILL_LINES_CHANGED", "UNIT_PHASE" }) do
         frame:RegisterEvent(event)
     end
     frame:SetScript("OnEvent", function(_, event, id)
+        if event == "UNIT_PHASE" and ((issecretvalue and issecretvalue(id)) or id ~= "player") then return end
+        if (event == "UNIT_PHASE" or event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD")
+            and Wayfinder and Wayfinder.QuestRouteData and Wayfinder.QuestRouteData.Invalidate then
+            Wayfinder.QuestRouteData:Invalidate()
+        end
         if event == "PLAYER_ENTERING_WORLD" then
             self.failedArea = nil
             local navigation = nav()
@@ -457,7 +474,9 @@ local function card(index, row, y, active, first)
                 end
                 for i, stop in ipairs(item.stops) do
                     local task = stop.task
-                    local label = task.kind == "objective" and task.label or names[task.kind] .. " " .. task.quest
+                    local label = task.bagItem and (task.label .. " · " .. task.quest)
+                        or task.kind == "pickup" and stop.point.object and stop.point.name and ("Interact with " .. stop.point.name .. " · " .. task.quest)
+                        or task.kind == "objective" and task.label or names[task.kind] .. " " .. task.quest
                     if task.future and task.kind == "pickup" then label = "If unlocked · " .. label end
                     note = note .. ("\n%d. %s"):format(i, label)
                 end
@@ -474,7 +493,7 @@ local function card(index, row, y, active, first)
         (first or active) and { 0.44, 0.34, 0.18, 0.9 } or { 0.18, 0.18, 0.19, 0.75 })
     frame.data = row
     local title = row.title
-    if row.loop then title = row.firstAction or title
+    if row.firstAction or row.loop then title = row.firstAction or title
     elseif row.kind == "turnin" and #row.ids == 1 then title = "Turn in " .. title
     elseif row.kind == "pickup" then title = "Pick up " .. title
     elseif row.kind == "objective" then title = "Finish " .. title end
@@ -483,7 +502,11 @@ local function card(index, row, y, active, first)
     local detail = row.kind == "dungeon" and summary(row) or row.step
     if row.loop then
         local hint = row.forecast and (" · %d possible follow-up%s"):format(row.forecast, row.forecast == 1 and "" or "s") or ""
-        detail = row.title .. hint .. " · " .. table.concat(row.titles, " → ", 2)
+        detail = row.title .. hint .. " · " .. table.concat(row.titles, " → ", (row.bagItem or row.point.object) and 1 or 2)
+    elseif row.bagItem then
+        detail = "Start " .. row.title .. " · Follow updates the arrow after acceptance"
+    elseif row.firstAction then
+        detail = "Start " .. row.title
     end
     frame.detail:SetText(detail)
     frame.metrics:SetText(row.kind == "dungeon" and table.concat(row.questNames, ", ") or summary(row))

@@ -538,7 +538,7 @@ assert(imported.terms[1].flags[5] and imported.terms[1].text == "Lion Meat" and 
 assert(imported.terms[2].minLevel == 10 and imported.terms[2].maxLevel == 20 and imported.terms[2].maxPrice == 50000)
 local again = select(2, A:ImportAuctionator()); assert(again == 0, "importing twice adds nothing")
 choose(buy.listDropdown, "Delete list")
-click(A.confirmDialog.yes)
+click(A.confirmDialogs[buy.shopping].yes)
 assert(not A:FindList("Mats"))
 
 -- Filters: validation, categories, flags, a price limit and exact names.
@@ -778,7 +778,7 @@ vendorValue = 15
 type_(sell.money.copper, "16"); click(sell.durations[2])
 click(sell.post)
 local warning = sell.vendorDialog
-assert(warning:IsShown() and warning.title:GetText():find(GetMoneyString(160), 1, true)
+assert(warning:IsVisible() and warning:GetParent() == AuctionHouseFrame and warning.title:GetText():find(GetMoneyString(160), 1, true)
     and warning.title:GetText():find(GetMoneyString(20), 1, true)
     and warning.title:GetText():find(GetMoneyString(150), 1, true)
     and warning.title:GetText():find(GetMoneyString(10), 1, true), "the deposit alone can put a stack below vendor")
@@ -1284,7 +1284,91 @@ do
     bag, herbRows = savedBag, savedListings
     ContainerFrameUtil_EnumerateContainerFrames, mouseFocus = nil, nil
 end
-print("Auction tabs: buying, filters, shopping lists, selling, persistent auction marks, cancelling, full scans, history and tooltips passed")
+---------------------------------------------------------------------------
+-- Right-hand categories, Gearwise filtering and percentage sorting
+---------------------------------------------------------------------------
+do
+    local savedResults, savedListings = results, swordRows
+    local stronger, weaker, waiting = key(2, 41), key(2, 42), key(2, 43)
+    local scores = {
+        [37] = { status = "upgrade", percent = 8 },
+        [41] = { status = "upgrade", percent = 15 },
+        [42] = { status = "downgrade", percent = -10 },
+        [43] = { status = "upgrade", percent = 25 },
+    }
+    local function link(suffix) return ("|Hitem:2::::::%d|h[Sword]|h"):format(suffix) end
+    local hasSample, requested = false, false
+    C_AuctionHouse.GetItemKeySampleLink = function(k)
+        if k == waiting and not hasSample then return end
+        return link(k.itemSuffix)
+    end
+    Gearwise = {
+        profile = {}, revision = 1, Items = { Request = function() requested = true end },
+        Compare = {
+            MayFit = function(_, id) return id == 2 end,
+            Get = function(_, sample) return scores[tonumber(sample:match(":(%d+)|h"))] end,
+        },
+        Invalidate = function(self) self.revision = self.revision + 1 end,
+    }
+    results = {
+        { itemKey = sword, minPrice = 100, totalQuantity = 4 },
+        { itemKey = weaker, minPrice = 140, totalQuantity = 3 },
+        { itemKey = stronger, minPrice = 180, totalQuantity = 2 },
+        { itemKey = waiting, minPrice = 200, totalQuantity = 1 },
+        { itemKey = herb, minPrice = 210, totalQuantity = 5 },
+    }
+    buy.filters = A:SearchSpec()
+    buy.search:SetText("")
+    tabs:SetSelected("MiniQoLBuy")
+    assert(not buy.shopping:IsShown() and buy.categories:GetParent().points.TOPRIGHT.rel == buy.body)
+    click(buy.shoppingButton)
+    assert(buy.shopping:IsShown() and buy.leftTabs[1]:GetParent() == buy.shopping)
+    click(buy.shopping.close)
+    rows(buy.categories)[2]:Click()
+    event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert(buy.current.path[1] == 1 and rows(buy.categories)[3].data.name == "Cloth", "a category click browses and expands its children")
+    rows(buy.categories)[3]:Click()
+    event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    rows(buy.categories)[4]:Click()
+    assert(last("browse")[2].itemClassFilters == slotFilters, "a category leaf uses the stock server filters")
+    event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert(visibleRows(buy.results) == 5, "ordinary browsing keeps all matching results")
+    buy.results.headers[5]:Click()
+    assert(buy.results.shown[1].key == stronger and rows(buy.results)[1].cells[5].text:GetText() == "+15.0%")
+    buy.results.headers[5]:Click()
+    assert(buy.results.shown[1].key == weaker, "the percentage heading toggles numeric sort direction")
+
+    click(buy.filterButton)
+    click(buy.filterDialog.upgrades)
+    choose(buy.filterDialog.sort, "Highest upgrade %")
+    click(buy.filterDialog.apply)
+    assert(last("browse")[2].sorts[1].sortOrder == Enum.AuctionHouseSortOrder.Price)
+    assert(buy.current.upgradesOnly and A:DescribeSearch(buy.current, true):find("Gearwise upgrades"))
+    event(buy, "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert(visibleRows(buy.results) == 2 and buy.results.shown[1].key == stronger and requested)
+    hasSample = true
+    event(buy, "ITEM_DATA_LOAD_RESULT", 2, true)
+    runTimers()
+    assert(visibleRows(buy.results) == 3 and buy.results.shown[1].key == waiting, "late gear data refreshes the filtered ranking")
+    scores[43] = { status = "equal", percent = 0 }
+    Gearwise:Invalidate()
+    runTimers()
+    assert(visibleRows(buy.results) == 2 and buy.results.shown[1].key == stronger, "equipment or build changes refresh gear advice")
+
+    swordRows = {
+        { auctionID = 70, buyoutAmount = 1000, quantity = 1, itemLink = link(42) },
+        { auctionID = 71, buyoutAmount = 1280, quantity = 1, itemLink = link(41) },
+        { auctionID = 72, buyoutAmount = 800, quantity = 1, itemLink = link(37) },
+    }
+    rows(buy.results)[1]:Click()
+    event(buy, "ITEM_SEARCH_RESULTS_UPDATED", stronger)
+    assert(visibleRows(buy.auctions) == 2 and buy.auctions.shown[1].id == 71, "individual listings use their real item links")
+    results, swordRows = savedResults, savedListings
+    Gearwise, C_AuctionHouse.GetItemKeySampleLink = nil, nil
+    buy.filters = A:SearchSpec()
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
+end
+print("Auction tabs: buying, categories, Gearwise upgrades, shopping lists, selling, auction marks, cancelling, full scans, history and tooltips passed")
 
 ---------------------------------------------------------------------------
 -- Layout dump for previews

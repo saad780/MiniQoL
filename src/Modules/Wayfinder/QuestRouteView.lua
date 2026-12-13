@@ -20,6 +20,7 @@ local function GroupStops(view, showSkipped)
     local result = {}
     local function add(stop, ordinal)
         local point, task = stop.point, stop.task
+        if task.bagItem then return end
         local closest, best = nil, math.huge
         for _, group in ipairs(result) do
             local dx, dy = point.x - group.x, point.y - group.y

@@ -61,7 +61,7 @@ local function readSpawns(c, groups)
 					local x, y = number(xy[1]), number(xy[2])
 					local phase = safe(xy[3])
 					if x and y and (x < 0 or y < 0) then elsewhere = true end
-					if x and y and x >= 0 and y >= 0 and x <= 100 and y <= 100
+					if x and y and (x ~= 0 or y ~= 0) and x >= 0 and y >= 0 and x <= 100 and y <= 100
 						and (not phase or not c.phased or call(c.phased, phase)) then
 						local ys = seen[x]
 						if not ys then ys = {}; seen[x] = ys end
@@ -69,7 +69,7 @@ local function readSpawns(c, groups)
 							ys[y] = true
 							local cont, wx, wy = ns.MapToWorld(mapped, x / 100, y / 100)
 							if cont == c.origin.cont and number(wx) and number(wy) then
-								points[#points + 1] = { x = wx, y = wy, name = text(source.Name) }
+								points[#points + 1] = { x = wx, y = wy, name = text(source.Name), object = source.object }
 							end
 						end
 					end
@@ -86,11 +86,11 @@ local function addEntity(c, groups, kind, id, friendly)
 	local get = kind == "object" and c.objectField or c.npcField
 	if friendly and kind ~= "object" and not db.IsFriendlyToPlayer(db.QueryNPCSingle(id, "friendlyToFaction")) then return end
 	local list = get(id, "spawns")
-	if list then groups[#groups + 1] = { Name = get(id, "name"), Spawns = list } end
+	if list then groups[#groups + 1] = { Name = get(id, "name"), Spawns = list, object = kind == "object" } end
 end
 
 local function itemSources(c, groups, itemID)
-	local item = c.db:GetItem(itemID)
+	local item = call(c.db.GetItem, c.db, itemID)
 	if not item or item.Hidden then return end
 	for i, source in ipairs(item.Sources or empty) do
 		if i % 24 == 0 then c.tick() end
@@ -100,16 +100,40 @@ local function itemSources(c, groups, itemID)
 	end
 end
 
+-- A creature dropping a starter item is not a quest giver. Only direct
+-- interactions have static coordinates. Item sources belong to objectives.
 local function participantPoints(c, who)
 	if not who then return {} end
 	local groups = {}
 	for _, id in ipairs(who.NPC or who[1] or empty) do addEntity(c, groups, "monster", id, true) end
 	for _, id in ipairs(who.GameObject or who[2] or empty) do addEntity(c, groups, "object", id) end
-	for _, id in ipairs(who.Item or who[3] or empty) do itemSources(c, groups, id) end
 	return readSpawns(c, groups)
 end
 
+-- Resolve this on every pass, including for quests with no mapped item
+-- source. Never count banked items, charges or an unreadable inventory.
+local function carried(id)
+	local count = call(C_Item and C_Item.GetItemCount or GetItemCount, id, false, false, false, false)
+	return number(count) or 0
+end
+
+function Data:CarriedStarter(db, questID, ids, level)
+	for _, id in ipairs(ids or empty) do
+		if number(id) and id > 0 and carried(id) > 0 then
+			local starts = number(call(db.QueryItemSingle, id, "startQuest"))
+			local required = number(call(db.QueryItemSingle, id, "requiredLevel"))
+			if (not starts or starts == questID) and (not required or required <= level) then
+				local name = text(call(db.QueryItemSingle, id, "name"))
+					or text(call(C_Item and C_Item.GetItemNameByID, id)) or ("item #" .. id)
+				return id, "Right-click " .. name .. " in your bags"
+			end
+		end
+	end
+end
+
 local function objectiveSources(c, obj)
+	-- Spell items tell us what to use. Only the live spawn list or an
+	-- explicit objective hint identifies the location to use them.
 	if obj.spawnList and next(obj.spawnList) then return obj.spawnList end
 	local kind, id = obj.Type, obj.Id
 	local groups = {}
@@ -119,8 +143,6 @@ local function objectiveSources(c, obj)
 		for _, npc in ipairs(obj.IdList or empty) do addEntity(c, groups, "monster", npc) end
 	elseif kind == "event" and obj.Coordinates then
 		groups[1] = { Spawns = obj.Coordinates, Name = obj.Text }
-	elseif kind == "spell" and number(obj.ItemSourceId) and obj.ItemSourceId > 0 then
-		itemSources(c, groups, obj.ItemSourceId)
 	end
 	return groups
 end
@@ -151,7 +173,7 @@ local function nearest(c, points, anchor, required)
 	local choices, guarded = {}, {}
 	for i, p in ipairs(points) do
 		if i % 64 == 0 then c.tick() end
-		local candidate = { x = p.x, y = p.y, name = p.name, rank = d2(p, anchor) }
+		local candidate = { x = p.x, y = p.y, name = p.name, object = p.object, rank = d2(p, anchor) }
 		if not inTown(c, p) then
 			keepNearest(choices, candidate, 6)
 		elseif required and #choices == 0 then
@@ -229,7 +251,8 @@ local function task(c, quest, role, kind, label, candidates, after, optional)
 	return t
 end
 
-local function objectives(c, quest, display, cache, after, optional)
+local function objectives(c, quest, display, cache, after, pickup)
+	local optional = pickup ~= nil
 	local tasks, missing = {}, nil
 	local function add(role, live, metadata, hints, index)
 		if not optional and safe(live.Completed) == true then return end
@@ -240,6 +263,15 @@ local function objectives(c, quest, display, cache, after, optional)
 			local counts = c.opts.requirements[quest.Id]
 			need = number(metadata.Needed) or number(metadata.numRequired) or (counts and number(counts[index]))
 			if need and need <= 0 then need = nil end
+		end
+		-- Some starts also list the very same item as a hand-in. Never
+		-- plan to farm it again. The accepted log takes over after use.
+		if optional and metadata.Type == "item" and number(metadata.Id) then
+			if metadata.Id == pickup.bagItem or metadata.isSpecial then need = need or 1 end
+			if need then
+				got = carried(metadata.Id)
+				if got >= need then return end
+			end
 		end
 		if safe(live.Completed) == nil and need and got and need > 0 and got >= need then return end
 		local left = need and math.max(1, need - (got or 0)) or (optional and 5 or 1)
@@ -326,14 +358,16 @@ local function addQuest(c, result, quest, display, pickup, complete)
 	local after = pickup and {pickup.key} or {}
 	local work, missing = {}, nil
 	if not complete then
-		work, missing = objectives(c, quest, display, cache, after, optional)
+		work, missing = objectives(c, quest, display, cache, after, pickup)
 		if optional and #work == 0 and math.floor((quest.specialFlags or 0) / 2) % 2 == 1 then
 			missing = missing or "event location unknown"
 		elseif not optional and #work == 0 then
 			missing = missing or "waiting for Questie to locate the remaining work"
 		end
 	end
-	if optional then result.tasks[#result.tasks + 1] = pickup end
+	-- An item travels with the player. Only propose using it in a zone
+	-- with mapped work or a hand-in, never as a standalone map stop.
+	if optional and not pickup.bagItem then result.tasks[#result.tasks + 1] = pickup end
 	local finisher
 	if c.opts.turnins ~= false and not missing then
 		cache.finish = cache.finish or participantPoints(c, quest.Finisher or quest.finishedBy)
@@ -356,6 +390,10 @@ local function addQuest(c, result, quest, display, pickup, complete)
 	if missing then result.why[#result.why + 1] = quest.name .. " — " .. missing end
 	if optional and missing then return end
 	if missing then result.incomplete[id] = true end
+	if optional and pickup.bagItem then
+		if #work == 0 and not finisher then return end
+		result.tasks[#result.tasks + 1] = pickup
+	end
 	for _, t in ipairs(work) do result.tasks[#result.tasks + 1] = t end
 	if finisher then result.tasks[#result.tasks + 1] = finisher end
 end
@@ -400,18 +438,27 @@ local function onlyQuestGates(db, id)
 end
 
 local function addOffer(c, result, id, future)
-	local points = c.cache.offers[id]
-	if not points then
-		points = participantPoints(c, c.db.QueryQuestSingle(id, "startedBy"))
-		c.cache.offers[id] = points
+	local offer = c.cache.offers[id]
+	if not offer then
+		local who = c.db.QueryQuestSingle(id, "startedBy")
+		offer = { points=participantPoints(c, who), items=who and (who.Item or who[3]) }
+		c.cache.offers[id] = offer
 	end
-	if #points == 0 then return end
+	local item, instruction = Data:CarriedStarter(c.db, id, offer.items, c.level)
+	if not item and #offer.points == 0 then return end
+	local char = Questie.db and Questie.db.char
+	if char and char.hidden and char.hidden[id] then return end
+	if call(C_QuestLog and C_QuestLog.IsOnQuest, id) == true then return end
 	local quest = c.db.GetQuest(id)
 	if not quest or not text(quest.name) then return end
+	if not quest.IsRepeatable and ((char and char.complete and char.complete[id])
+		or call(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, id) == true) then return end
 	local why
 	local level = number(quest.level) or number(quest.questLevel) or c.level
 	if level <= 0 then level = c.level end
-	if not allowsLevel(c, id, level) then
+	if (number(quest.requiredLevel) or 0) > c.level
+		or ((number(quest.requiredMaxLevel) or 0) > 0 and quest.requiredMaxLevel < c.level)
+		or not allowsLevel(c, id, level) then
 		why = "outside the pickup level window"
 	elseif c.modules.QuestieProfessions then
 		local prof = c.modules.QuestieProfessions
@@ -427,12 +474,15 @@ local function addOffer(c, result, id, future)
 		why = "Questie reports unmet requirements"
 	end
 	if why then result.why[#result.why + 1] = quest.name .. " — " .. why; return end
-	local choices = nearest(c, points, c.origin)
+	-- The origin is a zero-walk step for the planner only. No pin or
+	-- navigation arrow should lead to the spot where the bag was checked.
+	local choices = item and {{x=c.origin.x, y=c.origin.y, name=instruction}} or nearest(c, offer.points, c.origin)
 	if #choices == 0 then
 		result.why[#result.why + 1] = quest.name .. " — pickup inside an enemy town"
 		return
 	end
-	local pickup = task(c, quest, "start", "pickup", "Pick up " .. quest.name, choices, {}, true)
+	local pickup = task(c, quest, "start", "pickup", instruction or "Pick up " .. quest.name, choices, {}, true)
+	pickup.bagItem = item
 	addQuest(c, result, quest, quest, pickup, false)
 end
 

@@ -70,6 +70,22 @@ equal(NATIVE[1], false, "the game's banker filter is off while Wayfinder draws b
 equal(NATIVE[2], false, "and the auctioneer one")
 equal(NATIVE[3], true, "other filters follow the setting")
 
+local editing, secret = true, true
+EditModeManagerFrame = { IsShown = function() return false end, IsEditModeActive = function() return editing end }
+C_Secrets = { ShouldAurasBeSecret = function() return secret end }
+Mini.active = false
+sync()
+assert(not NATIVE[1] and Mini.trackingDirty, "keep native tracking writes out of Edit Mode's layout pass")
+editing = false
+sync()
+assert(not NATIVE[1] and Mini.trackingDirty, "native tracking writes also wait for readable auras")
+secret = false
+sync()
+assert(NATIVE[1] and not Mini.trackingDirty, "tracking resumes after restrictions clear")
+Mini.active = true
+sync()
+EditModeManagerFrame, C_Secrets = nil, nil
+
 -- Blizzard's tracking button writes every filter's state back after a change.
 for i = 1, #NAMES do C_Minimap.SetTracking(i, NATIVE[i]) end
 equal(settings.cats.bank, true, "the write-back leaves bankers on")

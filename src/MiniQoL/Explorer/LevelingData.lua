@@ -423,6 +423,9 @@ function Guide:Collect(origin, skipped, tick, turnInRun, ignored, deferZone)
     if not level or level < 1 then return result end
     local provider = modules()
     local log, slots = logEntries()
+    local tracking = self.following
+    local first = tracking and tracking.ids and tracking.ids[1]
+    if first and not log[first] then result.unaccepted = first end
     result.logFull, result.hasQuestie = slots == 0, provider ~= empty
     local xpCounter = MiniQoLRuntime and MiniQoLRuntime.namespaces and MiniQoLRuntime.namespaces.XPCounter
     local pace = xpCounter and xpCounter.RecentKillSeconds and xpCounter.RecentKillSeconds() or 27

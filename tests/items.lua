@@ -95,6 +95,17 @@ assert(penetration.effects, "spell penetration is noted as something the score l
 Read("ratings", { lines = { "Equip: Improves critical strike rating by 14.", "Equip: Increases your hit rating by 10.",
     "Equip: Increases your expertise rating by 12.", "Equip: Improves haste rating by 9." } },
     { critRating = 14, hitRating = 10, expertiseRating = 12, hasteRating = 9 })
+Read("Forever combined percentages", { lines = { "+1% Crit", "Equip: +0.5% Hit.", "+1% Haste",
+    "Equip: Reduces the chance your attacks are dodged or parried by 1%." },
+    api = { ITEM_MOD_CRIT_RATING_SHORT = 14, ITEM_MOD_HIT_RATING_SHORT = 5,
+        ITEM_MOD_HASTE_RANGED_RATING_SHORT = 10, ITEM_MOD_EXPERTISE_RATING_SHORT = 10 } },
+    { crit = 1, hit = 0.5, hasteRating = 10, expertiseRating = 10 }, { "critRating", "hitRating" })
+Read("rating with percentage hint", { lines = { "Equip: Improves your critical strike rating by 14 (1%).",
+    "+10 Hit Rating (1%)", "+8 Armor Penetration", "Equip: Increases your expertise by 0.5%." } },
+    { critRating = 14, hitRating = 10, armorPenRating = 8, expertiseRating = 5 }, { "crit", "hit" })
+Read("caster weapon and shared haste aliases", { lines = { "74 Spell Power from Weapon Damage" },
+    api = { ITEM_MOD_SPELL_POWER_SHORT = 74, ITEM_MOD_HASTE_SPELL_RATING_SHORT = 8,
+        ITEM_MOD_HASTE_MELEE_RATING_SHORT = 8 } }, { sp = 74, hasteRating = 8 })
 
 -- 7. What the item API reports and what the tooltip says are one statement,
 --    counted once; an enchant on top of it is counted too.

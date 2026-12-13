@@ -73,12 +73,21 @@ local function arrow(focus)
     local v = Route.view
     local target = v and ((Route.followed and v.byKey[Route.followed]) or v.stops[1])
     if not (target and (setting("Arrow") or Route.followed) and Route.dismissed ~= target.task.key) then
+        Route.bagPrompt = nil
         removeArrow()
         return
     end
     local t, p = target.task, target.point
+    if t.bagItem then
+        removeArrow()
+        if focus or Route.bagPrompt ~= t.key then ns.Print(t.label .. " · " .. t.quest) end
+        Route.bagPrompt = t.key
+        return
+    end
+    Route.bagPrompt = nil
     local active = ns.Navigation:GetWaypoint()
     local label = t.kind == "objective" and t.label ~= t.quest and (t.quest .. " · " .. t.label) or t.label
+    if t.kind == "pickup" and p.object and p.name then label = "Interact with " .. p.name .. " · " .. t.quest end
     local rec = ns.Navigation:PlaceSourceWaypoint(SOURCE, v.cont, p.x, p.y, label, v.mapID,
         { kept = true, focus = focus and not (active and active.source == "corpse"), note = "Zone planner quest route" })
     rec.routeKey, rec.questID = t.key, t.questID
@@ -114,7 +123,7 @@ local function clear(status)
     Route.view, Route.data, Route.origin, Route.walk = nil, nil, nil, nil
     Route.footprint, Route.signature, Route.context = nil, nil, nil
     Route.lastLearned, Route.rounds, Route.solving = 0, 0, false
-    Route.followed, Route.forced, Route.dismissed = nil, nil, nil
+    Route.followed, Route.forced, Route.dismissed, Route.bagPrompt = nil, nil, nil, nil
     local changed = Route.status ~= status
     Route.status = status
     removeArrow()
@@ -361,7 +370,7 @@ end
 
 function Route:OnLogin()
     local function update() self:Request(0.95) end
-    for _, event in ipairs({"QUEST_LOG_UPDATE","PLAYER_LEVEL_UP","SKILL_LINES_CHANGED","UPDATE_FACTION"}) do
+    for _, event in ipairs({"QUEST_LOG_UPDATE","PLAYER_LEVEL_UP","SKILL_LINES_CHANGED","UPDATE_FACTION","BAG_UPDATE_DELAYED"}) do
         ns:RegisterEvent(event, update)
     end
     ns:RegisterEvent("QUEST_ACCEPTED", function()

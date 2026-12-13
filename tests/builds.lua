@@ -269,7 +269,7 @@ Is(9102, "downgrade", "and five points of damage do not buy four agility back")
 assert(Become("HUNTER", 8).meleeDPS == 8 and Become("HUNTER", 12).meleeDPS == 2, "a young hunter swings the axe")
 assert(Become("HUNTER", 30).meleeDPS < 1, "a grown one mostly does not")
 assert(Become("MAGE", 8).meleeDPS == 8 and Become("MAGE", 12).meleeDPS == 2, "nor has a young mage changed")
-assert(Become("WARRIOR", 12).meleeDPS == 14, "nor a warrior")
+assert(Become("WARRIOR", 12).meleeDPS == 15, "nor a warrior")
 --    A caster past 20 never swings the staff at all: plain staves stay a tie,
 --    which is what the look offers are for.
 Become("MAGE", 30)
@@ -367,7 +367,7 @@ local function Close(a, b) return math.abs(a - b) < 0.0001 end
 Become("ROGUE", 60)
 local key = ns.profile.key
 assert(key == "combat", "a rogue with no talents yet is scored as combat")
-assert(P:Default("ROGUE", key, "agi") == 2.3 and P:Default("ROGUE", key, "meleeDPS") == 15, "the build's own values")
+assert(P:Default("ROGUE", key, "agi") == 2 and P:Default("ROGUE", key, "meleeDPS") == 8, "the build's own values")
 assert(P:Default("ROGUE", key, "sp") == nil and P:Default("ROGUE", key, "defense") == nil,
     "what a rogue does not weigh is not his to set")
 assert(not ns.profile.custom, "nothing is changed to begin with")
@@ -390,7 +390,7 @@ P:SetValue("ROGUE", key, "agi", 1.2300001)
 assert(Close(ns.db.custom.combat.agi, 1.25), "values snap to the step: " .. tostring(ns.db.custom.combat.agi))
 P:SetValue("ROGUE", key, "agi", 99)
 assert(ns.db.custom.combat.agi == 5, "and stop at the top of the range")
-P:SetValue("ROGUE", key, "agi", 2.2999999)
+P:SetValue("ROGUE", key, "agi", 1.9999999)
 assert(ns.db.custom.combat.agi == nil, "the default again is no change at all")
 assert(not P:SetValue("ROGUE", key, "sp", 2) and ns.db.custom.combat.sp == nil, "spell power is refused for a rogue")
 --     Weapon damage is set the same way.
@@ -429,6 +429,130 @@ for class, builds in pairs(P.classes) do
 end
 Wear(11, nil)
 Wear(12, nil)
+
+-- A stat must be worth the same in either of Forever's tooltip formats.
+do
+    local function Score(stats, slot)
+        return Compare:Score({ stats = stats }, slot or 1, ns.profile)
+    end
+    local checked = 0
+    for class, builds in pairs(P.classes) do
+        for _, build in ipairs(builds) do
+            local p = Become(class, 60, build.key)
+            for chance, rate in pairs({ crit = 14, hit = 10, dodge = 12, parry = 15, block = 5 }) do
+                assert(Close(Score({ [chance] = 0.5 }), Score({ [chance .. "Rating"] = rate / 2 })),
+                    class .. " " .. p.key .. " rating conversion for " .. chance)
+            end
+            assert(Close(Score({ sta = 1 }), Score({ health = 15 })), p.key .. " Stamina")
+            if p.schools then
+                local all = {}
+                for school in pairs(p.schools) do all[school] = 10 end
+                assert(Close(Score(all), p.weights.sp * 10), p.key .. " school shares")
+            end
+            checked = checked + 1
+        end
+    end
+    assert(checked == 30, "all specs and three manual builds")
+    UnitStat = function(_, index) return 12, index == 3 and 19 or 21 end
+    Become("MAGE", 5)
+    assert(Close(Score({ sta = 1 }), Score({ health = 1 })), "the first twenty Stamina grant one health each")
+    assert(Close(Score({ int = 1 }), Score({ mana = 15 })), "Intellect has its own threshold")
+    UnitStat = nil
+    for _, key in ipairs({ "feral", "bear" }) do
+        for _, level in ipairs({ 9, 10, 20, 60 }) do
+            Become("DRUID", level, key)
+            assert(Score({ dps = 21 }, 16) > Score({ dps = 20, str = 2 }, 16), key .. " weapon DPS at " .. level)
+        end
+    end
+    assert(Score({ parry = 1, blockRating = 10, blockValue = 35 }) == 0, "bear cannot parry or block")
+    assert(Score({ dodge = 1 }) > 0, "bear can dodge")
+    Become("PALADIN", 60, "protection")
+    assert(Score({ sp = 10 }) > Score({ str = 10 }) and Score({ holy = 10 }) > Score({ str = 10 }))
+    assert(Score({ parry = 1, blockRating = 10 }) > 0, "shield tank")
+    Become("DRUID", 60, "balance")
+    assert(Score({ arcane = 10 }) > Score({ nature = 10 }) and Score({ nature = 10 }) > 0)
+    Become("HUNTER", 60, "survival")
+    assert(Score({ dps = 1 }, 16) > Score({ agi = 1 }) and Score({ dps = 1 }, 18) > Score({ agi = 1 }))
+    assert(Score({ ap = 20 }) > Score({ rap = 20 }), "general AP also improves melee")
+    assert(Score({ ap = 20, rap = 20 }) == Score({ ap = 20 }), "API aliases are one bonus")
+    assert(Close(Score({ ap = 20, rap = 25 }), Score({ ap = 20 }) + Score({ rap = 5 })))
+    Become("HUNTER", 60, "survival_melee")
+    assert(Score({ dps = 1 }, 16) > 10 * Score({ dps = 1 }, 18), "manual melee Survival")
+    Become("HUNTER", 60, "marksmanship")
+    assert(Score({ expertiseRating = 10 }) == 0, "expertise does not improve shots")
+    assert(Score({ dps = 1 }, 16) < Score({ agi = 1 }))
+    print(("Gear values: ratings, resource thresholds, schools and weapon choices across %d profiles passed"):format(checked))
+end
+
+-- Forever returns a single class tree. Groups can arrive out of order, absent
+-- from expenditure totals and with off-tree talents. Changing bags or moving a
+-- slider should not walk the whole tree. A staged reset is still a preview.
+do
+    local rank, staged, reads = 3, false, 0
+    C_ClassTalents = { GetActiveConfigID = function() return 111 end }
+    C_Traits = {
+        GetConfigInfo = function(id) assert(id == 111); return { treeIDs = { 91 } } end,
+        ConfigHasStagedChanges = function() return staged end,
+        GetGroupDisplayInfoByTreeID = function()
+            return { { groupID = 12, orderIndex = 1 }, { groupID = 13, orderIndex = 2 }, { groupID = 11, orderIndex = 0 } }
+        end,
+        GetTreeNodes = function(tree) reads = reads + 1; assert(tree == 91); return { 41, 42 } end,
+        GetNodeInfo = function(id, node)
+            return { groupIDs = { 12 }, activeEntry = { entryID = node }, ranksPurchased = node == 41 and rank or 0 }
+        end,
+        GetEntryInfo = function(id, entry) return { definitionID = entry + 1 } end,
+        GetDefinitionInfo = function(id) return { spellID = id + 1 } end,
+        GetGroupCurrencyInfo = function(id, groups)
+            assert(groups[3] == 13)
+            return { { traitNodeGroupID = 13, currencyInfos = { { spent = 30 } } } }
+        end,
+    }
+    C_Spell = { GetSpellName = function(id) if id == 43 then return "Careful Aim" end end }
+    local p = Become("HUNTER", 60)
+    assert(p.key == "survival" and Close(p.weights.int, 0.95), "automatic primary group plus cross-tree ranks")
+    assert(Close(P:Default("HUNTER", p.key, "int"), 0.95) and Close(P:Value("HUNTER", p.key, "int"), 0.95))
+    assert(Close(p.weights.mana * 15, 0.35), "flat mana cannot gain Careful Aim")
+    assert(Close(Become("HUNTER", 60, "marksmanship").weights.int, 0.9) and reads == 1, "manual build retains learned ranks")
+    P:SetValue("HUNTER", "marksmanship", "int", 2)
+    staged, rank, P.traitsDirty = true, 5, true
+    assert(Close(Become("HUNTER", 60, "marksmanship").weights.int, 2), "manual values win")
+    assert(Close(P:Default("HUNTER", "marksmanship", "int"), 0.9) and reads == 1, "ignore staged ranks")
+    staged = false
+    P:Reset("marksmanship")
+    assert(Close(Become("HUNTER", 60, "marksmanship").weights.int, 1.3) and reads == 2, "reset uses new default")
+    C_Traits.GetGroupCurrencyInfo = nil
+    P.traitsDirty = true
+    assert(Become("HUNTER", 60).key == "marksmanship", "node ranks when group totals are absent")
+    C_Traits.GetConfigInfo = function() error("unavailable") end
+    P.traitsDirty = true
+    assert(Become("HUNTER", 60).key == "beast_mastery", "safe fallback when the tree is unavailable")
+    C_Traits, C_ClassTalents, C_Spell, P.traits = nil, nil, nil, nil
+
+    local talents
+    GetNumTalents = function(tab) return tab == 2 and #talents or 0 end
+    GetTalentInfo = function(tab, i) return talents[i][1], 0, 1, 1, talents[i][2] end
+    talents = { { "Mental Dexterity", 2 }, { "Mental Quickness", 1 } }
+    assert(Close(Become("SHAMAN", 60).weights.int, 1.5), "partial shaman conversions")
+    talents = { { "Mental Dexterity", 3 }, { "Mental Quickness", 2 } }
+    assert(Close(Become("SHAMAN", 60).weights.int, 2.1), "current AP ratio and spell power")
+    assert(Close(Become("SHAMAN", 60).weights.int, 2.1), "re-reading never stacks")
+    talents = { { "Champion of the Light", 5 } }
+    assert(Close(Become("PALADIN", 60, "retribution").weights.int, 2.3))
+    talents = { { "Spiritual Guidance", 5 } }
+    assert(Close(Become("PRIEST", 30, "holy").weights.spi, 2.05 * 1.5), "leveling applies after talent values")
+    talents = { { "Natural Instinct", 2 } }
+    assert(Close(Become("DRUID", 60, "restoration").weights.int, 2))
+    talents = { { "Natural Reaction", 1 } }
+    assert(Become("DRUID", 60).key == "bear" and Become("DRUID", 60, "feral").key == "feral")
+    talents = { { "Fire and Brimstone", 3 } }
+    local w = Become("WARLOCK", 60, "destruction").weights
+    assert(w.fire > w.shadow, "Fire Destruction")
+    talents = {}
+    w = Become("WARLOCK", 60, "destruction").weights
+    assert(w.shadow > w.fire, "return to Shadow Destruction")
+    GetNumTalents, GetTalentInfo = nil, nil
+    print("Gear talents: live tree groups, previews, off-tree ranks, overrides and reset passed")
+end
 
 ---------------------------------------------------------------------------
 -- And the prompt itself, from loot to the slot

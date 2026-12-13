@@ -324,7 +324,8 @@ feature({ id = "gearwise.spec", page = "gear", group = "Build", label = "Build",
     end,
     get = function() return Gearwise.db.spec end,
     set = function(value) Gearwise:SetOption("spec", value) end,
-    tooltip = "Which build the scores are for. Automatic follows where your talent points went." })
+    tooltip = "Automatic follows your applied talent points. For Feral, Natural Reaction selects Bear. "
+        .. "Survival mixes shots and melee. Choose Survival (Melee) for a melee rotation." })
 feature({ id = "gearwise.mode", page = "gear", group = "Build", label = "Stat priorities", addon = "Gearwise",
     kind = "select", available = gearReady,
     choices = { { "auto", "Automatic" }, { "leveling", "Leveling" }, { "standard", "Standard" } },
@@ -397,8 +398,9 @@ if Gearwise and Gearwise.Profiles and Gearwise.Profiles.STATS then
         hidden = function() return Build() == nil end,
         get = function()
             local _, _, p = Build()
-            return ("%s %s: what one point of each stat is worth when two items are compared.")
-                :format(p.label, p.className)
+            return ("%s %s  \194\183  %s"):format(p.label, p.className, p.leveling
+                and "Leveling totals appear beside the sliders."
+                or "Each value is the score for one point of that stat.")
         end })
     for _, stat in ipairs(Profiles.STATS) do
         feature({ id = "gearwise.value." .. stat.key, page = "gear", group = "Stat values", label = stat.label,
@@ -410,10 +412,20 @@ if Gearwise and Gearwise.Profiles and Gearwise.Profiles.STATS then
             end,
             -- A changed value names the default it replaced.
             text = function()
-                local class, key = Build()
+                local class, key, p = Build()
+                if not p then return stat.label end
                 local value, default = Profiles:Value(class, key, stat.key)
-                if value == default then return stat.label end
-                return ("%s  |cff9d9d9d(default %s)|r"):format(stat.label, Plain(default, stat.step))
+                local note = ""
+                if value ~= default then
+                    note = "default " .. Plain(default, stat.step)
+                elseif p.adjusted and p.adjusted[stat.key] and (stat.key == "spi" or stat.key == "int") and not p.feral then
+                    note = "includes talents"
+                end
+                if p.leveling and value and (stat.key == "sta" or stat.key == "spi") and p.weights[stat.key] ~= value then
+                    note = note .. (note ~= "" and ", " or "") .. "leveling " .. Plain(p.weights[stat.key], 0.001)
+                end
+                if note == "" then return stat.label end
+                return ("%s  |cff9d9d9d(%s)|r"):format(stat.label, note)
             end,
             format = function(value) return Places(stat.step):format(value) end,
             get = function()
@@ -641,16 +653,10 @@ do
     end
 
     local function applyScale()
-        if not (scaleAvailable() and scaleEnabled()) or InCombatLockdown() then return end
         local current, target = UIParent:GetScale(), selectedScale()
         if not sameScale(current, appliedScale) then previousScale = current end
         if not sameScale(current, target) then UIParent:SetScale(target) end
         appliedScale = UIParent:GetScale()
-    end
-
-    local function setScale(value)
-        ns.db.uiScale = normalizeScale(value)
-        applyScale()
     end
 
     local function restoreScale()
@@ -669,21 +675,43 @@ do
         previousScale, appliedScale = nil, nil
     end
 
+    local function syncScale()
+        -- Root scale changes can relayout Blizzard's tracker and Edit Mode systems.
+        if not scaleAvailable() or InCombatLockdown()
+            or (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()) then return end
+        local edit = EditModeManagerFrame
+        if edit and (edit:IsShown() or (edit.IsEditModeActive and edit:IsEditModeActive())) then return end
+        if scaleEnabled() then applyScale()
+        elseif appliedScale then restoreScale() end
+    end
+
+    local function setScale(value)
+        ns.db.uiScale = normalizeScale(value)
+        syncScale()
+    end
+
+    local function queueScale()
+        if pending or (not scaleEnabled() and not appliedScale) then return end
+        pending = true
+        -- Read the root scale after the game's handlers have applied their value.
+        C_Timer.After(0, function()
+            pending = nil
+            syncScale()
+        end)
+    end
+
     local scaleEvents = CreateFrame("Frame")
     scaleEvents:RegisterEvent("PLAYER_LOGIN")
     scaleEvents:SetScript("OnEvent", function(frame, event)
         if event == "PLAYER_LOGIN" then
             frame:RegisterEvent("UI_SCALE_CHANGED")
             frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+            frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+            frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
         end
-        if not scaleEnabled() or pending then return end
-        pending = true
-        -- Read the root scale after the game's handlers have applied their value.
-        C_Timer.After(0, function()
-            pending = nil
-            applyScale()
-        end)
+        queueScale()
     end)
+    if EventRegistry then EventRegistry:RegisterCallback("EditMode.Exit", queueScale, scaleEvents) end
 
     checkbox("miniqol.uiScaleEnabled", "settings", "UI scale", "Use Mini QoL UI scale", nil, scaleEnabled,
         function(value)
@@ -691,7 +719,7 @@ do
             if value then
                 setScale(selectedScale())
             else
-                restoreScale()
+                syncScale()
             end
         end,
         "Scales the whole game interface. Turn this off to use the scale from WoW's Graphics settings.",
