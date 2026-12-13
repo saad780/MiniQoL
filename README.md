@@ -395,6 +395,15 @@ history** shows the lowest price seen each day, and **Your postings** what you
 posted before. After **Post**, the next item is picked for you; **Skip** moves
 on without posting.
 
+**Alt + right-click** a bag item to mark it for auction, or right-click its
+row in **QoL Sell**. A blue **AH** appears on marked slots in the default bags
+and Baganator. Use the same action to remove the mark. The mark stays
+with that item type and variant on your character, including future copies.
+When you talk to an auctioneer with marked items in your bags, **QoL Sell**
+opens the **Marked items** queue and fills in your default price and duration.
+Click **Post marked** for each listing. **Skip** passes over the current item
+for this visit and **All bag items** returns to the regular Sell list.
+
 **QoL Cancel** lists your auctions with their time left. **Undercut scan**
 checks each item's live price and marks the auctions someone has undercut;
 **Cancel undercut** cancels them one click at a time, as the game requires.

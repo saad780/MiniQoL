@@ -558,7 +558,20 @@ function A:TooltipLine(tooltip, data, header)
 end
 
 function A:HookTooltips()
-    ns.Theme:RegisterItemTooltip(function(tooltip, data, header) self:TooltipLine(tooltip, data, header) end)
+    ns.Theme:RegisterItemTooltip(function(tooltip, data, header)
+        if tooltip == GameTooltip and self:AuctionMarks() and readable(data) and readable(data.guid)
+            and C_Item.GetItemLocation then
+            local loc = C_Item.GetItemLocation(data.guid)
+            if loc and loc:IsBagAndSlot() then
+                local key = self:MarkableBagItem(loc:GetBagAndSlot())
+                if key and self:IsAuctionMarked(key) then
+                    header()
+                    tooltip:AddLine("Marked for auction", 0.4, 0.8, 1)
+                end
+            end
+        end
+        self:TooltipLine(tooltip, data, header)
+    end)
     local events = CreateFrame("Frame")
     events:RegisterEvent("BAG_UPDATE_DELAYED")
     events:RegisterEvent("PLAYER_ENTERING_WORLD")

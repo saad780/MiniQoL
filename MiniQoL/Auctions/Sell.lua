@@ -51,6 +51,9 @@ function Sell:Build()
     self.search:SetPoint("LEFT", tb, "LEFT", 6, 0)
     self.search:SetWidth(BAGS_W - 6)
     self.search:HookScript("OnTextChanged", function() self:PaintBags() end)
+    self.marked = UI.Button(tb, "Marked items", 110, function() self:SetMarkedMode(not self.markedOnly) end)
+    self.marked:SetPoint("LEFT", self.search, "RIGHT", 8, 0)
+    UI.Tip(self.marked, "Auction marks", "Alt + right-click a bag item to toggle its auction mark. Right-click a QoL Sell row for the same option.")
 
     local body = self.body
     local bags = UI.Inset(body)
@@ -67,18 +70,29 @@ function Sell:Build()
         columns = {
             { title = "Item", icon = true, draw = function(cell, row)
                 UI.Cells.Item(cell, row)
-                if peddler and canVendor(row) and A:StillInBag(row) and peddler.isBagItemMarked(row.bag, row.slot) then
-                    cell.text:SetText("|TInterface\\AddOns\\MiniQoL\\Modules\\Peddler\\coins:13:13|t " .. row.name)
+                local vendor = peddler and canVendor(row) and A:StillInBag(row) and peddler.isBagItemMarked(row.bag, row.slot)
+                local auction = A:IsAuctionMarked(row.key)
+                if vendor or auction then
+                    local prefix = vendor and "|TInterface\\AddOns\\MiniQoL\\Modules\\Peddler\\coins:13:13|t " or ""
+                    cell.text:SetText(prefix .. (auction and "|cff66ccff[AH]|r " or "") .. row.name)
                 end
             end },
             { title = "Qty", width = 42, align = "RIGHT", draw = UI.Cells.Number("count") },
             { title = "Auction", width = 84, align = "RIGHT",
               draw = function(cell, row) cell.text:SetText(UI.Money(A:PriceOf(row.id))) end },
         },
-        onClick = function(row, button)
+        onClick = function(row, button, owner)
             if peddler and peddler.isMarkClick(button) then
                 if not A:Resolve(row) then self:RefreshInventory(true); return end
                 if canVendor(row) then peddler.toggleBagMark(row.bag, row.slot) end
+            elseif A:AuctionMarkClick(button) then
+                if A:Resolve(row) then A:ToggleAuctionMark(row.bag, row.slot) end
+            elseif button == "RightButton" then
+                ns.ContextMenu(owner, function(_, menu)
+                    menu:CreateButton(A:IsAuctionMarked(row.key) and "Remove auction mark" or "Mark for auction", function()
+                        if A:Resolve(row) then A:ToggleAuctionMark(row.bag, row.slot) end
+                    end)
+                end)
             else
                 self:Select(row)
             end
@@ -88,7 +102,7 @@ function Sell:Build()
             updateRowTooltip(frame)
         end,
         highlight = function(row) return A:HighlightSellItem(row) end,
-        selected = function(row) return self.item ~= nil and row.id == self.item.id end,
+        selected = function(row) return self.item ~= nil and row.bagKey == self.item.bagKey end,
         empty = "Nothing in your bags can be sold here." })
     self.bags:SetPoint("TOPLEFT", 4, -4)
     self.bags:SetPoint("BOTTOMRIGHT", -4, 4)
@@ -258,7 +272,9 @@ function Sell:Opened()
     end
     self.histTabs:Select(self.histTab or 1)
     self:PaintBags()
-    if self.item and A:Resolve(self.item) then self:Load()
+    if self.pendingMarked then self:RefreshInventory()
+    elseif self.markedOnly and not self.item then self:ChooseMarked()
+    elseif self.item and A:Resolve(self.item) then self:Load()
     else self.item = nil; self:Paint() end
 end
 
@@ -271,13 +287,13 @@ end
 
 function Sell:PaintBags()
     if not self.inventory then
-        self.inventory, self.pendingBagItems, self.bagItemIDs = A:Bags()
+        self.inventory, self.pendingBagItems, self.bagItemIDs = A:Bags(self.markedOnly)
         self.inventoryDuringScan = A.scan ~= nil
     end
     local filter = self.search:GetText():lower()
     local rows, list, class = {}, {}, nil
     for _, row in ipairs(self.inventory) do
-        if self.item and row.id == self.item.id then
+        if self.item and row.bagKey == self.item.bagKey then
             self.item.count, self.item.name = row.count, row.name
             self.item.icon, self.item.quality, self.item.link = row.icon, row.quality, row.link
         end
@@ -292,26 +308,57 @@ function Sell:PaintBags()
         end
     end
     self.bagRows = rows
-    self.bags:SetEmpty(next(self.pendingBagItems) and "Loading bag item details…" or "Nothing in your bags can be sold here.")
+    self.bags:SetEmpty(next(self.pendingBagItems) and "Loading bag item details…"
+        or self.markedOnly and "No auction-marked items in your bags." or "Nothing in your bags can be sold here.")
     self.bags:SetRows(list)
 end
 
 function Sell:FindRow(id)
-    for _, row in ipairs(self.bagRows or {}) do if row.id == id then return row end end
+    for _, row in ipairs(self.bagRows or {}) do if row.bagKey == id then return row end end
 end
 
 function Sell:NextRow(id)
     local rows = self.bagRows or {}
     for i, row in ipairs(rows) do
-        if row.id == id then return rows[i + 1] end
+        if row.bagKey == id then return rows[i + 1] end
     end
+end
+
+function Sell:SetMarkedMode(enabled)
+    if self.pendingMarked then return end
+    self.markedOnly = enabled
+    self.skippedMarks = enabled and {} or nil
+    self.item, self.inventory, self.pendingNext = nil, nil, nil
+    self:CancelQueries()
+    self:Status("")
+    self.search:SetText("")
+    self:PaintBags()
+    if enabled then self:ChooseMarked()
+    else self:ShowHistory(self.histTab or 1); self:Paint() end
+end
+
+function Sell:ChooseMarked()
+    for _, row in ipairs(self.bagRows) do
+        if not self.skippedMarks[row.bagKey] and A:PostLimit(row) > 0 then
+            self:Select(row)
+            return
+        end
+    end
+    self.item = nil
+    self:CancelQueries()
+    self.listings:SetRows({})
+    self.listings:SetEmpty("Choose an item to see who is selling it.")
+    self:ShowHistory(self.histTab or 1)
+    self:Paint()
 end
 
 ---------------------------------------------------------------------------
 -- The item
 ---------------------------------------------------------------------------
 function Sell:Select(row)
+    if self.pendingMarked then return end
     if not A:Resolve(row) then self:RefreshInventory(true); return end
+    if self.markedOnly then self.skippedMarks[row.bagKey] = nil end
     self.item = row
     self.priceEdited, self.live, self.full = false, false, nil
     self.listingsRows, self.competitor, self.owned, self.suggested, self.reasonText = {}, nil, nil, nil, nil
@@ -326,7 +373,14 @@ function Sell:Select(row)
 end
 
 function Sell:Skip()
-    local nextRow = self.item and self:NextRow(self.item.id) or (self.bagRows or {})[1]
+    if self.pendingMarked then return end
+    if self.markedOnly then
+        if self.item then self.skippedMarks[self.item.bagKey] = true end
+        self:Status("")
+        self:ChooseMarked()
+        return
+    end
+    local nextRow = self.item and self:NextRow(self.item.bagKey) or (self.bagRows or {})[1]
     if nextRow then self:Select(nextRow) end
 end
 
@@ -334,7 +388,7 @@ function Sell:Load()
     local item = self.item
     if not item then return end
     A:VendorPrice(item) -- request uncached vendor data before the player clicks Post
-    local quote = self.quotes and self.quotes[item.id]
+    local quote = self.quotes and self.quotes[item.bagKey]
     if quote and GetServerTime() - quote.at < QUOTE_SECONDS and A.SameKey(quote.key, item.key) then
         self.queued = nil
         if self.request and not self.request.sent then self:CancelQueries() end
@@ -358,7 +412,7 @@ function Sell:Load()
             for id, old in pairs(self.quotes) do
                 if now - old.at >= QUOTE_SECONDS then self.quotes[id] = nil end
             end
-            self.quotes[item.id] = { key = item.key, rows = rows, at = now }
+            self.quotes[item.bagKey] = { key = item.key, rows = rows, at = now }
         end
         self:GotListings(rows, full)
     end, function(text)
@@ -437,7 +491,9 @@ function Sell:Paint()
     self.qty:SetEnabled(has and limit > 1)
     self.max:SetEnabled(has and limit > 1)
     self.money:SetEnabled(has)
-    self.skip:SetEnabled((self.bagRows and #self.bagRows > 0) or false)
+    self.marked:SetText(self.markedOnly and "All bag items" or "Marked items")
+    self.marked:SetEnabled(not self.pendingMarked)
+    self.skip:SetEnabled(not self.pendingMarked and self.bagRows and #self.bagRows > 0 or false)
     for i, b in ipairs(self.durations) do
         b:SetChecked(self.duration == i)
         b:SetEnabled(has)
@@ -473,15 +529,17 @@ function Sell:Paint()
     UI.Color(self.deposit, deposit and deposit > money and UI.RED or UI.WHITE)
     self.totalPrice:SetText(has and qty > 0 and price > 0 and UI.Money(qty * price) or "-")
     local ok = deposit and deposit <= money and (self.live or self.priceEdited) and AH.IsThrottledMessageSystemReady()
-    self.post:SetEnabled(ok or false)
+    self.post:SetText(self.markedOnly and "Post marked" or "Post")
+    self.post:SetEnabled(not self.pendingMarked and ok or false)
 end
 
 function Sell:Post(acceptedDeposit, acceptedVendorTotal)
     local item = self.item
     if not item or not self.post:IsEnabled() then return end
+    if self.markedOnly and not A:IsAuctionMarked(item.key) then self:RefreshInventory(); return end
     local qty, price, duration = self.qty:GetNumber(), self.money:GetValue(), self.duration
     self.money:ClearFocus()
-    local posted, reason, deposit, vendorTotal = A:Post(item, qty, price, duration, acceptedDeposit, acceptedVendorTotal)
+    local posted, reason, deposit, vendorTotal = A:Post(item, qty, price, duration, acceptedDeposit, acceptedVendorTotal, self.markedOnly)
     if reason == "belowVendor" then
         local buyout = qty * price
         local text = ("Total buyout  %s\nDeposit  %s\nVendor value  %s\nPost for %s less than vendor?")
@@ -496,11 +554,16 @@ function Sell:Post(acceptedDeposit, acceptedVendorTotal)
         end)
     elseif reason == "vendorPending" then
         self:Status("Loading the vendor price. Click Post again in a moment.")
+    elseif posted and self.markedOnly then
+        self.pendingMarked = { key = item.bagKey, id = item.id, qty = qty, price = price, remaining = math.max(0, item.count - qty) }
+        self:Status(A.pendingFrame and "Confirm the post to continue." or "Waiting for the auction house...")
+        self:Paint()
+        if not A.pendingFrame then self:WaitForMarkedPost() end
     elseif posted then
-        if self.quotes then self.quotes[item.id] = nil end
+        if self.quotes then self.quotes[item.bagKey] = nil end
         self:Status(("Posted %s x%d at %s each."):format(item.name, qty, UI.Money(price)))
-        local nextRow = A:Pricing().nextItem and self:NextRow(item.id)
-        self.pendingNext = nextRow and nextRow.id or nil
+        local nextRow = A:Pricing().nextItem and self:NextRow(item.bagKey)
+        self.pendingNext = nextRow and nextRow.bagKey or nil
         self.item = nil
         self:CancelQueries()
         self.listings:SetRows({})
@@ -513,11 +576,51 @@ function Sell:Post(acceptedDeposit, acceptedVendorTotal)
     end
 end
 
+function Sell:WaitForMarkedPost()
+    local pending = self.pendingMarked
+    if not pending then return end
+    C_Timer.After(15, function()
+        if self.pendingMarked == pending then self:FailedMarkedPost("Check your auctions before retrying.") end
+    end)
+end
+
+function Sell:FailedMarkedPost(message)
+    A:ClearPendingPost()
+    self.pendingMarked = nil
+    self:Status(message, UI.RED)
+    self:Paint()
+end
+
+function Sell:MarkedPostCreated()
+    local pending = self.pendingMarked
+    if not pending then return end
+    pending.created = true
+    -- Either event can come first. Rebuild from the bags before offering
+    -- another post, including a second copy of the same non-commodity.
+    C_Timer.After(0, function()
+        if self.pendingMarked == pending then self:RefreshInventory() end
+    end)
+end
+
 function Sell:RefreshInventory(contentsChanged)
     self.inventory, self.inventoryDuringScan, self.bagDataChanged = nil, nil, nil
     if not self:IsVisible() then return end
     self:PaintBags()
-    if contentsChanged and self.pendingNext then
+    local pending = self.pendingMarked
+    if pending then
+        local remaining = 0
+        for _, row in ipairs(self.inventory) do
+            if row.bagKey == pending.key then remaining = row.count; break end
+        end
+        if pending.created and remaining <= pending.remaining then
+            self.pendingMarked = nil
+            A:RecordPost(pending.id, pending.price, pending.qty)
+            self:Status("")
+            self:ChooseMarked()
+        end
+    elseif self.markedOnly then
+        if not self.item or not A:IsAuctionMarked(self.item.key) or not A:Resolve(self.item) then self:ChooseMarked() end
+    elseif contentsChanged and self.pendingNext then
         local row = self:FindRow(self.pendingNext)
         self.pendingNext = nil
         if row then self:Select(row) end

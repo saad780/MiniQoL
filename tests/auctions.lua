@@ -169,7 +169,7 @@ function GameTooltip:ClearLines() self.lines = nil end
 function GameTooltip:SetBagItem(bagID, slot)
     local info = assert(C_Container.GetContainerItemInfo(bagID, slot))
     self.bag, self.slot, self.lines = bagID, slot, nil
-    for _, callback in ipairs(tooltipCalls) do callback(self, { id = info.key.itemID, hyperlink = info.hyperlink }) end
+    for _, callback in ipairs(tooltipCalls) do callback(self, { id = info.key.itemID, hyperlink = info.hyperlink, guid = info.guid }) end
     self:Show()
 end
 function GameTooltip:SetHyperlink(link) self.link = link end
@@ -216,6 +216,20 @@ local bag = {
     { itemName = "Ore", stackCount = 20, key = ore, guid = "O", iconFileID = 33 },
 }
 local modified, vendorMarks = false, {}
+local altDown, controlDown = false, false
+local mouseFocus, combat
+function IsAltKeyDown() return altDown end
+function IsControlKeyDown() return controlDown end
+function IsShiftKeyDown() return false end
+function GetMouseFoci() return { mouseFocus } end
+function InCombatLockdown() return combat end
+function GetCursorInfo() end
+function SpellIsTargeting() return false end
+local auctionBadge, baganatorRefreshes = nil, 0
+Baganator = { API = {
+    RegisterCornerWidget = function(_, id, update, create) auctionBadge = { id = id, update = update, create = create } end,
+    RequestItemButtonsRefresh = function() baganatorRefreshes = baganatorRefreshes + 1 end,
+} }
 local peddler = {
     isMarkClick = function(button) return modified and button == "RightButton" end,
     isBagItemMarked = function(_, slot) return vendorMarks[bag[slot].key] end,
@@ -227,7 +241,9 @@ local peddler = {
 MiniQoLRuntime = { namespaces = { Peddler = not vendorDisabled and peddler or nil } }
 local classes = { [1] = 7, [2] = 2, [3] = 7 }
 local requestedItems = {}
-ItemLocation = { CreateFromBagAndSlot = function(_, b, s) return { bag = b, slot = s } end }
+ItemLocation = { CreateFromBagAndSlot = function(_, b, s)
+    return { bag = b, slot = s, IsBagAndSlot = function() return true end, GetBagAndSlot = function() return b, s end }
+end }
 C_Item = {
     GetItemInfo = function() if vendorValue then return "Cached", nil, nil, nil, nil, nil, nil, nil, nil, nil, vendorValue end end,
     GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, classes[id] end,
@@ -236,6 +252,11 @@ C_Item = {
     RequestLoadItemDataByID = function(id) requestedItems[id] = true end,
     DoesItemExist = function(loc) return bag[loc.slot] ~= nil end,
     GetItemGUID = function(loc) return bag[loc.slot] and bag[loc.slot].guid end,
+    GetItemLocation = function(guid)
+        for slot, item in pairs(bag) do
+            if item.guid == guid then return ItemLocation:CreateFromBagAndSlot(0, slot) end
+        end
+    end,
 }
 C_Container = {
     GetContainerNumSlots = function(b) return b == 0 and 4 or 0 end,
@@ -299,6 +320,8 @@ C_WowTokenUI = { ShouldDisplayInAuctionHouse = function() return false end }
 
 local ns = { db = { auctionPricing = { mode = "match", percent = 6, fixed = 1, fallback = "vendor", multiplier = 2 },
     auctionSearches = { "Herbs" } }, RegisterFeature = noop }
+local playerKey = "test@Forever"
+ns.Characters = { PlayerKey = function() return playerKey end, Realm = GetRealmName }
 local addonList = { "MiniQoL", "Blizzard_AuctionHouseUI", "MarketeerMarketSnapshots", "MarketeerForever",
     "Auctionator", "AHledger", "OtherAuctionTools" }
 local activeAddons = { MiniQoL = true, Blizzard_AuctionHouseUI = true, MarketeerMarketSnapshots = true,
@@ -1018,7 +1041,7 @@ do
     tip.lines = nil
     tooltipCalls[1](tip, { hyperlink = "|Hitem:2::::::37|h" })
     assert(tip.lines[4][1] == "Auction ×2" and tip.lines[4][2] == GetMoneyString(10000), "auction value counts the exact suffix")
-    IsShiftKeyDown = nil
+    IsShiftKeyDown = function() return false end
     C_Container.GetContainerNumSlots, C_Container.GetContainerItemInfo = slots, containerInfo
     GameTooltip:Hide()
     tooltipEvents:Fire("OnEvent", "BAG_UPDATE_DELAYED")
@@ -1119,7 +1142,126 @@ do
     assert(pace(1) == "Waiting for another full scan", "a distant pair cannot be used to estimate new sales")
 end
 AuctionHouseFrame:SetDisplayMode({ "BrowseResultsFrame" })
-print("Auction tabs: buying, shopping lists and Auctionator import, filters, settings and their migration, selling with stacks, durations and next item, undercut scan and cancelling, full scans, price history and tooltips passed")
+
+---------------------------------------------------------------------------
+-- Persistent auction marks
+---------------------------------------------------------------------------
+do
+    local savedBag, savedListings = bag, herbRows
+    local variant = key(2, 37)
+    variant.itemLevel = 40
+    bag = {
+        { itemID = 1, itemName = "Herb", stackCount = 4, key = herb, guid = "newH" },
+        { itemID = 2, itemName = "Sword", stackCount = 1, key = sword, guid = "baseS" },
+        { itemID = 2, itemName = "Sword", stackCount = 1, key = variant, guid = "highS" },
+        { itemID = 3, itemName = "Ore", stackCount = 20, key = ore, guid = "newO" },
+    }
+    local stock = widget("Frame")
+    local function bagButton(slot, bagID, parent)
+        local frame = widget("ItemButton", parent)
+        function frame:GetSlotAndBagID() return slot, bagID or 0 end
+        return frame
+    end
+    local liveHerb, liveSword = bagButton(1, 0, stock), bagButton(3)
+    function stock:EnumerateValidItems() return ipairs({ liveHerb }) end
+    function ContainerFrameUtil_EnumerateContainerFrames() return ipairs({ stock }) end
+    local function mouseEvent(name, button)
+        assert(A.listener.registered[name])
+        A.listener:Fire("OnEvent", name, button)
+    end
+    local function bagClick(frame, button)
+        mouseFocus = widget("Frame", frame)
+        mouseEvent("GLOBAL_MOUSE_DOWN", button)
+        mouseEvent("GLOBAL_MOUSE_UP", button)
+        runTimers()
+    end
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
+    altDown, controlDown = true, true
+    bagClick(liveHerb, "RightButton")
+    controlDown = false
+    bagClick(liveHerb, "LeftButton")
+    bagClick(bagButton(1, 6), "RightButton")
+    bagClick(widget("Button"), "RightButton")
+    combat = true
+    bagClick(liveHerb, "RightButton")
+    combat = false
+    mouseFocus = liveHerb
+    mouseEvent("GLOBAL_MOUSE_DOWN", "RightButton")
+    bag[1].guid = "moved-before-release"
+    mouseEvent("GLOBAL_MOUSE_UP", "RightButton")
+    assert(not A:AuctionMarks(), "only Alt-right-click in a carried bag toggles an auction mark")
+    bagClick(liveHerb, "RightButton")
+    bagClick(liveSword, "RightButton")
+    altDown = false
+    assert(A:IsAuctionMarked(herb) and A:IsAuctionMarked(variant) and not A:IsAuctionMarked(sword),
+        "marks distinguish auction variants")
+    local badge = auctionBadge.create(liveSword)
+    assert(auctionBadge.id == "miniqol_auction_mark" and auctionBadge.update(badge, { itemID = 2 })
+        and not auctionBadge.update(badge, { itemID = 3 }) and baganatorRefreshes == 2,
+        "Baganator refreshes the badge against the current item in the live slot")
+    local stockBadge = assert(liveHerb.children[#liveHerb.children])
+    assert(stockBadge:IsShown() and stockBadge.children[1]:GetText() == "AH")
+    playerKey = "alt@Forever"
+    assert(not A:IsAuctionMarked(herb))
+    playerKey = "test@Forever"
+    GameTooltip:SetBagItem(0, 1)
+    assert(GameTooltip.lines[3][1] == "Marked for auction")
+
+    herbRows = { { unitPrice = 1000, quantity = 15 } }
+    local settings = A:Pricing()
+    local oldMode, oldPercent, oldDuration = settings.mode, settings.percent, settings.duration
+    settings.mode, settings.percent, settings.duration = "percent", 10, 1
+    bag[1].guid = "replacementH"
+    tabs:SetSelected("OtherAddon")
+    local before = #calls
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
+    runTimers()
+    assert(sell:IsVisible() and sell.markedOnly and #sell.bagRows == 2 and sell.item.guid == "replacementH",
+        "opening prepares marks for future copies without including unmarked variants or items")
+    event(sell, "COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+    assert(sell.money:GetValue() == 900 and sell.duration == 1 and sell.qty:GetNumber() == 4)
+    for i = before + 1, #calls do assert(not calls[i][1]:find("^post "), "opening never posts") end
+
+    local posts = #A:Postings("1")
+    click(sell.post)
+    assert(last("confirm commodity")[6] == 900 and not sell.post:IsEnabled() and #A:Postings("1") == posts)
+    AuctionHouseFrame:SetDialogOverlayShown(false)
+    assert(not sell.pendingMarked and sell.post:IsEnabled() and #A:Postings("1") == posts,
+        "cancelling the stock confirmation keeps the same listing ready to review")
+    click(sell.post)
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_AUCTION_CREATED", 448)
+    A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
+    assert(sell.pendingMarked and sell.item.key == herb, "wait for the bags to reflect the post")
+    bag[1] = nil
+    AuctionHouseFrame:SetDialogOverlayShown(false)
+    A.listener:Fire("OnEvent", "BAG_UPDATE_DELAYED")
+    assert(not stockBadge:IsShown(), "the bag badge clears when the slot is emptied")
+    assert(not sell.pendingMarked and sell.item.key == variant and #A:Postings("1") == posts + 1)
+    assert(A:IsAuctionMarked(herb), "successful posting leaves the mark in place")
+    event(sell, "ITEM_SEARCH_RESULTS_UPDATED", variant)
+    click(sell.skip)
+    assert(not sell.item and A:IsAuctionMarked(variant), "skipping leaves the persistent mark in place")
+    click(sell.marked)
+    assert(not sell.markedOnly and sell:FindRow("2:37") and sell:FindRow("2:37@40"))
+    for _, row in ipairs(rows(sell.bags)) do
+        if row.data and row.data.key == variant then
+            row:Click("RightButton")
+            pick(lastMenu, "Remove auction mark")
+            break
+        end
+    end
+    assert(not A:IsAuctionMarked(variant) and not auctionBadge.update(badge, { itemID = 2 }))
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
+    tabs:SetSelected("OtherAddon")
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
+    runTimers()
+    assert(not sell:IsVisible(), "marks with no carried copies leave the opening tab alone")
+    A.listener:Fire("OnEvent", "AUCTION_HOUSE_CLOSED")
+    settings.mode, settings.percent, settings.duration = oldMode, oldPercent, oldDuration
+    bag, herbRows = savedBag, savedListings
+    ContainerFrameUtil_EnumerateContainerFrames, mouseFocus = nil, nil
+end
+print("Auction tabs: buying, filters, shopping lists, selling, persistent auction marks, cancelling, full scans, history and tooltips passed")
 
 ---------------------------------------------------------------------------
 -- Layout dump for previews

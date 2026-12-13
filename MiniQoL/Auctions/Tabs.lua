@@ -267,7 +267,17 @@ function A:Attach()
     -- Blizzard also dismisses this overlay on cancellation and AH close.
     -- Its confirmation must never retain a cancelled Mini QoL posting.
     hooksecurefunc(AuctionHouseFrame, "SetDialogOverlayShown", function(_, shown)
-        if not shown then self:ClearPendingPost() end
+        if not shown then
+            local frame = self.pendingFrame
+            -- The stock ConfirmPost clears its saved arguments when accepted.
+            local confirmed = frame and frame.pendingPost ~= self.pendingArgs
+            self:ClearPendingPost()
+            local sell = self.sellView
+            if frame and sell and sell.pendingMarked then
+                if confirmed or sell.pendingMarked.created then sell:WaitForMarkedPost()
+                else sell:FailedMarkedPost("Post cancelled.") end
+            end
+        end
     end)
     self.buyView = self:NewView("Buy", "QoL Buy", A.BuyView, "Mini QoL - Buy")
     self.sellView = self:NewView("Sell", "QoL Sell", A.SellView, "Mini QoL - Sell")
@@ -308,6 +318,12 @@ function A:Start()
     if self.listener or not AH then return end
     self:Pricing()
     self:HookTooltips()
+    self:ConnectBaganatorMarks()
+    if EventRegistry then
+        EventRegistry:RegisterCallback("ContainerFrame.OpenBag", function()
+            C_Timer.After(0, function() self:RefreshStockAuctionMarks() end)
+        end, self)
+    end
     self.warnedAddons = {}
     for i = 1, C_AddOns.GetNumAddOns() do
         local name = C_AddOns.GetAddOnInfo(i)
@@ -318,21 +334,53 @@ function A:Start()
     self.listener:RegisterEvent("ADDON_LOADED")
     self.listener:RegisterEvent("AUCTION_HOUSE_SHOW")
     self.listener:RegisterEvent("AUCTION_HOUSE_CLOSED")
+    self.listener:RegisterEvent("AUCTION_HOUSE_SHOW_ERROR")
     self.listener:RegisterEvent("BAG_UPDATE_DELAYED")
+    self.listener:RegisterEvent("GLOBAL_MOUSE_DOWN")
+    self.listener:RegisterEvent("GLOBAL_MOUSE_UP")
+    self.listener:RegisterEvent("PLAYER_REGEN_ENABLED")
     local priceChanges = { AUCTION_HOUSE_AUCTION_CREATED = true, AUCTION_CANCELED = true, AUCTION_HOUSE_PURCHASE_COMPLETED = true }
     for event in pairs(priceChanges) do self.listener:RegisterEvent(event) end
     self.listener:SetScript("OnEvent", function(_, event, arg)
+        if event == "GLOBAL_MOUSE_DOWN" or event == "GLOBAL_MOUSE_UP" then
+            self:AuctionMarkMouse(event, arg)
+            return
+        end
+        if event == "PLAYER_REGEN_ENABLED" then
+            self:RefreshStockAuctionMarks()
+            return
+        end
         if event == "BAG_UPDATE_DELAYED" then
+            self:RefreshStockAuctionMarks()
             if self.sellView then self.sellView:RefreshInventory(true) end
             return
         end
         if priceChanges[event] then
             if self.sellView then self.sellView.quotes = nil end
+            if event == "AUCTION_HOUSE_AUCTION_CREATED" and self.sellView then self.sellView:MarkedPostCreated() end
+            return
+        end
+        if event == "AUCTION_HOUSE_SHOW_ERROR" then
+            if self.sellView and self.sellView.pendingMarked and not self.sellView.pendingMarked.created then
+                self.sellView:FailedMarkedPost(AuctionHouseUtil.GetErrorText(arg))
+            end
             return
         end
         if event == "AUCTION_HOUSE_SHOW" then
             if not self.atAuctionHouse then
                 self.atAuctionHouse = true
+                local visit = {}
+                self.auctionVisit = visit
+                local marks = self:AuctionMarks()
+                if marks and next(marks) then
+                    -- Give the stock auction house a chance to select its opening tab.
+                    C_Timer.After(0, function()
+                        if self.auctionVisit ~= visit or not self.sellView or not AuctionHouseFrame:IsShown() then return end
+                        if #self:Bags(true) == 0 then return end
+                        LibStub("LibAHTab-1-0"):SetSelected("MiniQoLSell")
+                        self.sellView:SetMarkedMode(true)
+                    end)
+                end
                 self:ScheduleAutoScan()
             end
             return
@@ -341,6 +389,10 @@ function A:Start()
             -- Live listings are not worth keeping between visits.
             if event == "AUCTION_HOUSE_CLOSED" then
                 self.atAuctionHouse = false
+                self.auctionVisit = nil
+                if self.sellView then
+                    self.sellView.pendingMarked, self.sellView.markedOnly, self.sellView.skippedMarks = nil, nil, nil
+                end
                 self:ScheduleAutoScan()
                 if self.scanBar then self.scanBar:Hide() end
                 for _, view in ipairs(self.views or {}) do view.stale = true end
@@ -348,7 +400,10 @@ function A:Start()
             self:ScanEvent(event)
             return
         end
-        if event == "ADDON_LOADED" then self:CheckAuctionAddon(arg) end
+        if event == "ADDON_LOADED" then
+            self:CheckAuctionAddon(arg)
+            if arg == "Baganator" then self:ConnectBaganatorMarks() end
+        end
         if (event == "ADDON_LOADED" and arg == "Blizzard_AuctionHouseUI")
             or (event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and arg == Enum.PlayerInteractionType.Auctioneer) then
             self:Attach()

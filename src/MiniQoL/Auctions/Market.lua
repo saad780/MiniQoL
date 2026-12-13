@@ -107,10 +107,169 @@ local function instant(id)
     if C_Item and C_Item.GetItemInfoInstant then return C_Item.GetItemInfoInstant(id) end
 end
 
+-- Price history can share a key across item levels. Bag rows and marks must
+-- keep those variants separate so the player posts the one they chose.
+function A:BagKey(key)
+    local id = self:KeyString(key)
+    local level = key.itemLevel or 0
+    return level > 0 and (id .. "@" .. level) or id
+end
+
+function A:AuctionMarks(create)
+    local marks = ns.db.auctionMarks
+    if not marks and not create then return end
+    local character = ns.Characters.PlayerKey()
+    if not character then return end
+    if not marks then marks = {}; ns.db.auctionMarks = marks end
+    if not marks[character] and create then marks[character] = {} end
+    return marks[character]
+end
+
+function A:IsAuctionMarked(key)
+    local marks = self:AuctionMarks()
+    return marks and marks[self:BagKey(key)] == true
+end
+
+function A:AuctionMarkClick(button)
+    return button == "RightButton" and IsAltKeyDown() and not IsControlKeyDown() and not IsShiftKeyDown()
+end
+
+local function playerBag(bag)
+    return type(bag) == "number" and bag >= BACKPACK_CONTAINER and bag <= (Enum.BagIndex.ReagentBag or NUM_BAG_SLOTS)
+end
+
+function A:MarkableBagItem(bag, slot)
+    if not playerBag(bag) or type(slot) ~= "number" then return end
+    local info = C_Container.GetContainerItemInfo(bag, slot)
+    if not info or info.isBound then return nil, info end
+    local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
+    return AH.GetItemKeyFromItem(loc), info
+end
+
+function A:ToggleAuctionMark(bag, slot)
+    local key, info = self:MarkableBagItem(bag, slot)
+    if not key then
+        ns:Print(info and info.isBound and "Bound items can't be marked for auction."
+            or "Couldn't read this item's auction details. Try again in a moment.")
+        return
+    end
+    local marks = self:AuctionMarks(true)
+    if not marks then return end
+    local id = self:BagKey(key)
+    marks[id] = not marks[id] or nil
+    local name = info.hyperlink or info.itemName or ("Item #" .. key.itemID)
+    ns:Print((marks[id] and "Marked %s for auction." or "Removed the auction mark from %s."):format(name))
+    if self.sellView then self.sellView:RefreshInventory() end
+    self:RefreshAuctionBagMarks()
+    if GameTooltip.RefreshDataNextUpdate and not GameTooltip:IsForbidden() then GameTooltip:RefreshDataNextUpdate() end
+end
+
+local function bagButtonSlot(button)
+    if button:IsForbidden() or not button.GetSlotAndBagID then return end
+    local slot, bag = button:GetSlotAndBagID()
+    if playerBag(bag) and type(slot) == "number" and slot > 0 then return bag, slot end
+end
+
+local function focusedBagSlot()
+    local frame = (GetMouseFoci() or {})[1]
+    while frame and not frame:IsForbidden() do
+        local bag, slot = bagButtonSlot(frame)
+        if bag then return frame, bag, slot end
+        frame = frame:GetParent()
+    end
+end
+
+local function slotGUID(bag, slot)
+    local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
+    return C_Item.DoesItemExist(loc) and C_Item.GetItemGUID(loc)
+end
+
+-- Handle the real input independently of which addon created the item button.
+-- A bag may have copied Blizzard's click methods before Mini QoL started.
+function A:AuctionMarkMouse(event, button)
+    if button ~= "RightButton" then return end
+    local pressed = self.auctionMarkPress
+    self.auctionMarkPress = nil
+    if not self:AuctionMarkClick(button) or InCombatLockdown() or GetCursorInfo() or SpellIsTargeting() then return end
+    local peddler = MiniQoLRuntime and MiniQoLRuntime.namespaces.Peddler
+    if peddler and peddler.isMarkClick(button) then return end
+    local frame, bag, slot = focusedBagSlot()
+    if not frame then return end
+    local guid = slotGUID(bag, slot)
+    if not guid then return end
+    if event == "GLOBAL_MOUSE_DOWN" then
+        self.auctionMarkPress = { frame = frame, bag = bag, slot = slot, guid = guid }
+    elseif pressed and frame == pressed.frame and bag == pressed.bag and slot == pressed.slot and guid == pressed.guid then
+        C_Timer.After(0, function()
+            if not InCombatLockdown() and slotGUID(bag, slot) == guid then self:ToggleAuctionMark(bag, slot) end
+        end)
+    end
+end
+
+local function createAuctionBadge(button)
+    local badge = CreateFrame("Frame", nil, button)
+    badge:SetSize(19, 12)
+    badge.button = button
+    local text = badge:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    text:SetPoint("CENTER")
+    text:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+    text:SetTextColor(0.4, 0.8, 1)
+    text:SetText("AH")
+    return badge
+end
+
+local function markedBagButton(button, expectedID)
+    local bag, slot = bagButtonSlot(button)
+    if not bag then return false end
+    local key, info = A:MarkableBagItem(bag, slot)
+    return key and (not expectedID or info.itemID == expectedID) and A:IsAuctionMarked(key) or false
+end
+
+function A:ConnectBaganatorMarks()
+    local api = Baganator and Baganator.API
+    if self.baganatorMarkBadge or not (api and api.RegisterCornerWidget) then return end
+    self.baganatorMarkBadge = true
+    api.RegisterCornerWidget("Auction mark", "miniqol_auction_mark", function(badge, details)
+        local marks = self:AuctionMarks()
+        return marks and next(marks) and details.itemID and markedBagButton(badge.button, details.itemID) or false
+    end, createAuctionBadge, { corner = "top_right", priority = 2 }, true)
+end
+
+local stockAuctionBadges = setmetatable({}, { __mode = "k" })
+
+function A:RefreshStockAuctionMarks()
+    if InCombatLockdown() or not ContainerFrameUtil_EnumerateContainerFrames then return end
+    local marks = self:AuctionMarks()
+    for _, badge in pairs(stockAuctionBadges) do badge:Hide() end
+    if not marks or not next(marks) then return end
+    for _, container in ContainerFrameUtil_EnumerateContainerFrames() do
+        if not container:IsForbidden() and container:IsVisible() then
+            for _, button in container:EnumerateValidItems() do
+                if markedBagButton(button) then
+                    local badge = stockAuctionBadges[button]
+                    if not badge then
+                        badge = createAuctionBadge(button)
+                        badge:SetPoint("TOPRIGHT", -1, -1)
+                        stockAuctionBadges[button] = badge
+                    end
+                    badge:Show()
+                end
+            end
+        end
+    end
+end
+
+function A:RefreshAuctionBagMarks()
+    self:RefreshStockAuctionMarks()
+    local api = Baganator and Baganator.API
+    if self.baganatorMarkBadge and api and api.RequestItemButtonsRefresh then api.RequestItemButtonsRefresh() end
+end
+
 -- One row per auctionable item, its stacks counted together. A row keeps the
 -- first stack's location; posting finds the item again before using it.
-function A:Bags()
+function A:Bags(markedOnly)
     local rows, byKey, pending, itemIDs = {}, {}, {}, {}
+    local marks = markedOnly and (self:AuctionMarks() or {})
     local function waitForItem(itemID)
         if not itemID or itemID <= 0 or pending[itemID] then return end
         pending[itemID] = true
@@ -125,11 +284,11 @@ function A:Bags()
                 local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
                 if AH.IsSellItemValid(loc, false) then
                     local key = AH.GetItemKeyFromItem(loc)
-                    if key then
+                    if key and (not marks or marks[self:BagKey(key)]) then
                         local itemID = key.itemID
                         itemIDs[itemID] = true
-                        local id = self:KeyString(key)
-                        local row = byKey[id]
+                        local bagKey = self:BagKey(key)
+                        local row = byKey[bagKey]
                         if row then
                             row.count = row.count + (info.stackCount or 1)
                         else
@@ -139,13 +298,13 @@ function A:Bags()
                                 and not C_Item.IsItemDataCachedByID(itemID)) then waitForItem(itemID) end
                             local _, _, _, _, _, classID = instant(itemID)
                             row = { name = name or ("Item #%d"):format(itemID), icon = info.iconFileID,
-                                link = info.hyperlink, key = key, id = id,
+                                link = info.hyperlink, key = key, id = self:KeyString(key), bagKey = bagKey,
                                 count = info.stackCount or 1, quality = info.quality, hasNoValue = info.hasNoValue, loc = loc,
                                 guid = C_Item.GetItemGUID(loc), bag = bag, slot = slot, classID = classID or 15 }
-                            byKey[id] = row
+                            byKey[bagKey] = row
                             rows[#rows + 1] = row
                         end
-                    else
+                    elseif not key then
                         waitForItem(info.itemID)
                     end
                 elseif not info.isBound and info.itemID and C_Item.IsItemDataCachedByID
@@ -159,7 +318,7 @@ function A:Bags()
         local x, y = CLASS_ORDER[a.classID] or 50, CLASS_ORDER[b.classID] or 50
         if x ~= y then return x < y end
         if a.name ~= b.name then return a.name < b.name end
-        return a.id < b.id
+        return a.bagKey < b.bagKey
     end)
     return rows, pending, itemIDs
 end
@@ -331,7 +490,7 @@ local function cacheConfirmation(frame, ...)
     A.pendingFrame, A.pendingArgs = frame, frame.pendingPost
 end
 
-function A:Post(item, quantity, price, duration, acceptedDeposit, acceptedVendorTotal)
+function A:Post(item, quantity, price, duration, acceptedDeposit, acceptedVendorTotal, deferRecord)
     if not AH.IsThrottledMessageSystemReady() or (self.pendingFrame and self.pendingArgs == self.pendingFrame.pendingPost) then
         return false
     end
@@ -353,7 +512,7 @@ function A:Post(item, quantity, price, duration, acceptedDeposit, acceptedVendor
     elseif AH.PostItem(item.loc, duration, quantity, nil, price) then
         cacheConfirmation(AuctionHouseFrame.ItemSellFrame, item.loc, duration, quantity, nil, price)
     end
-    self:RecordPost(item.id or self:KeyString(item.key), price, quantity)
+    if not deferRecord then self:RecordPost(item.id or self:KeyString(item.key), price, quantity) end
     return true
 end
 
