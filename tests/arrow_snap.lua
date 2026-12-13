@@ -570,6 +570,14 @@ do
     local _,_,_,xs = Navigation:GetTrail()
     assert(arrow.head.shown and xs and xs[#xs]==rec.x, "the arrow follows the approach into the destination town")
     Navigation:RemoveWaypoint(rec,true)
+    Navigation.nextUpWalk = w
+    ns.db.settings.questRouteWalk = true
+    rec = Navigation:PlaceSourceWaypoint("nextup",1,px+250,py,"Finish the camp",1429,{focus=true})
+    Navigation:UpdateArrow()
+    job = requests[#requests]
+    assert(job.urgent and job.to.y~=py and not arrow.head.shown, "Next Up uses its own planned town detour")
+    Navigation:RemoveWaypoint(rec,true)
+    Navigation.nextUpWalk = nil
 end
 
 -- Feed a measured heading into the real arrow frame independently of how the

@@ -13,6 +13,48 @@ local scanScheduled = false
 local initialized = false
 local paceNoticeShown = false
 local killAt, killSeconds, killSamples = nil, nil, 0
+local recentTargets, lastCorpse, killSerial = {}, nil, 0
+
+-- A combat XP line can also be a discovery or a quest reward. Keep the
+-- target only after the XP change has been classified, once per corpse.
+local function deadTarget()
+    local dead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("target")
+    if (issecretvalue and issecretvalue(dead)) or not dead then return end
+    local guid = UnitGUID("target")
+    if (issecretvalue and issecretvalue(guid)) or type(guid) ~= "string" then return end
+    return guid, tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+end
+
+local function recordTarget(marker, gain)
+    if not marker.npc or marker.guid == lastCorpse then return end
+    lastCorpse, killSerial = marker.guid, killSerial + 1
+    local party = GetNumGroupMembers and GetNumGroupMembers()
+    if (issecretvalue and issecretvalue(party)) or not party then party = 0 end
+    local rested = GetXPExhaustion and GetXPExhaustion()
+    if issecretvalue and issecretvalue(rested) then rested = nil end
+    recentTargets[#recentTargets + 1] = { npc = marker.npc, serial = killSerial, time = gain.time,
+        level = gain.level, party = math.max(1, party), xp = gain.amount / (rested and rested > 0 and 2 or 1) }
+    if #recentTargets > 64 then table.remove(recentTargets, 1) end
+end
+
+-- Return actual earned XP before rest and the pace of consecutive kills.
+-- Never transfer a group sample to solo play or across a level change.
+function addon.TargetPace(npc, level, party, since)
+    local count, xp, gaps, seconds, last, new = 0, 0, 0, 0, nil, 0
+    local cutoff = GetTime() - 300
+    for _, sample in ipairs(recentTargets) do
+        if sample.time >= cutoff and sample.npc == npc and sample.level == level and sample.party == party then
+            count, xp = count + 1, xp + sample.xp
+            if since and sample.serial > since then new = new + 1 end
+            local gap = last and sample.time - last
+            if gap and gap > 2 and gap <= 90 then gaps, seconds = gaps + 1, seconds + gap end
+            last = sample.time
+        else
+            last = nil
+        end
+    end
+    return count >= 3 and xp / count or nil, gaps >= 3 and seconds / gaps or nil, killSerial, new
+end
 
 -- The leveling planner uses recent gaps between confirmed kills as its pace.
 -- Ignore long pauses and wait for a few kills before replacing its estimate.
@@ -71,7 +113,9 @@ local function perkText(factionID, reaction)
 end
 
 local function rememberMarker(kind)
-    markers[#markers + 1] = { kind = kind, time = GetTime() }
+    local marker = { kind = kind, time = GetTime() }
+    if kind == "kill" then marker.guid, marker.npc = deadTarget() end
+    markers[#markers + 1] = marker
 end
 
 local function classifyXP(at)
@@ -97,7 +141,7 @@ local function classifyXP(at)
             end
         end
     end
-    return chosen.kind
+    return chosen.kind, chosen
 end
 
 local function recordPace(amount, at)
@@ -128,11 +172,12 @@ end
 local function flushXP()
     local now = GetTime()
     for _, gain in ipairs(pendingXP) do
-        local source = classifyXP(gain.time)
+        local source, marker = classifyXP(gain.time)
         local label = source == "kill" and "Kill" or (source == "quest" and "Quest" or (source == "exploration" and "Discovery" or "Other"))
         local message = label .. ": +" .. number(gain.amount) .. " XP (level " .. gain.level .. ")"
         local popupMessage = number(gain.amount) .. " XP"
         if source == "kill" then
+            recordTarget(marker, gain)
             local gap = killAt and gain.time - killAt
             killAt = gain.time
             if gap and gap > 2 and gap <= 90 then

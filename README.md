@@ -56,11 +56,30 @@ turn-ins. Toggle it under **Settings → Item tooltips**.
 
 Open **Explore → Next Up** or type `/mqol next` to compare nearby turn-ins,
 unfinished quests, new quest pickups, and enemies worth grinding. Each row
-shows its estimated XP per minute, including the walk and any known return to
-the quest giver. Turn-ins that share a stop count as one trip. Kill estimates
-use your recent kill pace when Experience has measured it and include rested
-XP. **Follow** sends the first stop to the Wayfinder arrow and advances it as
-the quest changes. **Skip** hides a recommendation for 30 minutes. Right-click
+shows estimated XP per minute for the remaining work, walk and known return
+trip. Hover to see quest and kill XP separately. Kill estimates allow for
+party size and spend the available rested bonus once per route. Experience
+learns from recent kills, and Questie supplies enemy levels and drop rates
+when known. Next Up remembers objective counts seen in your quest log for
+future pickups.
+
+Next Up and Zone planner share a zone catalog and the same quest prerequisites.
+Zone planner aims to finish the zone. Next Up ranks the time and XP of each
+trip from your current position. It compares individual quests, clusters of
+up to four quests over about 15 minutes, and local chains of up to six quests
+over about 30 minutes. A low-reward errand can rank first if it opens a
+productive chain. Each follow-up includes its pickup, work and return trip.
+Next Up shows live choices while the zone catalog loads, then updates the
+ranking. Wayfinder refines walking estimates in the background.
+
+The top recommendation starts with the action you can take now. Hover to
+see its stops. Possible follow-ups count toward the estimate only when
+Questie can verify their prerequisites and the local stops are mapped.
+Next Up waits for the actual offer before pointing you to a new pickup.
+**Follow** sends the first stop to the arrow and updates the route as you
+progress. Completed follows help calibrate times for the current session.
+**Skip** hides a recommendation for 30 minutes. Skipping a route leaves its
+individual quests available. Right-click
 **Skip** on a quest pickup or objective to choose **Never suggest this quest**.
 **Restore skips** brings it back for that character. Completed quests still
 appear as turn-ins.

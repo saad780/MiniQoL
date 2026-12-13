@@ -229,10 +229,16 @@ end
 
 local function objectives(c, quest, display, cache, after, optional)
 	local tasks, missing = {}, nil
-	local function add(role, live, metadata, hints)
+	local function add(role, live, metadata, hints, index)
 		if not optional and safe(live.Completed) == true then return end
 		local need, got
-		if not optional then need, got = number(live.Needed), number(live.Collected) end
+		if not optional then
+			need, got = number(live.Needed), number(live.Collected)
+		elseif c.opts.requirements and index then
+			local counts = c.opts.requirements[quest.Id]
+			need = number(metadata.Needed) or number(metadata.numRequired) or (counts and number(counts[index]))
+			if need and need <= 0 then need = nil end
+		end
 		if safe(live.Completed) == nil and need and got and need > 0 and got >= need then return end
 		local left = need and math.max(1, need - (got or 0)) or (optional and 5 or 1)
 		local label = text(live.Description) or text(metadata.Text) or text(metadata.Description)
@@ -260,6 +266,13 @@ local function objectives(c, quest, display, cache, after, optional)
 			missing = label .. (row.outside and " is outside this zone" or " has no visible local spawn")
 			return
 		end
+		if optional and c.opts.requirements and not need then
+			-- A single named target or an event is usually one interaction.
+			if (metadata.Type ~= "monster" and metadata.Type ~= "item")
+				or (metadata.Type == "monster" and #row.camps == 1 and row.densest.weight == 1) then
+				left = 1
+			end
+		end
 		local choices = campChoices(c, row, left, not optional)
 		if #choices == 0 then
 			missing = label .. " is inside an enemy town"
@@ -267,6 +280,8 @@ local function objectives(c, quest, display, cache, after, optional)
 		end
 		local t = task(c, quest, role, "objective", label, choices, after, optional)
 		t.remaining, t.objectiveType = left, metadata.Type
+		t.objectiveIndex, t.targetID = index, number(metadata.Id)
+		t.unknownCount = optional and not need or nil
 		if got and need and need > 0 then t.progress = ("%d/%d"):format(got, need) end
 		tasks[#tasks + 1] = t
 	end
@@ -280,7 +295,7 @@ local function objectives(c, quest, display, cache, after, optional)
 	for _, index in ipairs(sortedKeys(rows)) do
 		local row = rows[index]
 		local nativeIndex = number(row.NativeIndex) or index
-		add("o" .. nativeIndex, row, quest.ObjectiveData and quest.ObjectiveData[nativeIndex] or row, hints[nativeIndex])
+		add("o" .. nativeIndex, row, quest.ObjectiveData and quest.ObjectiveData[nativeIndex] or row, hints[nativeIndex], nativeIndex)
 	end
 	for _, index in ipairs(sortedKeys(specials)) do
 		local obj = specials[index]
@@ -361,7 +376,28 @@ local function allowsLevel(c, id, level)
 	return level >= c.level - below and level <= c.level + above
 end
 
-local function addOffer(c, result, id)
+-- A hypothetical pickup may be waiting on the planned quest steps only.
+-- Reject other unmet conditions, even when the first blocker is a quest.
+local questGate = { preQuestSingle=true, preQuestGroup=true, parentQuest=true, availableStartingWith=true }
+local function onlyQuestGates(db, id)
+	if not db.IsDoableVerbose then return false end
+	local ok, _, _, reason, requirements = pcall(db.IsDoableVerbose, id, true, false, true)
+	if not ok or type(requirements) ~= "table" then return false end
+	local states = db.DoableStates
+	if states and reason and reason ~= states.NO_PREQUESTSINGLE and reason ~= states.NO_PREQUESTGROUP
+		and reason ~= states.PARENT_INACTIVE and reason ~= states.ENABLING_QUEST_MISSING
+		and reason ~= states.BREADCRUMB_ACTIVE then return false end
+	local blocked = states and reason ~= nil and reason == states.BREADCRUMB_ACTIVE
+	for _, req in ipairs(requirements) do
+		if not req.isMet then
+			if not questGate[req.field] then return false end
+			blocked = true
+		end
+	end
+	return blocked
+end
+
+local function addOffer(c, result, id, future)
 	local points = c.cache.offers[id]
 	if not points then
 		points = participantPoints(c, c.db.QueryQuestSingle(id, "startedBy"))
@@ -383,7 +419,11 @@ local function addOffer(c, result, id)
 			if not learned or not skilled then why = "required profession or skill missing" end
 		end
 	end
-	if not why and c.db.IsDoable and call(c.db.IsDoable, id) ~= true then why = "Questie reports unmet requirements" end
+	if not why and future then
+		if not onlyQuestGates(c.db, id) then return end
+	elseif not why and c.db.IsDoable and call(c.db.IsDoable, id) ~= true then
+		why = "Questie reports unmet requirements"
+	end
 	if why then result.why[#result.why + 1] = quest.name .. " — " .. why; return end
 	local choices = nearest(c, points, c.origin)
 	if #choices == 0 then
@@ -558,7 +598,7 @@ function Data:Collect(mapID, origin, opts, tick)
 	c.objectField = reader("Object", db.QueryObjectSingle)
 	c.markers, c.professions = markerPositions(c), {}
 	local professions = modules.QuestieProfessions
-	if c.opts.pickups and professions and professions.GetSortIdByProfessionId then
+	if (c.opts.pickups or c.opts.unlocks) and professions and professions.GetSortIdByProfessionId then
 		for _, skill in pairs(professions.professionKeys or empty) do
 			local sort = professions:GetSortIdByProfessionId(skill)
 			if sort then c.professions[sort] = {skill, 1} end
@@ -589,6 +629,39 @@ function Data:Collect(mapID, origin, opts, tick)
 			c.tick()
 			if not result.activeIDs[id] then addOffer(c, result, id) end
 		end
+	end
+	-- Fit future work to exactly the same spawns, camps, town and level
+	-- filters as live offers. Never put a locked pickup into the live list.
+	if c.opts.unlocks then
+		local future = { tasks={}, why={}, incomplete={} }
+		local reachable, pending = {}, sortedKeys(c.opts.unlocks)
+		for _, task in ipairs(result.tasks) do
+			if task.kind == "turnin" then reachable[task.questID] = true end
+		end
+		for _ = 1, 5 do
+			local later, progressed = {}, false
+			for _, id in ipairs(pending) do
+				c.tick()
+				if not reachable[id] and not result.activeIDs[id] then
+					local ready = true
+					for _, req in ipairs(c.opts.unlocks[id]) do
+						if not reachable[req.id] then ready = false; break end
+					end
+					if ready then
+						addOffer(c, future, id, true)
+						local last = future.tasks[#future.tasks]
+						if last and last.questID == id and last.kind == "turnin" then
+							reachable[id], progressed = true, true
+						end
+					else
+						later[#later+1] = id
+					end
+				end
+			end
+			if not progressed or #later == 0 then break end
+			pending = later
+		end
+		result.forecast = future.tasks
 	end
 	if not c.opts.skipLevelRange then result.levels = levelRange(c) end
 	return result

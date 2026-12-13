@@ -4,8 +4,8 @@ local Prep = ns.Explorer.Prep
 
 -- Build a forecast in private tables. Only actual character state can remove a
 -- quest from the next plan. Picking up and handing in are separate route stops.
-function Prep.Route(records, character, origin, tick)
-    local states, needed, route, waiting, optional = {}, {}, {}, {}, {}
+local function dependencies(records, character, origin, tick, linksOnly)
+    local states, needed = {}, {}
     local function state(id)
         if not states[id] then
             local active = character.active(id)
@@ -17,6 +17,7 @@ function Prep.Route(records, character, origin, tick)
         return id and id > 0 and (state(id).done or state(id).active)
     end
     local function excluded(q)
+        if character.hidden and character.hidden(q.id) then return true end
         if used(q.breadcrumb) or used(q.nextQuest) then return true end
         if q.maxLevel > 0 and q.maxLevel < character.level then return true end
         for _, id in ipairs(q.exclusive) do if used(id) then return true end end
@@ -25,6 +26,7 @@ function Prep.Route(records, character, origin, tick)
         local q, s = records[id], state(id)
         if not q or s.done or needed[id] or (not s.active and excluded(q)) then return end
         needed[id] = true
+        tick()
         s.requires = {}
         if not s.active then
             local function requireQuest(dep, accept, optionalIntro)
@@ -42,12 +44,10 @@ function Prep.Route(records, character, origin, tick)
                     if not best or score < best or (score == best and dep < choice) then choice, best = dep, score end
                 end
             end
-            if #q.any > 0 then
-                if not anyMet then requireQuest(choice or q.any[1]) end
-            else
-                for _, dep in ipairs(q.all) do
-                    if not (state(math.abs(dep)).done or character.groupMet(dep)) then requireQuest(math.abs(dep)) end
-                end
+            if #q.any > 0 and not anyMet then requireQuest(choice or q.any[1]) end
+            -- Questie can require one of several introductions AND a group.
+            for _, dep in ipairs(q.all) do
+                if not (state(math.abs(dep)).done or character.groupMet(dep)) then requireQuest(math.abs(dep)) end
             end
             if q.parent and q.parent > 0 and not state(q.parent).active then
                 if state(q.parent).done then s.block = "Parent quest already ended"
@@ -64,10 +64,11 @@ function Prep.Route(records, character, origin, tick)
                 end
             end
             if q.level > character.level then s.block = "Requires level " .. q.level end
-            if #s.requires == 0 and not character.doable(id) then
+            if not linksOnly and #s.requires == 0 and not character.doable(id) then
                 s.block = s.block or "Questie reports other requirements"
             end
         end
+        if linksOnly then return end
         s.remaining = {}
         -- Replanning while questing must not turn a newly earned remote
         -- hand-in into a reason to leave before finishing other local work.
@@ -88,6 +89,7 @@ function Prep.Route(records, character, origin, tick)
     for id, q in pairs(records) do
         if q.relevant or (q.possible and state(id).active) then add(id) end
     end
+    if linksOnly then return states, needed end
     for id in pairs(needed) do
         local parent = records[id].parent
         if parent and needed[parent] then
@@ -96,6 +98,33 @@ function Prep.Route(records, character, origin, tick)
             s.holdFor[#s.holdFor + 1] = id
         end
     end
+    return states, needed, state, excluded
+end
+
+-- The completion itinerary includes optional introductions and excursions.
+-- XP forecasts need only the actual gates leading to local work. In
+-- particular, nextQuestInChain on its own does not prove an unlock.
+function Prep.Unlocks(records, character, tick)
+    local states, needed = dependencies(records, character, nil, tick, true)
+    local unlocks = {}
+    for id in pairs(needed) do
+        local s, q = states[id], records[id]
+        if not s.active and not s.block and q.start and q.start.here and q.finish and q.finish.here then
+            local gates = {}
+            for _, req in ipairs(s.requires) do
+                if not req.optionalIntro or states[req.id].active then
+                    gates[#gates + 1] = req
+                end
+            end
+            if #gates > 0 then unlocks[id] = gates end
+        end
+    end
+    return unlocks
+end
+
+function Prep.Route(records, character, origin, tick)
+    local states, needed, state, excluded = dependencies(records, character, origin, tick)
+    local route, waiting, optional = {}, {}, {}
 
     local skipUnavailableIntros = false
     local function dependencyMissing(s)

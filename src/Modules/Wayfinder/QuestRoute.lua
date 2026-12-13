@@ -474,9 +474,11 @@ function Planner.Plan(tasks, origin, opts)
             ctx.tick()
         end
     end
-    descend(best, 8)
+    -- Next Up compares many small itineraries in one background scan.
+    -- Keep the exact camp selection, but bound order refinement per preview.
+    descend(best, opts.preview and 2 or 8)
     if otherSeed then descend(otherSeed, 4) end
-    if #best.order >= 7 then
+    if #best.order >= 7 and not opts.preview then
         local random = randomFor(best.order)
         for _ = 1, 3 do
             local alternate = shake(ctx, best, random)

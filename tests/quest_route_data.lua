@@ -100,6 +100,12 @@ assert(rows["81:end:106"].after[1]=="81:o1:106" and rows["81:end:106"].candidate
 assert(rows["81:o1:106"].candidates[1].x>=300 and rows["81:o1:106"].candidates[1].area)
 assert(rows["82:o1:106"] and not rows["82:end:106"] and rows["83:end:106"].candidates[1].name=="Cook")
 assert(rows["90:o1:106"].after[1]=="90:start:106" and rows["90:end:106"].after[1]=="90:o1:106")
+assert(rows["81:o1:106"].targetID==7 and rows["81:o1:106"].objectiveIndex==1)
+assert(rows["90:o1:106"].unknownCount and rows["90:o1:106"].targetID==6)
+opts.requirements={[90]={12}}
+r,rows=collect()
+assert(rows["90:o1:106"].remaining==12 and not rows["90:o1:106"].unknownCount)
+opts.requirements=nil
 assert(rows["99:start:106"].candidates[1].name=="Fallen branch")
 assert(rows["91:start:106"] and not rows["91:o1:106"] and not rows["91:end:106"])
 assert(rows["94:start:106"] and not rows["94:end:106"])

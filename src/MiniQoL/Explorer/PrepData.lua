@@ -7,7 +7,8 @@ E.Prep = Prep
 function Prep.Provider()
     local modules = QuestieLoader and QuestieLoader._modules
     local db = modules and modules.QuestieDB
-    if not (Questie and Questie.API and Questie.API.isReady and db and db.QuestPointers
+    if not (Questie and Questie.API and Questie.API.isReady and Questie.db and Questie.db.char
+        and db and db.QuestPointers
         and db.QueryQuestSingle and db.QueryNPCSingle and db.QueryObjectSingle and db.QueryItemSingle
         and db.IsDoable and modules.ZoneDB and modules.QuestiePlayer) then return end
     return db, modules
@@ -39,7 +40,6 @@ function Prep.ScanZone(area, tick)
     local zones, player = modules.ZoneDB, modules.QuestiePlayer
     local query = db.QueryQuestSingle
     local questField = ns:QuestieFieldReader("Quest", query)
-    local char = Questie.db.char
     local hidden = modules.QuestieCorrections and modules.QuestieCorrections.hiddenQuests or {}
     local maps, entityCache = {}, { {}, {}, {} }
     local targetKinds = { "monster", "object", "item" }
@@ -109,7 +109,7 @@ function Prep.ScanZone(area, tick)
         return result
     end
     local function requirements(id)
-        return not hidden[id] and not (char.hidden and char.hidden[id])
+        return not hidden[id]
             and player.HasRequiredRace(query(id, "requiredRaces"))
             and player.HasRequiredClass(query(id, "requiredClasses"))
     end
@@ -201,7 +201,7 @@ function Prep.ScanZone(area, tick)
         q.enabler = query(id, "availableStartingWith")
         q.breadcrumb = query(id, "breadcrumbForQuestId")
         q.breadcrumbs = query(id, "breadcrumbs") or {}
-        q.nextQuest = query(id, "nextQuestInChain")
+        q.nextQuest = db.GetNextQuestInChain and db.GetNextQuestInChain(id) or query(id, "nextQuestInChain")
         for _, list in ipairs({ q.any, q.all, q.breadcrumbs }) do
             for _, dep in ipairs(list) do include(math.abs(dep)) end
         end
@@ -215,6 +215,27 @@ function Prep.ScanZone(area, tick)
     return records
 end
 
+-- Both views read the same static locations and quest relationships. Keep
+-- the player's zone and one destination. Never cache character progress.
+-- Without a tick, only peek: Next Up can show live choices during a cold scan.
+local zones = {}
+function Prep.ZoneRecords(area, tick)
+    local db = Prep.Provider()
+    if not db then return end
+    local char = Questie and Questie.db and Questie.db.char
+    for i, entry in ipairs(zones) do
+        if entry.area == area and entry.db == db and entry.char == char and entry.ids == db.QuestPointers then
+            if i > 1 then table.insert(zones, 1, table.remove(zones, i)) end
+            return entry.records
+        end
+    end
+    if not tick then return end
+    local records = Prep.ScanZone(area, tick)
+    table.insert(zones, 1, { area = area, db = db, ids = db.QuestPointers, char = char, records = records })
+    zones[3] = nil
+    return records
+end
+
 local function flag(fn, id)
     if not fn then return end
     local ok, value = pcall(fn, id)
@@ -224,11 +245,12 @@ end
 function Prep.Character()
     local db, modules = Prep.Provider()
     local log = C_QuestLog or {}
-    local complete = Questie.db.char.complete
+    local char = Questie.db.char
     local progress = {}
     return {
         level = modules.QuestiePlayer.GetPlayerLevel(),
-        done = function(id) return complete[id] or flag(log.IsQuestFlaggedCompleted, id) == true end,
+        hidden = function(id) return char.hidden and char.hidden[id] end,
+        done = function(id) return (char.complete and char.complete[id]) or flag(log.IsQuestFlaggedCompleted, id) == true end,
         active = function(id) return flag(log.IsOnQuest, id) == true end,
         ready = function(id) return flag(log.IsComplete, id) == true end,
         finishedObjective = function(id, obj)
@@ -258,6 +280,6 @@ function Prep.Character()
         end,
         doable = function(id) return flag(db.IsDoable, id) == true end,
         title = function(id) return db.QueryQuestSingle(id, "name") or ("Quest " .. id) end,
-        groupMet = function(id) return db:IsPreQuestGroupFulfilled({id}) end,
+        groupMet = function(id) return db.IsPreQuestGroupFulfilled and db:IsPreQuestGroupFulfilled({id}) end,
     }
 end

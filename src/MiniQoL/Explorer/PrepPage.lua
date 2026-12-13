@@ -82,7 +82,7 @@ local function run(work)
         end
         work.thread = coroutine.create(function()
             deadline, operations = debugprofilestop() + 3, 0
-            work.records = work.records or Prep.ScanZone(work.zone.area, tick)
+            work.records = work.records or Prep.ZoneRecords(work.zone.area, tick)
             work.dirty = false
             local mapID = C_Map.GetBestMapForUnit("player")
             local pos = mapID and C_Map.GetPlayerMapPosition(mapID, "player")

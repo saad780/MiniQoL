@@ -796,7 +796,7 @@ local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, styl
 	local options = { style = style, waterWalking = waterWalking, profile = profile,
 		walkLevel = profile and danger and danger.Blocked and (level or 0) or nil,
 		danger = level and danger.Table and danger.Table(level, mapID, rec.m) }
-	if rec.source == "route" and ns.QuestRouteWalking then
+	if (rec.source == "route" or rec.source == "nextup" and townWalk) and ns.QuestRouteWalking then
 		options = ns.QuestRouteWalking.Options(mapID, waterWalking)
 		profile = options.profile
 	end
@@ -835,6 +835,9 @@ local function AskWalk(engine, follow, compat, danger, cont, wx, wy, mapID, styl
 		route.partial = result and result.reached
 	end
 	local measured = rec.source == "route" and ns.QuestRoute and ns.QuestRoute:MeasuredPath(rec, wx, wy)
+	if rec.source == "nextup" and townWalk then
+		measured = townWalk:MeasuredPath({x=wx, y=wy}, rec)
+	end
 	if measured then Finished(measured); return end
 	local from = { x = wx, y = wy, z = PlayerHeight(compat, cont) }
 	local to = { x = rec.x, y = rec.y, z = rec.z }
@@ -1105,6 +1108,14 @@ function Navigation:UpdateArrow()
 	local routeDirect = current.source == "route" and not ns:GetSetting("questRouteWalk")
 	local townWalk, waitingForTowns
 	if current.source == "route" and ns.QuestRoute then townWalk, waitingForTowns = ns.QuestRoute:GetTownWalk(leg) end
+	-- Share the selected quest's terrain and town detours, never the
+	-- intermediate flight or transport stops that Travel may substitute.
+	if current.source == "nextup" and leg == current and self.nextUpWalk then
+		local candidate = self.nextUpWalk
+		if not candidate.cancelled and candidate.cont == cont and candidate.mapID == mapID and leg.m == mapID then
+			townWalk = candidate
+		end
+	end
 	if waitingForTowns then
 		ClearWalk()
 		arrow.head:Hide()
