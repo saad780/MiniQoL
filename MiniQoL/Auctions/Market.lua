@@ -130,8 +130,27 @@ function A:IsAuctionMarked(key)
     return marks and marks[self:BagKey(key)] == true
 end
 
+-- Marking is a modifier plus right-click: Alt, unless the Auction House page
+-- in the panel chooses other keys.
+A.MARK_MODIFIERS = { { "ALT", "Alt" }, { "SHIFT", "Shift" }, { "ALT-SHIFT", "Alt-Shift" },
+    { "CTRL", "Ctrl" }, { "CTRL-ALT", "Ctrl-Alt" }, { "CTRL-SHIFT", "Ctrl-Shift" } }
+local MODIFIER_NAMES = {}
+for _, option in ipairs(A.MARK_MODIFIERS) do MODIFIER_NAMES[option[1]] = option[2] end
+
+function A:MarkModifier()
+    local modifier = ns.db and ns.db.auctionMarkModifier
+    return MODIFIER_NAMES[modifier] and modifier or "ALT"
+end
+
+function A:MarkModifierName(modifier) return MODIFIER_NAMES[modifier or self:MarkModifier()] end
+
+-- Exactly the chosen keys: Alt is not Ctrl-Alt.
 function A:AuctionMarkClick(button)
-    return button == "RightButton" and IsAltKeyDown() and not IsControlKeyDown() and not IsShiftKeyDown()
+    if button ~= "RightButton" then return false end
+    local modifier = self:MarkModifier()
+    return IsAltKeyDown() == (modifier:find("ALT", 1, true) ~= nil)
+        and IsControlKeyDown() == (modifier:find("CTRL", 1, true) ~= nil)
+        and IsShiftKeyDown() == (modifier:find("SHIFT", 1, true) ~= nil)
 end
 
 local function playerBag(bag)

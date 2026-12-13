@@ -130,7 +130,7 @@ assert(loadfile(root .. "/QuickBar.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Panel.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Minimap.lua"))("MiniQoL", ns)
 -- The Auction House page's own rows, over a stand-in for the auction module.
-local auctionMarks, auctionPricing, heldKeys = { a = true, b = true }, { tooltip = true }, {}
+local auctionMarks, auctionPricing = { a = true, b = true }, { tooltip = true }
 local Auctions = { UI = {} }
 ns.Auctions = Auctions
 function Auctions:Pricing() return auctionPricing end
@@ -138,10 +138,13 @@ function Auctions:SettingsChanged() end
 function Auctions:PriceDB() return { a = {}, b = {}, c = {} } end
 function Auctions:LastScan() return nil end
 function Auctions:AuctionMarks() return auctionMarks end
-function Auctions:AuctionMarkClick(button) return button == "RightButton" and IsAltKeyDown() end
-function IsAltKeyDown() return heldKeys.alt == true end
-function IsControlKeyDown() return heldKeys.ctrl == true end
-function IsShiftKeyDown() return heldKeys.shift == true end
+Auctions.MARK_MODIFIERS = { { "ALT", "Alt" }, { "CTRL", "Ctrl" }, { "CTRL-ALT", "Ctrl-Alt" } }
+function Auctions:MarkModifier() return ns.db.auctionMarkModifier or "ALT" end
+function Auctions:MarkModifierName(modifier)
+    for _, option in ipairs(self.MARK_MODIFIERS) do
+        if option[1] == (modifier or self:MarkModifier()) then return option[2] end
+    end
+end
 assert(loadfile(root .. "/Auctions/Settings.lua"))("MiniQoL", ns)
 ns:CreateMinimapButton()
 assert(ns.minimapButton:IsShown(), "minimap button visible by default")
@@ -652,21 +655,15 @@ do
     assert(auctionRow("clearMarks").label:GetText() == "2 items marked for auction" and auctionRow("clearMarks").control.enabled,
         "the page counts the marks")
     assert(not listed("markClash"), "no warning while the keys differ from vendor marking")
-    heldKeys.alt = true
-    assert(Auctions:AuctionMarkClick("RightButton") and not Auctions:AuctionMarkClick("LeftButton"), "Alt + right-click marks")
-    heldKeys.ctrl = true
-    assert(not Auctions:AuctionMarkClick("RightButton"), "Ctrl-Alt is not Alt")
-    assert(ns:Write(featureById("auctions.markModifier"), "CTRL-ALT"))
-    assert(Auctions:AuctionMarkClick("RightButton"), "the chosen keys mark instead")
-    heldKeys.ctrl = false
-    assert(not Auctions:AuctionMarkClick("RightButton"), "and Alt alone no longer does")
+    assert(ns:Write(featureById("auctions.markModifier"), "CTRL-ALT") and ns.db.auctionMarkModifier == "CTRL-ALT",
+        "the modifier is saved for the auction module")
     LOADED.Peddler, ModifierKey = true, "CTRL"
     ns:Render()
     assert(listed("markClash") and auctionRow("markHowTo").label:GetText():find("^Ctrl%-Alt"),
         "keys that include vendor marking's are called out")
     assert(ns:Write(featureById("auctions.markModifier"), "ALT"))
     assert(not listed("markClash"), "and the warning clears once they differ")
-    LOADED.Peddler, ModifierKey, heldKeys.alt = nil, nil, false
+    ns.db.auctionMarkModifier, LOADED.Peddler, ModifierKey = nil, nil, nil
     assert(ns:Run(featureById("auctions.clearMarks")) and next(auctionMarks) == nil, "Clear forgets every auction mark")
     ns:Render()
     assert(auctionRow("clearMarks").label:GetText() == "Items marked for auction"

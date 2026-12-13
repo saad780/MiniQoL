@@ -221,41 +221,13 @@ end
 -- The Auction House page in the Mini QoL panel
 ---------------------------------------------------------------------------
 -- Marking for auction mirrors the Vendor page's marking by hand: a modifier
--- plus right-click on a bag item. It is the auction module's own feature, so
--- every row steps aside in a build without it.
-local MODIFIERS = { { "ALT", "Alt" }, { "SHIFT", "Shift" }, { "ALT-SHIFT", "Alt-Shift" },
-    { "CTRL", "Ctrl" }, { "CTRL-ALT", "Ctrl-Alt" }, { "CTRL-SHIFT", "Ctrl-Shift" } }
-local MODIFIER_NAMES = {}
-for _, option in ipairs(MODIFIERS) do MODIFIER_NAMES[option[1]] = option[2] end
-
-local function marking() return A.AuctionMarks ~= nil and A.AuctionMarkClick ~= nil end
-local function noMarking() return not marking() end
-
-function A:MarkModifier()
-    local key = ns.db and ns.db.auctionMarkModifier
-    return MODIFIER_NAMES[key] and key or "ALT"
-end
-
--- Exactly these keys: Alt is not Ctrl-Alt.
-local function held(modifier)
-    return IsAltKeyDown() == (modifier:find("ALT", 1, true) ~= nil)
-        and IsControlKeyDown() == (modifier:find("CTRL", 1, true) ~= nil)
-        and IsShiftKeyDown() == (modifier:find("SHIFT", 1, true) ~= nil)
-end
-
-if A.AuctionMarkClick then
-    -- The panel's choice of keys stands in for the fixed Alt test.
-    function A:AuctionMarkClick(button)
-        return button == "RightButton" and held(self:MarkModifier())
-    end
-end
+-- plus right-click on a bag item, a count, and a way to clear them all.
 
 -- Vendor marking is checked first and only asks that its own keys be down,
 -- so it takes any click that includes them (Ctrl takes Ctrl-Alt too).
 local function vendorTakesIt()
-    local vendor = ModifierKey or "CTRL"
-    local mine = A:MarkModifier()
-    if not (ns:Loaded("Peddler")) then return false end
+    if not ns:Loaded("Peddler") then return false end
+    local vendor, mine = ModifierKey or "CTRL", A:MarkModifier()
     for key in vendor:gmatch("[^-]+") do
         if not mine:find(key, 1, true) then return false end
     end
@@ -264,32 +236,33 @@ end
 
 local function markCount()
     local count = 0
-    for _ in pairs(marking() and A:AuctionMarks() or {}) do count = count + 1 end
+    for _ in pairs(A:AuctionMarks() or {}) do count = count + 1 end
     return count
 end
 
 local function plural(count, one, many) return count == 1 and one or many end
 
 ns:RegisterFeature({ id = "auctions.markHowTo", page = "auctions", group = "Marking for auction", kind = "info",
-    label = "Alt + right-click an item in your bags to mark it for auction.", hidden = noMarking,
+    label = "Alt + right-click an item in your bags to mark it for auction.",
     get = function()
         return ("%s + right-click an item in your bags to mark or unmark it for auction (an AH badge shows on the slot), or use the right-click menu in QoL Sell. At the auction house, QoL Sell opens on your marked items and Post marked puts them up.")
-            :format(MODIFIER_NAMES[A:MarkModifier()])
+            :format(A:MarkModifierName())
     end })
 ns:RegisterFeature({ id = "auctions.markModifier", page = "auctions", group = "Marking for auction",
-    label = "Marking modifier", kind = "select", choices = MODIFIERS, hidden = noMarking,
+    label = "Marking modifier", kind = "select", choices = A.MARK_MODIFIERS,
     get = function() return A:MarkModifier() end,
     set = function(value) ns.db.auctionMarkModifier = value end,
     tooltip = "Hold this and right-click an item in your bags to mark or unmark it for auction. Vendor marking has its own modifier on the Vendor page; pick keys that don't include it." })
 ns:RegisterFeature({ id = "auctions.markClash", page = "auctions", group = "Marking for auction", kind = "info",
     label = "Vendor marking uses these keys.", wide = true,
-    hidden = function() return noMarking() or not vendorTakesIt() end,
+    hidden = function() return not vendorTakesIt() end,
     get = function()
+        local vendor = A:MarkModifierName(ModifierKey or "CTRL") or "its keys"
         return ("|cffe9c46aVendor marking uses %s + right-click, so it takes these clicks first. Choose keys without %s.|r")
-            :format(MODIFIER_NAMES[ModifierKey or "CTRL"] or (ModifierKey or "Ctrl"), MODIFIER_NAMES[ModifierKey or "CTRL"] or "it")
+            :format(vendor, vendor)
     end })
 ns:RegisterFeature({ id = "auctions.clearMarks", page = "auctions", group = "Marking for auction",
-    label = "Items marked for auction", kind = "action", button = "Clear", hidden = noMarking,
+    label = "Items marked for auction", kind = "action", button = "Clear",
     text = function()
         local count = markCount()
         if count == 0 then return "Nothing marked for auction" end

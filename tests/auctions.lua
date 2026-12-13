@@ -1144,6 +1144,29 @@ end
 AuctionHouseFrame:SetDisplayMode({ "BrowseResultsFrame" })
 
 ---------------------------------------------------------------------------
+-- Marking keys: Alt + right-click unless the Auction House page picks others
+---------------------------------------------------------------------------
+do
+    local shiftDown, shift = false, IsShiftKeyDown
+    IsShiftKeyDown = function() return shiftDown end
+    altDown, controlDown = true, false
+    assert(A:MarkModifier() == "ALT" and A:AuctionMarkClick("RightButton") and not A:AuctionMarkClick("LeftButton"),
+        "Alt + right-click marks by default")
+    controlDown = true
+    assert(not A:AuctionMarkClick("RightButton"), "Ctrl-Alt is not Alt")
+    ns.db.auctionMarkModifier = "CTRL-ALT"
+    assert(A:AuctionMarkClick("RightButton") and A:MarkModifierName() == "Ctrl-Alt", "the chosen keys mark instead")
+    controlDown = false
+    assert(not A:AuctionMarkClick("RightButton"), "and Alt alone no longer does")
+    ns.db.auctionMarkModifier, altDown, shiftDown = "SHIFT", false, true
+    assert(A:AuctionMarkClick("RightButton"), "any listed keys work")
+    ns.db.auctionMarkModifier = "MOUSE4"
+    assert(A:MarkModifier() == "ALT" and not A:AuctionMarkClick("RightButton"), "an unknown saved choice falls back to Alt")
+    ns.db.auctionMarkModifier, shiftDown = nil, false
+    IsShiftKeyDown = shift
+end
+
+---------------------------------------------------------------------------
 -- Persistent auction marks
 ---------------------------------------------------------------------------
 do

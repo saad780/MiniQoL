@@ -491,7 +491,7 @@ feature({ id = "peddler.modifier", page = "vendor", group = "Marking by hand", l
         { "CTRL-SHIFT", "Ctrl-Shift" }, { "CTRL-ALT", "Ctrl-Alt" }, { "ALT-SHIFT", "Alt-Shift" } },
     get = function() return ModifierKey or "CTRL" end,
     set = function(value) ModifierKey = value end,
-    tooltip = "Hold this and right-click an item in your bags to mark or unmark it for sale." })
+    tooltip = "Hold this and right-click an item in your bags to mark or unmark it for sale. Marking for auction has its own keys on the Auction House page; when a click matches both, it marks for sale." })
 feature({ id = "peddler.icon", page = "vendor", group = "Marking by hand", label = "Coin icon corner",
     addon = "Peddler", kind = "select", available = sellReady, reload = true,
     choices = { { "TOPLEFT", "Top left" }, { "TOPRIGHT", "Top right" },

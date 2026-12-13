@@ -53,7 +53,10 @@ function Sell:Build()
     self.search:HookScript("OnTextChanged", function() self:PaintBags() end)
     self.marked = UI.Button(tb, "Marked items", 110, function() self:SetMarkedMode(not self.markedOnly) end)
     self.marked:SetPoint("LEFT", self.search, "RIGHT", 8, 0)
-    UI.Tip(self.marked, "Auction marks", "Alt + right-click a bag item to toggle its auction mark. Right-click a QoL Sell row for the same option.")
+    UI.Tip(self.marked, "Auction marks", function()
+        return ("%s + right-click a bag item to toggle its auction mark. Right-click a QoL Sell row for the same option.")
+            :format(A:MarkModifierName())
+    end)
 
     local body = self.body
     local bags = UI.Inset(body)

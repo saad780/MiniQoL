@@ -399,6 +399,9 @@ on without posting.
 row in **QoL Sell**. A blue **AH** appears on marked slots in the default bags
 and Baganator. Use the same action to remove the mark. The mark stays
 with that item type and variant on your character, including future copies.
+The Auction House page in `/mqol` picks other keys under **Marking modifier**,
+counts your marks and clears them. Vendor marking takes a click that matches
+both, and the page warns when your keys include its keys.
 When you talk to an auctioneer with marked items in your bags, **QoL Sell**
 opens the **Marked items** queue and fills in your default price and duration.
 Click **Post marked** for each listing. **Skip** passes over the current item
