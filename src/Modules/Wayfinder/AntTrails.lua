@@ -84,7 +84,7 @@ local px, py = {}, {}
 -- Places dots every `spacing` pixels along the first n points, starting a
 -- little further in each frame so that they march toward the end. Near(a, b)
 -- says whether a segment can show at all; Inside(x, y) whether a dot does.
-local function March(surface, n, now, Near, Inside)
+local function March(surface, n, now, Near, Inside, width, height)
 	local spacing, frame = surface.spacing, surface.frame
 	local carry = surface.clearance + (now * surface.speed) % spacing
 	local count = 0
@@ -95,8 +95,18 @@ local function March(surface, n, now, Near, Inside)
 		if carry >= length then
 			carry = carry - length
 		elseif Near(ax, ay, px[i + 1], py[i + 1]) then
-			local along = carry
-			while along < length do
+			local along, finish = carry, length
+			-- At room scale a leg to the next hub can be hundreds of thousands
+			-- of pixels long. Skip whole spacings outside the viewport without
+			-- losing the phase of the dots at the next bend.
+			if width and length > width + height then
+				local before = max(-ax, ax - width, -ay, ay - height) - 4
+				local bx, by = px[i + 1], py[i + 1]
+				local after = max(-bx, bx - width, -by, by - height) - 4
+				along = along + max(0, math.floor((before - along) / spacing)) * spacing
+				finish = length - max(0, after)
+			end
+			while along < finish do
 				local t = along / length
 				local x, y = ax + dx * t, ay + dy * t
 				if Inside(x, y) then
@@ -111,7 +121,7 @@ local function March(surface, n, now, Near, Inside)
 				end
 				along = along + spacing
 			end
-			carry = along - length
+			carry = finish == length and (along - length) or (carry - length) % spacing
 		else
 			carry = (spacing - (length - carry) % spacing) % spacing
 		end
@@ -211,19 +221,45 @@ local function MapProjection(cont)
 	return MapPoint, mapW, mapH
 end
 
-function Ants:UpdateMap()
+local function DrawMap(surface, projection)
 	local cont, endX, endY, xs, ys, idx, joinX, joinY
 	if Shows("map") then cont, endX, endY, xs, ys, idx, joinX, joinY = ns.Navigation:GetTrail() end
 	local areaCont, areaXs, areaYs
 	if not cont and ShowsArea("map") and ns.Navigation.GetArea then areaCont, areaXs, areaYs = ns.Navigation:GetArea() end
 	local wx, wy
 	if cont then wx, wy = PlayerWorld(cont) end
-	if not ((wx or areaCont) and MapProjection(cont or areaCont)) then Show(map, 0); return end
+	local project, width, height
+	if wx or areaCont then project, width, height = projection(cont or areaCont) end
+	if not project then Show(surface, 0); return end
+	mapW, mapH = width, height
 	if areaCont then
-		March(map, AreaPoints(MapPoint, areaXs, areaYs), GetTime(), MapNear, MapInside)
+		March(surface, AreaPoints(project, areaXs, areaYs), GetTime(), MapNear, MapInside, width, height)
 	else
-		March(map, Points(MapPoint, wx, wy, endX, endY, xs, ys, idx, joinX, joinY), GetTime(), MapNear, MapInside)
+		March(surface, Points(project, wx, wy, endX, endY, xs, ys, idx, joinX, joinY), GetTime(), MapNear, MapInside, width, height)
 	end
+end
+
+function Ants:UpdateMap()
+	DrawMap(map, MapProjection)
+end
+
+-- A view drawn over a MapCanvas has its own world-to-pixel transform. Its
+-- owner updates the trail and route together after moving the underlying art.
+local viewports = {}
+function Ants:CreateViewport(parent, projection)
+	local layer = CreateFrame("Frame", nil, parent)
+	layer:SetAllPoints(parent)
+	layer:EnableMouse(false)
+	local surface = { frame = layer, point = "TOPLEFT", up = -1, projection = projection,
+		size = 5, spacing = 13, speed = 18, clearance = 0, dots = {}, shown = 0 }
+	if ns.QuestRouteView then surface.drawRoute = ns.QuestRouteView:Attach("viewport", surface) end
+	viewports[#viewports + 1] = surface
+	return surface
+end
+
+function Ants:UpdateViewport(surface)
+	DrawMap(surface, surface.projection)
+	if surface.drawRoute then surface.drawRoute() end
 end
 
 ---------------------------------------------------------------------------
@@ -404,6 +440,7 @@ function Ants:OnLogin()
 			Recolor(map)
 			Recolor(mini)
 			Recolor(zone)
+			for _, surface in ipairs(viewports) do Recolor(surface) end
 		end
 	end)
 end

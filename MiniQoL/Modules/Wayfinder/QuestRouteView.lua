@@ -1,6 +1,6 @@
 -- Mini QoL packaging adapter; upstream source and credits follow.
 MiniQoLRuntime:Execute("Wayfinder", function(...)
--- The three trail layers are fixed to their viewports. Draw on our own frames
+-- The trail layers are fixed to their viewports. Draw on our own frames
 -- so a route refresh never acquires a Blizzard pin or changes the map's state.
 local _, ns = ...
 local View = ns:NewModule("QuestRouteView")
@@ -18,7 +18,7 @@ local function Round(n) return floor(n + 0.5) end
 
 -- A shared meeting point has a single hit target. Preserve the original stop
 -- numbers: two visits to the same quest giver can be separated by field work.
-local function GroupStops(view, showSkipped)
+local function GroupStops(view, showSkipped, close)
     local result = {}
     local function add(stop, ordinal)
         local point, task = stop.point, stop.task
@@ -28,7 +28,7 @@ local function GroupStops(view, showSkipped)
             local dx, dy = point.x - group.x, point.y - group.y
             local distance = dx * dx + dy * dy
             local sameObjective = task.kind == "objective" and group.objectives[task.questID]
-            local radius = sameObjective and 96 or 32
+            local radius = close and 2 or sameObjective and 96 or 32
             if distance <= radius * radius and distance < best then closest, best = group, distance end
         end
         if not closest then
@@ -146,10 +146,10 @@ local function InViewport(s, x, y, inset)
     return x >= 0 and x <= s.w and y >= 0 and y <= s.h
 end
 
-local function Pins(s, project, size)
+local function Pins(s, project, size, markers)
     local count = 0
     local scale = s.frame:GetEffectiveScale()
-    for _, group in ipairs(groups) do
+    for _, group in ipairs(markers) do
         local x, y = project(group.x, group.y)
         if s.name == "mini" then
             -- Give the player blip its own space, keeping a stop directly
@@ -384,12 +384,17 @@ local function Legs(s, view, project, wx, wy)
     end
 end
 
-local current, lastStops, lastSkipped, lastForced, lastShowSkipped
+local current, lastStops, lastSkipped, lastForced, lastShowSkipped, closeGroups
 local function Draw(s)
     if not current or InCombatLockdown() then return end
     local ants = ns.AntTrails
     local wx, wy = ants.PlayerWorld(current.cont)
-    local project, w, h, round = ants:RouteProjection(s.name, current.cont, wx, wy)
+    local project, w, h, round
+    if s.projection then
+        project, w, h = s.projection(current.cont)
+    else
+        project, w, h, round = ants:RouteProjection(s.name, current.cont, wx, wy)
+    end
     if not project or w < 8 or h < 8 then Clear(s); return end
 
     -- Sampling the transform also catches pans, zooms and minimap rotation.
@@ -411,7 +416,14 @@ local function Draw(s)
     if s.markerLayer:GetFrameLevel() ~= level then s.markerLayer:SetFrameLevel(level) end
     Legs(s, current, project, wx, wy)
     Lines(s, ns:GetSetting("questRouteDashed"), ns:GetSetting("questRouteOpacity") or 0.85)
-    Pins(s, project, ns:GetSetting("questRouteMarkerSize") or 20)
+    -- At room scale, grouping stops across a whole camp can place the
+    -- number outside the visible room even when its actual stop is here.
+    local markers = groups
+    if s.projection and abs(c - a) >= 64 then
+        closeGroups = closeGroups or GroupStops(current, lastShowSkipped, true)
+        markers = closeGroups
+    end
+    Pins(s, project, ns:GetSetting("questRouteMarkerSize") or 20, markers)
 end
 
 local function Refresh()
@@ -423,6 +435,7 @@ local function Refresh()
     -- stops. Only rebuild hit targets when their order or membership changes.
     if lastStops ~= stops or lastSkipped ~= skipped or lastForced ~= forced or lastShowSkipped ~= showSkipped then
         groups = current and GroupStops(current, showSkipped) or {}
+        closeGroups = nil
         lastStops, lastSkipped, lastForced, lastShowSkipped = stops, skipped, forced, showSkipped
     end
     for _, s in pairs(surfaces) do
@@ -440,8 +453,14 @@ function View:Attach(name, trail)
     layer:EnableMouse(false)
     local s = {name=name, frame=frame, markerLayer=layer, point=trail.point, up=trail.up,
         parts={}, pins={}, lines={}, pinCount=0, lineCount=0, elapsed=1}
-    surfaces[name] = s
+    surfaces[trail] = s
     frame:SetShown(#groups > 0 and not InCombatLockdown())
+    if trail.projection then
+        s.projection = trail.projection
+        return function()
+            if frame:IsVisible() then Draw(s) end
+        end
+    end
     -- The canvas can move again after this frame's OnUpdate. Place the route
     -- in the same callback as the pan or zoom, including its final eased step.
     if name ~= "mini" then

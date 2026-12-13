@@ -58,6 +58,10 @@ C_Map={GetMapInfo=function(id) return {mapType=3,name=id==406 and "Stonetalon Mo
 function ns.GetPlayerWorld() return 1,x,0,map end
 local pin,focus,places=nil,nil,0
 function ns.Navigation:GetWaypoint() return focus end
+function ns.Navigation:SetRouteAction(action)
+    assert(not inCombat)
+    self.action = action
+end
 function ns.Navigation:GetSourceWaypoint(k) assert(k=="route"); return pin end
 function ns.Navigation:GetRouteStyle() return "balanced" end
 function ns.Navigation:PlaceSourceWaypoint(k,c,wx,wy,label,m,o)
@@ -171,4 +175,55 @@ end
 event("BAG_UPDATE_DELAYED"); advance(2)
 r:Click("note","follow")
 assert(r:GetView().byKey.note and not pin and chat[#chat]:find("Right%-click the note"),"inventory steps have no world arrow")
+assert(#r:GetView().stops==0 and ns.Navigation.action==note and r:Status():find(note.label,1,true),
+    "an inventory-only route keeps an instruction visible without a fake waypoint")
+
+-- Bloodhoof Village. A bag starter, its future hand-in, and an independent
+-- hunt coexist when Thunderhorn Cleansing is turned in.
+local cloak = t("cloak","pickup",4,x)
+cloak.bagItem,cloak.optional,cloak.quest,cloak.label=4854,true,"The Demon Scarred Cloak","Right-click Demon Scarred Cloak in your bags"
+local handin = t("cloak-end","turnin",4,x+3,{"cloak"})
+handin.optional=true
+local wolf = t("wolves","objective",5,x+580)
+wolf.quest,wolf.label="Wildmane Totem","Prairie Alpha Tooth"
+local accepted,slots=false,2
+function ns.QuestRouteData:Collect()
+    local tasks={wolf}
+    if accepted then tasks[2]=t("cloak-end","turnin",4,x+3)
+    else
+        cloak.candidates[1].x=x
+        tasks[2],tasks[3]=cloak,handin
+    end
+    return {tasks=tasks,activeIDs={[4]=accepted,[5]=true},towns={},slots=slots,why={}}
+end
+event("QUEST_TURNED_IN",3); advance(2)
+assert(pin and focus==pin and pin.routeKey=="wolves" and pin.x==wolf.candidates[1].x)
+assert(#r:GetView().stops==1 and not r:GetView().byKey["cloak-end"] and ns.Navigation.action==cloak,
+    "the walk leads to real work and excludes the unaccepted turn-in")
+local prompts, lastView = #chat,r:GetView()
+x=x+5;event("BAG_UPDATE_DELAYED");advance(2)
+assert(r:GetView()==lastView and #chat==prompts,"walking with a bag item cannot trigger a solve or repeat chat")
+ns:SetSetting("questRouteArrow",false)
+assert(not pin and not ns.Navigation.action,"the arrow setting covers the bag reminder too")
+ns:SetSetting("questRouteArrow",true)
+assert(pin.routeKey=="wolves" and ns.Navigation.action==cloak)
+prompts=#chat
+r:Click("cloak","follow")
+assert(pin.routeKey=="wolves" and ns.Navigation.action==cloak and #chat==prompts)
+slots=0;event("QUEST_LOG_UPDATE");advance(2)
+assert(not ns.Navigation.action and pin.routeKey=="wolves" and r:GetView().why[1]:find("free slots"))
+slots=2;event("QUEST_LOG_UPDATE");advance(2)
+r:Click("cloak","skip");advance(2)
+assert(not ns.Navigation.action and pin.routeKey=="wolves" and not r:GetView().byKey["cloak-end"])
+r:Command("reset");advance(2)
+assert(ns.Navigation.action==cloak and pin.routeKey=="wolves")
+inCombat=true;accepted=true;event("QUEST_ACCEPTED");advance(2)
+assert(ns.Navigation.action==cloak and pin.routeKey=="wolves","defer arrow changes in combat")
+inCombat=false;event("PLAYER_REGEN_ENABLED");advance(2)
+assert(not ns.Navigation.action and r:GetView().byKey["cloak-end"] and pin.routeKey=="cloak-end",
+    "the accepted quest can now lead to its hand-in")
+accepted=false;event("QUEST_REMOVED",4);advance(2)
+r:Stop();advance(2)
+assert(not pin and not ns.Navigation.action, "stopping clears both kinds of guidance")
+print("Mulgore route: bag reminders coexist with independent objectives and release on acceptance")
 print("Zone quest route: arrival handoff, quest changes, movement, walking feedback, manual completion, safe arrow and cleanup passed")

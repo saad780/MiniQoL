@@ -228,7 +228,9 @@ log[101] = {{type="monster",text="Wolf slain: 0/2",finished=false},
 local questieSources = { {NativeIndex=2, spawnList = {
     {Name="Sand Crab",TooltipKey="m_67"}, {Name="Clam",TooltipKey="o_67"}, {Name="Sand Crab",TooltipKey="m_67"} } } }
 QuestieLoader = {_modules={TrackerData={RefreshQuest=function() return {Objectives=questieSources} end}}}
+finder.window:Hide()
 finder:ImportQuest(101)
+assert(not finder.window:IsShown() and finder.button:IsShown(), "importing quest targets updates tracking without opening Target Finder")
 local group = finder.db.quests[101]
 assert(#group.targets==3 and group.targets[1].name=="Clam" and group.targets[2].name=="Sand Crab" and group.targets[3].name=="Wolf")
 finder:ImportQuest(101)

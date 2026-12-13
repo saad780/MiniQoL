@@ -17,6 +17,7 @@ local GREEN = { 0.45, 0.92, 0.45 }
 local sqrt, atan2, min, max = math.sqrt, math.atan2, math.min, math.max
 
 local current -- the waypoint the arrow follows: one of the records in list
+local routeAction, routeHint -- a bag instruction has no world position or saved pin
 local list = {} -- every waypoint set: { waypoint, c, x, y, m, n, where, cats, uid }
 local beforeCorpse -- the waypoint the arrow was on when your corpse took it
 
@@ -1033,14 +1034,17 @@ local function ShowArrowTooltip(frame, opening)
 	if not opening and (not frame.tooltipWaypoint or not GameTooltip:IsOwned(frame)) then return end
 	local steps, status
 	if current and current.source ~= "route" and ns.Travel then steps, status = ns.Travel:GetTrip(current) end
+	local action = (not current or current.source == "route") and routeAction or nil
+	local shown = current or action
 	if opening then
 		GameTooltip:SetOwner(frame, "ANCHOR_BOTTOM")
-	elseif frame.tooltipWaypoint == current and frame.tooltipSteps == steps and frame.tooltipStatus == status then
+	elseif frame.tooltipWaypoint == shown and frame.tooltipAction == action and frame.tooltipSteps == steps and frame.tooltipStatus == status then
 		return
 	end
-	frame.tooltipWaypoint, frame.tooltipSteps, frame.tooltipStatus = current, steps, status
+	frame.tooltipWaypoint, frame.tooltipAction, frame.tooltipSteps, frame.tooltipStatus = shown, action, steps, status
 	GameTooltip:ClearLines()
-	GameTooltip:SetText(current and current.n or "Waypoint", 1, 0.82, 0)
+	GameTooltip:SetText(current and current.n or action and action.quest or "Waypoint", 1, 0.82, 0)
+	if action then GameTooltip:AddLine(action.label, 1, 0.82, 0, true) end
 	if current and current.where and current.where ~= current.n then
 		GameTooltip:AddLine(current.where, 0.8, 0.8, 0.8)
 	end
@@ -1061,20 +1065,29 @@ local function ShowArrowTooltip(frame, opening)
 	if #list > 1 then
 		GameTooltip:AddLine(("%d waypoints set."):format(#list), 0.6, 0.85, 1)
 	end
-	GameTooltip:AddLine("Drag to move; it snaps to the middle of the screen. Middle-click to remove this waypoint.", 1, 1, 1, true)
+	GameTooltip:AddLine(current and "Drag to move. Middle-click to remove this waypoint."
+		or "Middle-click to skip this bag action.", 1, 1, 1, true)
 	GameTooltip:AddLine("Right-click for the whole list.", 1, 1, 1, true)
 	GameTooltip:Show()
 end
 
 local function HideArrowTooltip(frame)
 	if not frame.tooltipWaypoint then return end
-	frame.tooltipWaypoint, frame.tooltipSteps, frame.tooltipStatus = nil, nil, nil
+	frame.tooltipWaypoint, frame.tooltipAction, frame.tooltipSteps, frame.tooltipStatus = nil, nil, nil, nil
 	if GameTooltip:IsOwned(frame) then GameTooltip:Hide() end
 end
 
 -- Points the arrow from the player toward the waypoint.
 function Navigation:UpdateArrow()
 	if not current then
+		if routeAction then
+			ShowArrowTooltip(arrow)
+			bearingLeg = nil
+			arrow.head:Hide()
+			arrow.distance:SetText("|TInterface\\Icons\\INV_Misc_Bag_08:22|t Quest item")
+			ShowNames(routeAction.label, routeAction.quest)
+			Tint(CYAN)
+		end
 		return
 	end
 	trailCont, trailWalk = nil, nil
@@ -1090,7 +1103,7 @@ function Navigation:UpdateArrow()
 		ShowNames(step or (away and (leg.n .. " (another continent)") or leg.n),
 			onward and ("On the way to " .. onward))
 	else
-		ShowNames(leg.n, step)
+		ShowNames(leg.n, current.source == "route" and routeHint or step)
 	end
 
 	-- Among the quest's creatures: no way left to walk, nowhere to point.
@@ -1258,7 +1271,8 @@ local function CreateArrow()
 	end)
 	f:SetScript("OnClick", function(self, button)
 		if button == "MiddleButton" then
-			Navigation:ClearWaypoint()
+			if current then Navigation:ClearWaypoint()
+			elseif routeAction then ns.QuestRoute:Click(routeAction.key, "skip") end
 		elseif button == "RightButton" then
 			Navigation:OpenWaypointMenu(self)
 		end
@@ -1331,17 +1345,30 @@ function Navigation:PlaceArrow()
 	arrow:SetScale(ns:GetSetting("arrowScale") or 1)
 end
 
+-- Keep inventory instructions out of saved waypoints, group sharing, terrain
+-- routing and arrival checks. A manual waypoint or corpse still owns the arrow.
+function Navigation:SetRouteAction(task)
+	if routeAction == task or (task and routeAction and task.key == routeAction.key
+		and task.label == routeAction.label and task.quest == routeAction.quest) then return end
+	routeAction = task
+	routeHint = task and ("|cffffd35a" .. task.label .. "|r")
+	if not current or current.source == "route" then self:RefreshArrow() end
+end
+
 function Navigation:RefreshArrow()
 	if not arrow then
 		return
 	end
-	if current and ns:GetSetting("showArrow") then
-		arrow:Show()
-		self:UpdateArrow()
-	else
+	local show = (current or routeAction) and ns:GetSetting("showArrow")
+	if not show or not current then
 		ClearWalk()
 		trailCont, trailWalk = nil, nil
 		if ns.Travel then ns.Travel:Reset() end
+	end
+	if show then
+		arrow:Show()
+		self:UpdateArrow()
+	else
 		arrow:Hide()
 	end
 end
@@ -1451,7 +1478,12 @@ function Navigation:OpenWaypointMenu(owner)
 			routeCount = #stops
 			root:CreateTitle("Zone route")
 			root:CreateButton("Cancel zone route", function() route:Stop() end)
-			if routeCount == 0 then root:CreateTitle(route:Status()) end
+			if view and view.actions and #view.actions > 0 then
+				for _, action in ipairs(view.actions) do
+					root:CreateTitle(action.label)
+					root:CreateButton("Skip " .. action.quest, function() route:Click(action.key, "skip") end)
+				end
+			elseif routeCount == 0 then root:CreateTitle(route:Status()) end
 
 			local first, last = 1, routeCount
 			if plainRows and routeCount > PLAIN_MENU_ROUTE_STOPS then

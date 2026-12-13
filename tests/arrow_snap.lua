@@ -632,3 +632,37 @@ assert(Navigation:GetWaypoint() == steadyGoal)
 ns.GetPlayerWorld = function() end
 Navigation:UpdateArrow()
 assert(not arrow.head.shown and not Navigation:GetTrail(), "no bearing is available during a loading screen")
+
+-- A quest started from a carried item is an instruction, never a destination
+-- at the location where the bag was last scanned.
+do
+    ns.Walking, ns.Travel = nil, nil
+    ns.GetPlayerWorld = function() return 1,400,600,1429 end
+    ns.QuestRoute = { GetTownWalk=function() end }
+    Navigation:ClearAllWaypoints()
+    local action={key="cloak",quest="The Demon Scarred Cloak",label="Right-click Demon Scarred Cloak in your bags"}
+    Navigation:SetRouteAction(action)
+    assert(arrow.shown and not arrow.head.shown and arrow.label.text==action.label and arrow.goal.text==action.quest)
+    assert(not Navigation:GetWaypoint() and #Navigation:GetWaypoints()==0 and not Navigation:GetTrail())
+    local hunt=Navigation:PlaceSourceWaypoint("route",1,900,600,"Wildmane Totem",1429,{focus=true,kept=true})
+    assert(arrow.shown and arrow.head.shown and arrow.label.text=="Wildmane Totem")
+    assert(arrow.goal.text:find(action.label,1,true) and arrow.distance.text:find("500 yd",1,true))
+    local manual=Navigation:AddWaypoint(1,400,740,"A manual waypoint",1429)
+    assert(arrow.label.text==manual.n and not arrow.goal.text:find(action.label,1,true))
+    Navigation:RemoveWaypoint(manual,true)
+    assert(Navigation:GetWaypoint()==hunt and arrow.goal.text:find(action.label,1,true))
+    Navigation:SetRouteAction(nil)
+    assert(arrow.head.shown and arrow.goal.text=="" and Navigation:GetWaypoint()==hunt)
+    Navigation:SetRouteAction(action)
+    Navigation:RemoveWaypoint(hunt,true)
+    assert(arrow.shown and not arrow.head.shown and arrow.label.text==action.label)
+    arrow.scripts.OnEnter(arrow)
+    assert(tooltipText():find(action.label,1,true))
+    arrow.scripts.OnLeave(arrow)
+    local skipped
+    function ns.QuestRoute:Click(k,how) skipped=k=="cloak" and how=="skip" end
+    arrow.scripts.OnClick(arrow,"MiddleButton")
+    assert(skipped)
+    Navigation:SetRouteAction(nil)
+    assert(not arrow.shown)
+end

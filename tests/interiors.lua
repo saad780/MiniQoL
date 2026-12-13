@@ -26,7 +26,7 @@ function methods:IsShown() return self.shown end
 function methods:SetShown(shown) self.shown = shown end
 function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
 function methods:GetParent() return self.parent end
-function methods:GetEffectiveScale() return 1 end
+function methods:GetEffectiveScale() return self.scale or 1 end
 function methods:GetCenter() return 0, 0 end
 function methods:GetSize() return self:GetWidth(), self:GetHeight() end
 function methods:GetChildren() return unpack(self.children) end
@@ -86,9 +86,12 @@ function methods:CreateTexture(_, layer)
 	return texture
 end
 function methods:CreateFontString() return New(self) end
+function methods:CreateLine() return CreateFrame("Line", nil, self) end
+function methods:SetStartPoint(_, _, x, y) self.ax, self.ay = x, y end
+function methods:SetEndPoint(_, _, x, y) self.bx, self.by = x, y end
 for _, name in ipairs({ "SetAllPoints", "EnableMouse", "EnableMouseWheel", "SetClipsChildren",
 	"SetSnapToPixelGrid", "SetTexelSnappingBias", "SetHighlightTexture", "SetMouseMotionEnabled",
-	"SetBlendMode", "SetDesaturation" }) do
+	"SetBlendMode", "SetDesaturation", "SetThickness", "RegisterForClicks", "SetClampedToScreen" }) do
 	methods[name] = noop
 end
 function CreateFrame(kind, _, parent)
@@ -100,14 +103,19 @@ function CreateFrame(kind, _, parent)
 	end
 	return frame
 end
-GameTooltip = { SetOwner = noop, SetText = noop, AddLine = noop, Show = noop, Hide = noop }
+GameTooltip = { SetOwner = noop, SetText = noop, AddLine = noop, Show = noop, Hide = noop, IsOwned = noop }
 
 local now = 0
 function GetTime() return now end
+local cursorX, cursorY = 100, 300
+function GetCursorPosition() return cursorX, cursorY end
+function InCombatLockdown() return false end
 local tickers = {}
 C_Timer = { NewTicker = function(_, fn) tickers[#tickers + 1] = fn; return {} end }
 EventUtil = { ContinueOnAddOnLoaded = function(_, fn) fn() end }
 local canvas = New()
+UIParent = New()
+UIParent:SetSize(1600, 900)
 canvas.width, canvas.height, canvas.level = 900, 600, 10
 WorldMapFrame = New()
 function WorldMapFrame:GetCanvasContainer() return canvas end
@@ -221,7 +229,26 @@ function ns.MapToWorld(mapID, x, y)
 end
 MiniQoLRuntime = { Execute = function(_, _, fn) return fn("Wayfinder", ns) end }
 assert(loadfile(root .. "/Modules/Wayfinder/AddonPins.lua"))("Wayfinder", ns)
+MapCanvasDataProviderMixin, MapCanvasPinMixin = {}, {}
+function CreateFromMixins() return {} end
+C_Map = {GetBestMapForUnit = function() return 2 end}
+local outdoorRect = {cont=0, top=1100, left=2100, width=200, height=200}
+function ns.GetMapRect(id) if id == 2 then return outdoorRect end end
+for _, file in ipairs({"MapArt", "OverlayLayout", "MapPins"}) do
+	assert(loadfile(root .. "/Modules/Wayfinder/" .. file .. ".lua"))("Wayfinder", ns)
+end
+assert(loadfile(root .. "/Modules/Wayfinder/AntTrails.lua"))("Wayfinder", ns)
+assert(loadfile(root .. "/Modules/Wayfinder/QuestRouteView.lua"))("Wayfinder", ns)
 assert(loadfile(root .. "/Modules/Wayfinder/Interiors.lua"))("Wayfinder", ns)
+local route, trail, area
+ns.Navigation = {
+	GetTrail = function() if trail then return unpack(trail) end end,
+	GetArea = function() if area then return unpack(area) end end,
+}
+ns.QuestRoute = { GetView = function() return route end }
+local listeners = {}
+function ns:On(key, fn) listeners[key] = fn end
+ns.QuestRouteView:OnLogin()
 local I = ns.Interiors
 local state = I.state
 local inn = { north = 1000, west = 2000, scale = 1, cos = math.cos(math.rad(YAW)), sin = math.sin(math.rad(YAW)) }
@@ -559,6 +586,71 @@ assert(questMarker.point[4] > oldX, "expanded view enlarges the floor plan and m
 equal(inset.markers[wide].externalTextures[1].file, "Questie objective", "Questie wrapper uses its child icon")
 assert(not inset.markers[far] and not inset.markers[otherContinent], "rectangular bounds and continent apply")
 
+-- Pan in UI pixels at a non-default scale. Rooms, objective copies, the
+-- player and both navigation layers must move together on the very same draw.
+do
+	settings.antTrails, settings.questAreas = true, true
+	trail = {cont, north, west - 5000}
+	route = {cont=cont, origin={x=north, y=west}, stops={
+		{point={x=north+8, y=west-12}, task={questID=123, key="here", kind="objective", quest="Nearby"}},
+		{point={x=north+8, y=west-27}, task={questID=123, key="there", kind="objective", quest="Nearby"}},
+	}}
+	listeners.QUEST_ROUTE_CHANGED()
+	inset.view.scale = 0.75
+	Update()
+	local function drag(view, dx, dy)
+		view.frame.scripts.OnMouseDown(view.frame, "LeftButton")
+		cursorX, cursorY = cursorX + dx * view.view:GetEffectiveScale(), cursorY + dy * view.view:GetEffectiveScale()
+		view:Update()
+		view.frame.scripts.OnMouseUp(view.frame, "LeftButton")
+		view:Update()
+	end
+	local function stop(view)
+		return view.trail.frame.children[1].children[1].children[1]
+	end
+	local dot = inset.trail.dots[1]
+	assert(inset.trail.shown > 10 and inset.trail.shown < 40, "a long outgoing leg clips at the edge")
+	local dotX, dotY = dot.point[4], dot.point[5]
+	local roomX, roomY = PictureAt(Drawn()[1001], 0, 0)
+	local dx, dy = -5 * perYard, -12 * perYard
+	drag(inset, dx, dy)
+	local x, y = PictureAt(Drawn()[1001], 0, 0)
+	near(x, roomX + dx, "floor moves with drag east/west")
+	near(y, roomY + dy, "floor moves with drag north/south")
+	near(inset.arrow.point[4], dx, "player moves off center in x")
+	near(inset.arrow.point[5], dy, "player moves off center in y")
+	near(dot.point[4], dotX + dx, "trail dragged horizontally")
+	near(dot.point[5], dotY + dy, "trail dragged vertically")
+	near(questMarker.point[4], 12 * perYard + dx, "quest pin pans horizontally")
+	near(questMarker.point[5], 8 * perYard + dy, "quest pin pans vertically")
+	assert(inset.markers[far] and not inset.markers[otherContinent], "newly visible pins loaded on release")
+	local pin = stop(inset)
+	assert(pin.shown and pin.text.text == "1", "numbered stop over expanded map")
+	assert(pin.parent.children[2].shown, "distinct nearby stops at room scale")
+	near(pin.point[4], inset.view:GetWidth()/2 + questMarker.point[4], "route and quest align in x", 0.51)
+	near(pin.point[5], -inset.view:GetHeight()/2 + questMarker.point[5], "route and quest align in y", 0.51)
+	inset:Zoom(-1)
+	Update()
+	near(inset.arrow.point[4], -5 * inset.view:GetHeight()/inset:YardsAcross(), "zoom preserves panned world point")
+	inset:Zoom(1)
+	inset.center.scripts.OnClick()
+	Update()
+	near(inset.arrow.point[4], 0, "center resumes tracking")
+	assert(not inset.markers[far], "center restores pin bounds")
+	trail = {cont + 1, north, west - 40}
+	Update()
+	equal(inset.trail.shown, 0, "another continent's trail is hidden")
+	trail = nil
+	area = {cont, {north, north+8, north}, {west, west, west-10}}
+	Update()
+	assert(inset.trail.shown > 0, "area outline when inside the objective")
+	settings.antTrailsWhere = "minimap"
+	Update()
+	equal(inset.trail.shown, 0, "respects minimap-only trail setting")
+	settings.antTrailsWhere, area = "both", nil
+	inset.view.scale = nil
+end
+
 questIcon:SetTexture("Updated objective")
 now = now + 0.3
 Update()
@@ -577,17 +669,131 @@ canvas:SetSize(900, 600)
 inset.expand.scripts.OnClick()
 Update()
 equal(inset.frame.width, 192, "collapse restores the original square inset")
+assert(not inset.trail.frame.shown and not inset.center.shown, "collapse hides expanded navigation and controls")
 equal(inset.frame.point[4], -38, "collapse restores the corner offset")
 assert(not inset.markers[wide], "the marker outside the restored inset is removed")
 
 zone.expand.scripts.OnClick()
+trail = {cont, north + 30, west}
 zone:Update()
 equal(zone.frame.width, 300, "Shift+M expands within its own canvas")
 assert(zone.markers[zonePin] and not zone.markers[waypoint], "Shift+M uses the zone map's own pins")
+assert(zone.trail.shown > 0, "Shift+M indoor map also carries the trail")
+zone.frame.scripts.OnMouseDown(zone.frame, "LeftButton")
+cursorX = cursorX + 15
+zone:Update()
+near(zone.arrow.point[4], 15, "drag while expanded on Shift+M")
+near(zone.trail.dots[1].point[4], zone.view:GetWidth()/2 + 15, "Shift+M ant trail follows drag")
 indoors = false
 now = now + 1
 zone:Update()
 assert(not zone.frame.shown and not zone.expanded, "leaving indoors restores the regular zone map")
+assert(not zone.dragX and not zone.panNorth, "leaving cancels the drag")
+do
+	local outdoor = I.expandedZone
+	local function draw() outdoor.driver.scripts.OnUpdate() end
+	local loads = 0
+	function C_Map.GetMapArtLayers()
+		return {{layerWidth=400, layerHeight=400, tileWidth=256, tileHeight=256}}
+	end
+	function C_Map.GetMapArtLayerTextures()
+		loads = loads + 1
+		return {801, 802, 803, 804}
+	end
+	C_MapExplorationInfo = {GetExploredMapTextures=function()
+		return {{textureWidth=32, textureHeight=64, offsetX=15, offsetY=30, fileDataIDs={805}}}
+	end}
+	settings.zoneMapQuests = true
+	C_QuestLog = {
+		GetQuestsOnMap = function() return {{questID=802, x=0.55, y=0.45}, {questID=803, x=0.52, y=0.55}} end,
+		IsComplete = function() return false end,
+		GetTitleForQuestID = function() return "Find the cave" end,
+	}
+	zonePin.questID = 803
+	local function questiePin(name, id, mini, hidden, mapID)
+		local texture = New()
+		texture:SetTexture(900 + id)
+		_G[name] = {data={Id=id, ObjectiveData={}, QuestData={name="Slay the beasts"}},
+			x=54, y=55, UiMapID=mapID or 2, miniMapIcon=mini, hidden=hidden, texture=texture}
+		return name
+	end
+	QuestieLoader = {_modules={
+		ActiveQuests={GetAll=function() return {[802]=true, [804]=true, [805]=true} end},
+		QuestieMap={questIdFrames={
+			[802]={questiePin("AlreadyOnMap", 802, false)},
+			[804]={questiePin("OnlyQuestie", 804, false), questiePin("Twin", 804, true)},
+			[805]={questiePin("Hidden", 805, false, true), questiePin("Recycled", 902, false),
+				questiePin("WrongZone", 805, false, false, 3)},
+		}},
+	}}
+	local target = {c=cont, x=north+10, y=west-5, n="The cave", waypoint=true}
+	function ns.Navigation:GetWaypoints() return {target} end
+	function ns.Categories:ApplyIcon(icon, kind) icon:SetTexture(kind) end
+	draw()
+	assert(outdoor.open.shown and not outdoor.frame.shown, "outdoor expand action")
+	outdoor.open.scripts.OnClick()
+	draw()
+	assert(outdoor.frame.shown and outdoor.frame.width > zoneCanvas.width, "large outdoor map")
+	equal(outdoor.textures[4].file, 804, "base art")
+	near(outdoor.textures[4].coords[2], 144 / 256, "partial tile crop")
+	equal(outdoor.textures[5].file, 805, "exploration overlay")
+	assert(outdoor.markers[802] and outdoor.markers[target], "quest and waypoint without live frames")
+	assert(outdoor.markers[zonePin] and not outdoor.markers[803], "existing objective used only once")
+	assert(outdoor.markers[OnlyQuestie] and not outdoor.markers[Twin], "questie-only objective without minimap twin")
+	equal(outdoor.markers[OnlyQuestie].icon.file, 1704, "use Questie's icon")
+	assert(not outdoor.markers[AlreadyOnMap] and not outdoor.markers[Hidden] and not outdoor.markers[Recycled]
+		and not outdoor.markers[WrongZone], "no duplicate, hidden, pooled or out of zone pins")
+	local followed
+	ns.QuestWaypoints = {Click = function(_, id) followed = id end}
+	function methods:IsMouseOver() return self == outdoor.markers[OnlyQuestie] end
+	outdoor.frame.scripts.OnMouseUp(outdoor.frame, "MiddleButton")
+	equal(followed, 804, "middle click on Questie objective follows quest")
+	assert(outdoor.trail.shown > 0, "trail on outdoor map")
+	local start = outdoor.markers[802].point[4]
+	local origin = outdoor.art.point[4]
+	local trailX = outdoor.trail.dots[1].point[4]
+	outdoor.frame.scripts.OnMouseDown(outdoor.frame, "LeftButton")
+	cursorX = cursorX - 20
+	draw()
+	outdoor.frame.scripts.OnMouseUp(outdoor.frame, "LeftButton")
+	draw()
+	near(outdoor.art.point[4], origin - 20, "outdoor art moves with cursor")
+	near(outdoor.markers[802].point[4], start - 20, "quest follows outdoor pan")
+	near(outdoor.trail.dots[1].point[4], trailX - 20, "ant trail follows outdoor pan")
+	equal(loads, 1, "no art rebuilds while dragging")
+	local fixed = outdoor.west
+	west = west + 2
+	draw()
+	near(outdoor.west, fixed, "walking does not undo the pan")
+	outdoor.center.scripts.OnClick()
+	draw()
+	near(outdoor.west, west, "resume following")
+	west = west - 2
+	outdoor.frame.scripts.OnMouseWheel(outdoor.frame, 1)
+	draw()
+	assert(outdoor.markers[802].point[4] > start, "outdoor zoom moves quest with art")
+	outdoor.frame.scripts.OnMouseDown(outdoor.frame, "LeftButton")
+	cursorX = cursorX + 5000
+	draw()
+	near(outdoor.art.point[4], -outdoor.halfWidth, "clamp to west edge")
+	outdoor.frame.scripts.OnMouseUp(outdoor.frame, "LeftButton")
+	outdoor.center.scripts.OnClick()
+	settings.zoneMapQuests = false
+	draw()
+	assert(not outdoor.markers[802] and not outdoor.markers[OnlyQuestie], "zone quest setting hides fallback markers")
+	outdoor.expand.scripts.OnClick()
+	draw()
+	assert(not outdoor.frame.shown and outdoor.open.shown, "collapse restores the small map")
+	outdoor.open.scripts.OnClick()
+	draw()
+	outdoor.driver.scripts.OnHide()
+	assert(not outdoor.frame.shown and not outdoor.expanded, "closing Shift+M clears the enlarged view")
+	settings.zoneMapQuests = true
+	C_QuestLog, ns.Navigation.GetWaypoints, QuestieLoader = nil, nil, nil
+	print("Expanded outdoor zone map: panning, clamping, tracking, map art, quest fallback and waypoints passed")
+end
+route, trail = nil, nil
+listeners.QUEST_ROUTE_CHANGED()
 indoors = true
 
 ---------------------------------------------------------------------------
@@ -695,4 +901,4 @@ if file then
 	now = now + 1
 	assert(not R:Refresh(0), "nothing on the road outside")
 end
-print("interiors: ok")
+print("Indoor map: room tracking, expansion, scaled dragging, quest pins, route stops, trail, area and centering passed")

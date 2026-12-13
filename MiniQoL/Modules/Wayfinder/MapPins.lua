@@ -206,8 +206,8 @@ end
 -- The game's quest objective markers on the zone map (see ZoneMap below).
 local QUEST_OBJECTIVE_ATLASES = { "Quest-In-Progress-Icon-yellow", "QuestNormal" }
 local function QuestIcon(texture, rec)
-	if rec.complete and ns.Categories.questTurnInAtlas then
-		texture:SetAtlas(ns.Categories.questTurnInAtlas)
+	if rec.complete then
+		ns.Categories:ApplyTurnInIcon(texture)
 		return
 	end
 	for _, atlas in ipairs(QUEST_OBJECTIVE_ATLASES) do
@@ -218,6 +218,7 @@ local function QuestIcon(texture, rec)
 	end
 	texture:SetTexture("Interface\\GossipFrame\\IncompleteQuestIcon")
 end
+MapPins.QuestIcon = QuestIcon
 
 function WayfinderMapPinMixin:OnAcquired(rec, catID, x, y)
 	self.rec, self.catID = rec, catID
@@ -414,22 +415,26 @@ end
 -- the quest log, and anything an addon puts in them is blamed on the addon.
 local zoneProvider = CreateFromMixins(MapCanvasDataProviderMixin)
 
-local function ZoneQuests(map, mapID, rect)
+-- Expanded views can cover parts of a zone outside the small map's live
+-- pin bounds. Read the same quest positions even if no pin was allocated.
+function MapPins:EachZoneQuest(mapID, rect, emit, includeTurnIns)
+	if not (C_QuestLog and C_QuestLog.GetQuestsOnMap) then return end
 	local ok, quests = pcall(C_QuestLog.GetQuestsOnMap, mapID)
 	if not (ok and type(quests) == "table") then return end
 	for _, info in ipairs(quests) do
-		local questID, x, y = info.questID, info.x, info.y
-		if ns.Readable(questID) and ns.Readable(x) and ns.Readable(y) and type(x) == "number" and type(y) == "number"
+		local valid = ns.Readable(info) and type(info) == "table"
+		local questID, x, y = valid and info.questID, valid and info.x, valid and info.y
+		if ns.Readable(questID) and type(questID) == "number" and questID > 0
+			and ns.Readable(x) and ns.Readable(y) and type(x) == "number" and type(y) == "number"
 			and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
 			local done, complete = pcall(C_QuestLog.IsComplete, questID)
-			complete = done and complete == true
-			-- A finished quest's turn-in is already an icon of Wayfinder's own (Quests to turn in).
-			if not complete then
+			complete = done and ns.Readable(complete) and complete == true
+			if not complete or (includeTurnIns and ns.QuestTurnIns:IsReady(questID)) then
 				local named, title = pcall(C_QuestLog.GetTitleForQuestID, questID)
 				local wx, wy = rect.top - y * rect.height, rect.left - x * rect.width
-				local rec = { questObjective = true, questID = questID, c = rect.cont, x = wx, y = wy,
+				local rec = { questObjective = true, questID = questID, complete = complete, c = rect.cont, x = wx, y = wy,
 					n = named and ns.Readable(title) and type(title) == "string" and title or ("Quest " .. questID) }
-				map:AcquirePin(PIN_TEMPLATE, rec, "questObjective", x, y)
+				emit(rec, x, y)
 			end
 		end
 	end
@@ -450,7 +455,11 @@ function zoneProvider:RefreshAllData()
 	for _, entry in ipairs(ns.ServiceLocations:Select(entries)) do
 		map:AcquirePin(PIN_TEMPLATE, entry.rec, entry.cat, entry.mx, entry.my)
 	end
-	if ns:GetSetting("zoneMapQuests") then ZoneQuests(map, mapID, rect) end
+	if ns:GetSetting("zoneMapQuests") then
+		MapPins:EachZoneQuest(mapID, rect, function(rec, x, y)
+			map:AcquirePin(PIN_TEMPLATE, rec, "questObjective", x, y)
+		end)
+	end
 	EachWaypoint(mapID, rect, function(waypoint, x, y)
 		map:AcquirePin(PIN_TEMPLATE, waypoint, "waypoint", x, y)
 	end)

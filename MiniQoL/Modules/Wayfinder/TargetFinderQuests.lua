@@ -126,7 +126,6 @@ function Finder:ImportQuest(id)
 	self:ResolveQuest(id, group, true)
 	self.db.quests[id] = group
 	self:Reindex()
-	self:Open()
 end
 
 function Finder:WatchQuests()

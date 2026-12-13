@@ -67,6 +67,31 @@ local function removeArrow()
     end
 end
 
+-- A carried quest starter can be used anywhere. Its objectives and hand-in
+-- are still forecasts until the quest enters the log. Keep those out of the
+-- walking optimizer, including its slot budget and previous-stop ordering.
+local function splitStarters(data, skipped, completed)
+    local pending, actions, reasons = {}, {}, {}
+    for _, task in ipairs(data.tasks) do
+        if task.bagItem then
+            pending[task.questID] = true
+            if not skipped[task.key] and not completed[task.key] then
+                if (data.slots or 0) > 0 then
+                    actions[#actions + 1] = task
+                else
+                    reasons[#reasons + 1] = task.quest .. " — quest log has no free slots"
+                end
+            end
+        end
+    end
+    if not next(pending) then return data.tasks, actions, reasons end
+    local world = {}
+    for _, task in ipairs(data.tasks) do
+        if not pending[task.questID] then world[#world + 1] = task end
+    end
+    return world, actions, reasons
+end
+
 local function arrow(focus)
     if InCombatLockdown() then
         Route.syncAfterCombat, Route.focusAfterCombat = true, Route.focusAfterCombat or focus
@@ -74,19 +99,20 @@ local function arrow(focus)
     end
     local v = Route.view
     local target = v and ((Route.followed and v.byKey[Route.followed]) or v.stops[1])
+    local choice = v and Route.bagChoice and v.byKey[Route.bagChoice]
+    local action = v and (choice and choice.task or v.actions[1])
+    if action and (setting("Arrow") or Route.bagChoice) then
+        if Route.bagPrompt ~= action.key then ns.Print(action.label .. " · " .. action.quest) end
+        Route.bagPrompt = action.key
+    else
+        action, Route.bagPrompt = nil, nil
+    end
+    ns.Navigation:SetRouteAction(action)
     if not (target and (setting("Arrow") or Route.followed) and Route.dismissed ~= target.task.key) then
-        Route.bagPrompt = nil
         removeArrow()
         return
     end
     local t, p = target.task, target.point
-    if t.bagItem then
-        removeArrow()
-        if focus or Route.bagPrompt ~= t.key then ns.Print(t.label .. " · " .. t.quest) end
-        Route.bagPrompt = t.key
-        return
-    end
-    Route.bagPrompt = nil
     local active = ns.Navigation:GetWaypoint()
     local label = t.kind == "objective" and t.label ~= t.quest and (t.quest .. " · " .. t.label) or t.label
     if t.kind == "pickup" and p.object and p.name then label = "Interact with " .. p.name .. " · " .. t.quest end
@@ -113,7 +139,11 @@ function Route:Destination() return enabled() and prefs().destination or nil end
 function Route:Enabled() return enabled() end
 function Route:Status()
     if not enabled() then return "Quest route is off." end
-    return self.status or "Finding the quests on your route…"
+    local status = self.status or "Finding the quests on your route…"
+    if self.view then
+        for _, task in ipairs(self.view.actions) do status = status .. "\n" .. task.label .. " · " .. task.quest end
+    end
+    return status
 end
 local function announce()
     ns:Fire("QUEST_ROUTE_CHANGED")
@@ -125,10 +155,10 @@ local function clear(status)
     Route.view, Route.data, Route.origin, Route.walk = nil, nil, nil, nil
     Route.footprint, Route.signature, Route.context = nil, nil, nil
     Route.lastLearned, Route.rounds, Route.solving = 0, 0, false
-    Route.followed, Route.forced, Route.dismissed, Route.bagPrompt = nil, nil, nil, nil
+    Route.followed, Route.forced, Route.dismissed, Route.bagChoice = nil, nil, nil, nil
     local changed = Route.status ~= status
     Route.status = status
-    removeArrow()
+    arrow(false)
     if changed then announce() end
 end
 
@@ -174,14 +204,16 @@ function Route:Solve(progressOnly)
     for _, stop in ipairs(old and old.stops or {}) do previous[#previous + 1] = stop.task.key end
     local state = prefs()
     local skipped, completed = state.skips, state.completed
+    local tasks, actions, reasons = splitStarters(data, skipped, completed)
     local forced = self.forced
     self.solving = true
     queue("solve", function(tick)
         local metric = walk:Snapshot(tick)
         local function publish(plan)
-            local v = { stops = plan.stops, byKey = {}, skipped = {}, origin = origin, cont = origin.cont,
+            local v = { stops = plan.stops, actions = actions, byKey = {}, skipped = {}, origin = origin, cont = origin.cont,
                 mapID = origin.mapID, forced = forced, why = {}, levels = data.levels, towns = walk.towns }
             for _, stop in ipairs(v.stops) do v.byKey[stop.task.key] = stop end
+            for _, task in ipairs(actions) do v.byKey[task.key] = { task = task } end
             for _, t in ipairs(data.tasks) do
                 if skipped[t.key] and t.candidates[1] then
                     local pt = t.candidates[1]
@@ -193,14 +225,16 @@ function Route:Solve(progressOnly)
                     v.byKey[t.key] = stop
                 end
             end
-            for _, reasons in ipairs({data.why or {}, plan.why or {}}) do
-                for _, why in ipairs(reasons) do v.why[#v.why + 1] = why end
+            for _, list in ipairs({data.why or {}, plan.why or {}, reasons}) do
+                for _, why in ipairs(list) do v.why[#v.why + 1] = why end
             end
             self.view = v
             self.status = ("%d route stops in %s."):format(#v.stops, (C_Map.GetMapInfo(v.mapID) or {}).name or "this zone")
             if v.levels then self.status = self.status .. " Usual quest levels " .. v.levels .. "." end
             self.plannerWhy = plan.why
-            if self.followed and not v.byKey[self.followed] then self.followed = nil end
+            if self.followed and (not v.byKey[self.followed] or v.byKey[self.followed].task.bagItem) then self.followed = nil end
+            local choice = self.bagChoice and v.byKey[self.bagChoice]
+            if not choice or not choice.task.bagItem or skipped[self.bagChoice] then self.bagChoice = nil end
             if self.forced and not v.byKey[self.forced] then self.forced = nil; v.forced = nil end
             refreshPaths()
             arrow(self.takeFocus)
@@ -211,7 +245,7 @@ function Route:Solve(progressOnly)
             worth = setting("Worth"), progressOnly = progressOnly and #previous > 0,
             previousWhy = self.plannerWhy, tick = tick, distance = function(a,b) return metric:Estimate(a,b) end,
             publish = function(plan) publish(plan); measure() end }
-        local plan = ns.RoutePlanner.Plan(data.tasks, origin, options)
+        local plan = ns.RoutePlanner.Plan(tasks, origin, options)
         publish(plan)
         self.solving = false
         measure()
@@ -224,8 +258,13 @@ local function signatures(data, tick)
     local structure, progress = {}, {}
     for _, t in ipairs(data.tasks) do
         local camps = {}
-        for i, p in ipairs(t.candidates) do
-            camps[i] = ("%.1f/%.1f/%.1f"):format(p.x, p.y, p.penalty or 0)
+        if t.bagItem then
+            -- Moving a bag is not a change to quest geometry.
+            camps[1] = "bag/" .. t.bagItem
+        else
+            for i, p in ipairs(t.candidates) do
+                camps[i] = ("%.1f/%.1f/%.1f"):format(p.x, p.y, p.penalty or 0)
+            end
         end
         table.sort(camps)
         structure[#structure+1] = table.concat({t.key, t.optional and "?" or "+", table.concat(t.after or {}, ",")}, ":")
@@ -330,6 +369,11 @@ function Route:Click(key, action)
     local state = prefs()
     local skips = state.skips
     if state.completed[key] then return end
+    if stop.task.bagItem and action == "follow" then
+        self.bagChoice = key
+        arrow(false)
+        return
+    end
     if action == "follow" then
         self.followed, self.dismissed = key, nil
         arrow(true)
@@ -403,7 +447,7 @@ function Route:OnLogin()
             else self.timer = nil; clear("Quest route is off.") end
         elseif enabled() and (key:match("^questRoute") or key == "routeStyle") then
             if key == "questRouteArrow" or key == "questRouteOutline" then
-                self.followed, self.dismissed = nil, nil
+                self.followed, self.dismissed, self.bagChoice = nil, nil, nil
                 arrow(key == "questRouteArrow" and setting("Arrow"))
                 announce()
             elseif key == "questRouteDashed" or key == "questRouteShowSkipped" or key == "questRouteOpacity"

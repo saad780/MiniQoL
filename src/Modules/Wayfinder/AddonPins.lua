@@ -104,6 +104,7 @@ local function ReadIndoorPin(frame, clip, map)
 	end
 	if c and InBounds(clip, c, x, y) then
 		return { frame = frame, source = frame, c = c, x = x, y = y, m = mapID, indoorMap = map,
+			rec = rec, questID = (rec and rec.questID) or (quest and quest.questID),
 			n = (rec and rec.n) or (quest and quest.questName) or "Map icon" }
 	end
 end
@@ -171,6 +172,8 @@ local function ReadPin(frame, clip, focused, indoorMap)
 	if type(data) == "table" then
 		if data.Type == "complete" or data.Type == "available" then
 			questID, kind = data.Id, data.Type
+		elseif indoorMap and data.ObjectiveData then
+			questID = data.Id
 		elseif data.Type == "manual" then
 			npcID = data.id
 			local tag = source.wayfinderServiceTag or frame.wayfinderServiceTag
@@ -346,7 +349,8 @@ local function VisitPins(map, clip, callback, target)
 			for _, child in ipairs({ frame:GetChildren() }) do Walk(child, depth + 1) end
 		end
 	end
-	Walk(map:GetCanvasContainer(), 0)
+	local container = map.GetCanvasContainer and map:GetCanvasContainer() or map.ScrollContainer
+	if container then Walk(container, 0) end
 end
 
 function AddonPins:Refresh()
@@ -381,6 +385,43 @@ end
 -- view has its own cache and can have a different viewport, or be off entirely.
 function AddonPins:QueryIndoor(map, clip, target, callback)
 	VisitPins(map, clip, callback, target)
+end
+
+-- Questie attaches its objective icons to the world map, never to Shift+M.
+-- Read only the current quests' allocated map icons when a quest has no
+-- visible marker. Its minimap twins, hidden icons and recycled frames don't
+-- belong here. Keep dense spawn packs bounded even on a fully zoomed out map.
+function AddonPins:QueryQuestieObjectives(mapID, rect, clip, scale, seen, emit)
+	local modules = QuestieLoader and QuestieLoader._modules
+	local frames = modules and modules.QuestieMap and modules.QuestieMap.questIdFrames
+	local active = modules and modules.ActiveQuests
+	if not (frames and active and active.GetAll) then return end
+	local ok, quests = pcall(active.GetAll)
+	if not ok or type(quests) ~= "table" then return end
+	local count = 0
+	for id, accepted in pairs(quests) do
+		local list = accepted and not seen[id] and frames[id]
+		if type(list) == "table" and Number(id) and not ns.QuestTurnIns:IsReady(id) then
+			local cells = {}
+			for _, name in pairs(list) do
+				local pin = type(name) == "string" and _G[name]
+				local data = pin and pin.data
+				if data and data.Id == id and data.ObjectiveData and not pin.hidden and pin.miniMapIcon == false
+					and pin.UiMapID == mapID and Number(pin.x) and Number(pin.y)
+					and pin.x >= 0 and pin.x <= 100 and pin.y >= 0 and pin.y <= 100 then
+					local x, y = rect.top - rect.height * pin.y / 100, rect.left - rect.width * pin.x / 100
+					local cell = math.floor(x * scale / 20) * 1000000 + math.floor(y * scale / 20)
+					if not cells[cell] and InBounds(clip, rect.cont, x, y) then
+						cells[cell], count = true, count + 1
+						emit(pin, { direct = true, questObjective = true, questID = id, c = rect.cont, x = x, y = y,
+							n = Text(data.QuestData and data.QuestData.name) or Text(data.Name) or ("Quest " .. id),
+							texture = pin.texture and pin.texture.GetTexture and pin.texture:GetTexture() })
+						if count >= 160 then return end
+					end
+				end
+			end
+		end
+	end
 end
 
 -- Copy the displayed texture layers, including atlas crops, tint and composite

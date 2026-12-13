@@ -688,7 +688,7 @@ local FONT = "GameFontNormalSmall"
 local function SmallButton(parent, text, tooltip, onClick)
 	local button = CreateFrame("Button", nil, parent)
 	button:SetSize(16, 16)
-	button:SetFrameLevel(parent:GetFrameLevel() + 3) -- over the rooms
+	button:SetFrameLevel(parent:GetFrameLevel() + 24) -- above the route buttons and player
 	local background = button:CreateTexture(nil, "BACKGROUND")
 	background:SetAllPoints()
 	background:SetColorTexture(0, 0, 0, 0.6)
@@ -721,6 +721,10 @@ end
 local function ShowMarkerTooltip(marker)
 	local entry = marker.entry
 	if not entry then return end
+	if entry.direct then
+		ns.Tooltip:Show(marker, entry.rec or entry, entry.waypoint and "waypoint" or "questObjective")
+		return
+	end
 	if ns.AddonPins:ShowTooltip(marker, entry) then
 		if GameTooltip:IsShown() then
 			GameTooltip:ClearAllPoints()
@@ -733,29 +737,54 @@ local function ShowMarkerTooltip(marker)
 	GameTooltip:Show()
 end
 
--- options: point, x, y (where the inset sits on its parent; default its
--- bottom right), size (pixels; default a third of the parent's shorter side)
--- and map (the map that supplies pins and whose viewport it can fill).
--- An enabled function can hide the inset while its map's options are off.
-function Interiors:CreateInset(parent, options)
-	options = options or {}
+-- Both room maps and the expanded outdoor map use this clipped viewport.
+-- The outdoor view supplies its own art, limits and update loop (MapArt.lua).
+local function CreateViewport(parent, options)
 	local inset = setmetatable({ parent = parent, options = options, zoom = DEFAULT_ZOOM,
 		textures = {}, used = 0, floorButtons = {}, markers = {}, freeMarkers = {} }, Inset)
+	local zone = options.zone
+	if zone then
+		inset.Update, inset.Clamp = zone.Update, zone.Clamp
+		inset.zoom = zone.defaultZoom
+	end
 
 	-- The driver runs while the parent shows, so the inset can come and go.
 	local driver = CreateFrame("Frame", nil, parent)
 	driver:SetSize(1, 1)
 	driver:SetPoint("BOTTOMRIGHT")
 	driver:EnableMouse(false)
-	driver:SetScript("OnUpdate", Guarded(function() inset:Update() end, "Wayfinder indoor view"))
+	driver:SetScript("OnUpdate", Guarded(function() inset:Update() end, "Wayfinder map viewport"))
 	inset.driver = driver
 
-	local frame = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	-- Only the expanded outdoor window extends past its host's clipping
+	-- rectangle. Its driver stays on Shift+M and closes it when that hides.
+	local frame = CreateFrame("Frame", nil, zone and UIParent or parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
 	frame:SetFrameLevel(options.level or parent:GetFrameLevel() + 1500)
 	frame.wayfinderIndoorView = true
 	frame:EnableMouse(true)
 	frame:EnableMouseWheel(true)
 	frame:SetScript("OnMouseWheel", function(_, delta) inset:Zoom(delta > 0 and -1 or 1) end)
+	frame:SetScript("OnMouseDown", function(_, button)
+		if inset.expanded and button == "LeftButton" then
+			inset.dragX, inset.dragY = GetCursorPosition()
+		end
+	end)
+	frame:SetScript("OnMouseUp", function(_, button)
+		if button == "MiddleButton" and inset.expanded then
+			for _, marker in pairs(inset.markers) do
+				local entry = marker.entry
+				if entry.questID and marker:IsShown() and marker:IsMouseOver() then
+					ns.QuestWaypoints:Click(entry.questID)
+					return
+				end
+			end
+		end
+		if button == "LeftButton" and inset.dragX then
+			inset:Pan()
+			inset.dragX, inset.dragY, inset.pinsAt = nil, nil, nil
+		end
+	end)
+	frame:SetScript("OnHide", function() inset:Center() end)
 	frame:SetScript("OnEnter", function(self)
 		if inset.expanded then return end
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
@@ -790,15 +819,19 @@ function Interiors:CreateInset(parent, options)
 	background:SetAllPoints()
 	background:SetColorTexture(0.03, 0.03, 0.04, 1)
 
-	local arrow = view:CreateTexture(nil, "OVERLAY")
+	local player = CreateFrame("Frame", nil, view)
+	player:SetAllPoints(view)
+	player:SetFrameLevel(frame:GetFrameLevel() + 20)
+	player:EnableMouse(false)
+	local arrow = player:CreateTexture(nil, "OVERLAY")
 	arrow:SetTexture(ns.Categories:GetMediaPath("PlayerArrow"))
 	arrow:SetSize(ARROW, ARROW)
 	arrow:SetPoint("CENTER", view, "CENTER", 0, 0)
 	inset.arrow = arrow
 
 	-- Out, in and close in the top right corner.
-	inset.close = SmallButton(frame, "x", "Hide the indoor view until you next go indoors.", function()
-		Interiors:Dismiss()
+	inset.close = SmallButton(frame, "x", zone and "Restore the small zone map" or "Hide the indoor view until you next go indoors.", function()
+		if zone then inset:SetExpanded(false) else Interiors:Dismiss() end
 	end)
 	inset.close:SetPoint("TOPRIGHT", -5, -5)
 	inset.zoomIn = SmallButton(frame, "+", "Zoom in", function() inset:Zoom(-1) end)
@@ -807,21 +840,50 @@ function Interiors:CreateInset(parent, options)
 	inset.zoomOut:SetPoint("RIGHT", inset.zoomIn, "LEFT", -2, 0)
 	if options.map then
 		inset.expand = SmallButton(frame, "Expand", function()
-			return inset.expanded and "Return to the indoor inset" or "Fill the map with the indoor view"
+			if zone then return "Restore the small zone map" end
+			return inset.expanded and "Return to the indoor inset" or "Fill the map with the indoor view. Drag to pan and scroll to zoom."
 		end, function()
 			GameTooltip:Hide()
 			inset:SetExpanded(not inset.expanded)
 		end)
 		inset.expand:SetSize(48, 16)
 		inset.expand:SetPoint("RIGHT", inset.zoomOut, "LEFT", -2, 0)
+		inset.center = SmallButton(frame, "Center", "Follow your character again. Drag the map to look around.", function()
+			inset:Center()
+		end)
+		inset.center:SetSize(44, 16)
+		inset.center:SetPoint("RIGHT", inset.expand, "LEFT", -2, 0)
+		inset.center:Hide()
 	end
 
+	return inset
+end
+
+function Interiors:CreateInset(parent, options)
+	local inset = CreateViewport(parent, options or {})
 	insets[#insets + 1] = inset
 	return inset
 end
 
+local function CreateZoneView(map, indoor)
+	local zone = CreateViewport(map, { map = map, zone = ns.ExpandedZone, level = indoor.frame:GetFrameLevel() + 50 })
+	zone.frame:SetClampedToScreen(true)
+	zone.open = SmallButton(map, "Expand", "Expand the zone map. Drag to pan and scroll to zoom.", function()
+		GameTooltip:Hide()
+		zone:SetExpanded(true)
+	end)
+	zone.open:SetFrameLevel(indoor.frame:GetFrameLevel() - 1)
+	zone.open:SetSize(50, 17)
+	zone.open:SetPoint("BOTTOMLEFT", indoor.parent, "BOTTOMLEFT", 5, 5)
+	zone.open:Hide()
+	zone.indoor = indoor
+	zone.driver:SetScript("OnHide", function() zone:SetExpanded(false) end)
+	return zone
+end
+
 function Inset:SetExpanded(expanded)
 	self.expanded = expanded
+	self:Center()
 	local frame, options = self.frame, self.options
 	frame:ClearAllPoints()
 	if expanded then
@@ -831,11 +893,52 @@ function Inset:SetExpanded(expanded)
 		frame:SetPoint(point, self.parent, point, options.x or -6, options.y or 6)
 	end
 	if self.expand then self.expand.label:SetText(expanded and "Collapse" or "Expand") end
+	if self.center then self.center:SetShown(expanded) end
+	if expanded and not self.trail and ns.AntTrails then
+		local function Project(x, y)
+			return self.halfWidth + (self.west - y) * self.scale, self.halfHeight + (self.north - x) * self.scale
+		end
+		self.trail = ns.AntTrails:CreateViewport(self.view, function(cont)
+			if cont == self.cont and self.scale and self.scale > 0 then
+				return Project, self.halfWidth * 2, self.halfHeight * 2
+			end
+		end)
+	end
+	if self.trail then self.trail.frame:SetShown(expanded) end
+	if options.zone and not expanded then frame:Hide() end
 	self.width, self.height, self.drawn, self.pinsAt = nil, nil, nil, nil
 end
 
+function Inset:Center()
+	self.dragX, self.dragY, self.panNorth, self.panWest, self.pinsAt = nil, nil, nil, nil, nil
+end
+
+-- Keep a panned centre in world yards, independent of zoom, UI scale and
+-- player movement. A new building or a fresh view starts on the player.
+function Inset:Pan()
+	if not self.dragX or not self.scale or not self.north then return end
+	local x, y = GetCursorPosition()
+	local k = self.scale * self.view:GetEffectiveScale()
+	if k <= 0 or (x == self.dragX and y == self.dragY) then return end
+	local north = (self.panNorth or self.north) - (y - self.dragY) / k
+	local west = (self.panWest or self.west) + (x - self.dragX) / k
+	self.dragX, self.dragY = x, y
+	self.panNorth, self.panWest = self:Clamp(north, west)
+end
+
+function Inset:Clamp(north, west)
+	if not state.placement then return end
+	-- Bound the centre in the building's own axes, even in a rotated cave.
+	local a, b = ToLocal(state.placement, north, west)
+	local m = state.model
+	local margin = self:YardsAcross() * 0.25 / state.placement.scale
+	a = max(m.minX - margin, min(m.maxX + margin, a))
+	b = max(m.minY - margin, min(m.maxY + margin, b))
+	return ToWorld(state.placement, a, b)
+end
+
 function Inset:Zoom(step)
-	local zoom = max(1, min(#ZOOMS, self.zoom + step))
+	local zoom = max(1, min(#(self.options.zone and self.options.zone.zooms or ZOOMS), self.zoom + step))
 	if zoom ~= self.zoom then
 		self.zoom = zoom
 		self.drawn = nil
@@ -994,8 +1097,7 @@ function Inset:Draw()
 	local k, halfWidth, halfHeight = self:ViewMetrics()
 	self.used = 0
 	if placement and k > 0 then
-		local north, west = Interiors.lastNorth, Interiors.lastWest
-		local ox, oy = (west - placement.west) * k, (placement.north - north) * k
+		local ox, oy = (self.west - placement.west) * k, (placement.north - self.north) * k
 		local shown = Interiors:ShownFloor()
 		for _, room in ipairs(model.rooms) do
 			if room.place == state.place then
@@ -1020,19 +1122,19 @@ function Inset:Draw()
 end
 
 function Inset:RefreshMarkers()
-	local k, halfWidth, halfHeight = self:ViewMetrics()
+	local k, halfWidth, halfHeight = self.scale, self.halfWidth, self.halfHeight
 	if k <= 0 then return end
-	local north, west = Interiors.lastNorth, Interiors.lastWest
+	local north, west = self.north, self.west
 	local dy, dx = halfHeight / k, halfWidth / k
-	local bounds = { cont = Interiors.lastCont, minX = north - dy, maxX = north + dy,
+	local bounds = { cont = self.cont, minX = north - dy, maxX = north + dy,
 		minY = west - dx, maxY = west + dx }
-	local shown = {}
-	ns.AddonPins:QueryIndoor(self.options.map, bounds, self.view, function(entry)
-		local marker = self.markers[entry.frame] or table.remove(self.freeMarkers)
+	local shown, seen = {}, {}
+	local function Add(key, entry)
+		local marker = self.markers[key] or table.remove(self.freeMarkers)
 		if not marker then
 			marker = CreateFrame("Frame", nil, self.view)
 			marker:Hide()
-			marker:SetFrameLevel(self.frame:GetFrameLevel() + 2)
+			marker:SetFrameLevel(self.frame:GetFrameLevel() + 6)
 			marker:SetMouseMotionEnabled(true)
 			marker.icon = marker:CreateTexture(nil, "ARTWORK")
 			marker.icon:SetAllPoints()
@@ -1045,10 +1147,54 @@ function Inset:RefreshMarkers()
 		marker.icon:Hide()
 		marker.highlight:Hide()
 		for _, texture in ipairs(marker.externalTextures or {}) do texture:Hide() end
-		ns.AddonPins:ApplyAppearance(marker, entry)
+		if entry.direct then
+			local size = (entry.waypoint and 24 or 18) * (ns:GetSetting("iconScale") or 1)
+			marker:SetSize(size, size)
+			marker.icon:SetAlpha(1)
+			marker.icon:SetTexCoord(0, 1, 0, 1)
+			if entry.waypoint then ns.Categories:ApplyIcon(marker.icon, "waypoint", entry)
+			elseif entry.texture then marker.icon:SetTexture(entry.texture)
+			else ns.MapPins.QuestIcon(marker.icon, entry) end
+			marker.icon:Show()
+		else
+			ns.AddonPins:ApplyAppearance(marker, entry)
+		end
 		marker.entry = entry
-		shown[entry.frame] = marker
+		shown[key] = marker
+	end
+	ns.AddonPins:QueryIndoor(self.options.map, bounds, self.view, function(entry)
+		if entry.questID then seen[entry.questID] = true end
+		if entry.rec then seen[entry.rec] = true end
+		Add(entry.frame, entry)
 	end)
+	if self.expanded then
+		local function Inside(rec)
+			return rec.c == bounds.cont and rec.x >= bounds.minX and rec.x <= bounds.maxX
+				and rec.y >= bounds.minY and rec.y <= bounds.maxY
+		end
+		if ns.Navigation.GetWaypoints then
+			for _, rec in ipairs(ns.Navigation:GetWaypoints()) do
+				if not seen[rec] and Inside(rec) then
+					Add(rec, { direct = true, waypoint = true, rec = rec, c = rec.c, x = rec.x, y = rec.y, n = rec.n })
+				end
+			end
+		end
+		local map = self.options.map
+		local quests = map == WorldMapFrame or ns:GetSetting("zoneMapQuests")
+		if quests and ns.MapPins and ns.MapPins.EachZoneQuest then
+			local mapID = map == BattlefieldMapFrame and map:GetMapID() or C_Map.GetBestMapForUnit("player")
+			local rect = ns.Readable(mapID) and ns.GetMapRect(mapID)
+			if rect and rect.cont == self.cont then
+				ns.MapPins:EachZoneQuest(mapID, rect, function(rec)
+					if not seen[rec.questID] and Inside(rec) then
+						seen[rec.questID], rec.direct = true, true
+						Add(rec.questID, rec)
+					end
+				end, ns:GetSetting("showLiveQuests") and ns:IsCategoryEnabled("quest"))
+				ns.AddonPins:QueryQuestieObjectives(mapID, rect, bounds, k, seen, Add)
+			end
+		end
+	end
 	for source, marker in pairs(self.markers) do
 		if not shown[source] then
 			marker:Hide()
@@ -1060,12 +1206,12 @@ function Inset:RefreshMarkers()
 end
 
 function Inset:PositionMarkers()
-	local k, halfWidth, halfHeight = self:ViewMetrics()
+	local k, halfWidth, halfHeight = self.scale, self.halfWidth, self.halfHeight
 	for _, marker in pairs(self.markers) do
 		local entry = marker.entry
-		local x = (Interiors.lastWest - entry.y) * k
-		local y = (entry.x - Interiors.lastNorth) * k
-		local visible = entry.c == Interiors.lastCont and abs(x) <= halfWidth and abs(y) <= halfHeight
+		local x = (self.west - entry.y) * k
+		local y = (entry.x - self.north) * k
+		local visible = entry.c == self.cont and abs(x) <= halfWidth and abs(y) <= halfHeight
 		marker:SetPoint("CENTER", self.view, "CENTER", x, y)
 		marker:SetShown(visible)
 	end
@@ -1093,13 +1239,24 @@ function Inset:Update()
 		self.drawn, self.pinsAt = nil, nil
 	end
 	if not frame:IsShown() then frame:Show() end
-	local north, west = Interiors.lastNorth, Interiors.lastWest
-	local redraw = self.drawn ~= state.version or self.drawnNorth ~= north or self.drawnWest ~= west
+	if self.placement ~= state.placement or self.place ~= state.place then
+		self.placement, self.place = state.placement, state.place
+		self:Center()
+	end
+	self.cont = Interiors.lastCont
+	self:Pan()
+	local north, west = self.panNorth or Interiors.lastNorth, self.panWest or Interiors.lastWest
+	local redraw = self.drawn ~= state.version or self.north ~= north or self.west ~= west
 		or self.drawnFloor ~= Interiors:ShownFloor()
 	if redraw then
-		self.drawn, self.drawnNorth, self.drawnWest, self.drawnFloor = state.version, north, west, Interiors:ShownFloor()
+		self.drawn, self.north, self.west, self.drawnFloor = state.version, north, west, Interiors:ShownFloor()
+		self.scale, self.halfWidth, self.halfHeight = self:ViewMetrics()
 		self:Draw()
 	end
+	self:UpdateOverlays(Interiors.lastNorth, Interiors.lastWest, redraw)
+end
+
+function Inset:UpdateOverlays(playerNorth, playerWest, redraw)
 	local now = GetTime()
 	if self.options.map and ns.AddonPins and (not self.pinsAt or now - self.pinsAt >= PIN_REFRESH) then
 		self.pinsAt = now
@@ -1107,8 +1264,12 @@ function Inset:Update()
 		redraw = true
 	end
 	if redraw then self:PositionMarkers() end
+	if self.expanded and self.trail then ns.AntTrails:UpdateViewport(self.trail) end
 	local facing = GetPlayerFacing and GetPlayerFacing()
-	if Number(facing) then
+	if not playerNorth then self.arrow:Hide(); return end
+	local x, y = (self.west - playerWest) * self.scale, (playerNorth - self.north) * self.scale
+	if Number(facing) and abs(x) <= self.halfWidth and abs(y) <= self.halfHeight then
+		self.arrow:SetPoint("CENTER", self.view, "CENTER", x, y)
 		self.arrow:SetRotation(facing)
 		self.arrow:Show()
 	else
@@ -1161,11 +1322,14 @@ function Interiors:OnLogin()
 	-- A smaller one in the zone map's (Shift+M) bottom right, with its other
 	-- Wayfinder markings.
 	EventUtil.ContinueOnAddOnLoaded("Blizzard_BattlefieldMap", function()
-		if not (BattlefieldMapFrame and BattlefieldMapFrame.GetCanvasContainer) then return end
-		self.zoneMap = self:CreateInset(BattlefieldMapFrame:GetCanvasContainer(), {
+		local map = BattlefieldMapFrame
+		local container = map and (map.GetCanvasContainer and map:GetCanvasContainer() or map.ScrollContainer)
+		if not container then return end
+		self.zoneMap = self:CreateInset(container, {
 			map = BattlefieldMapFrame, size = ZONE_INSET, x = -4, y = 4,
 			enabled = function() return ns:GetSetting("zoneMap") end,
 		})
+		if ns.ExpandedZone then self.expandedZone = CreateZoneView(BattlefieldMapFrame, self.zoneMap) end
 	end)
 	-- Follow the rooms you walk through while the map is closed too, so the
 	-- floor is right when it opens.
@@ -1175,5 +1339,9 @@ function Interiors:OnLogin()
 	end
 	ns:On("SETTING_CHANGED", function(key)
 		if key == "indoorView" then refreshedAt = nil end
+		if self.expandedZone and key == "unexploredTerrain" then self.expandedZone.drawn = nil end
+	end)
+	ns:On("EXPLORED", function()
+		if self.expandedZone then self.expandedZone.drawn = nil end
 	end)
 end

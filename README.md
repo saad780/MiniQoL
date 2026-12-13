@@ -78,8 +78,12 @@ Questie can verify their prerequisites and the local stops are mapped.
 Next Up waits for the actual offer before pointing you to a new pickup.
 For quests started by an item, Next Up and the live zone route wait until
 the item is in your bags. They name the item to right-click. A banked copy
-doesn't count. The arrow resumes after you accept the quest. If a quest
-also starts at an NPC or an object, that option stays available. The Zone
+doesn't count. Next Up resumes after you accept the quest. The zone route
+shows the item reminder under the arrow while guiding you to other available
+work. If only the bag action remains, the reminder replaces the direction.
+Right-click the arrow to skip a bag action. Once you accept the quest, its
+objectives and hand-in join the route. If a quest also starts at an NPC or
+an object, that option stays available. The Zone
 planner checklist shows where to look for a missing starter, including
 chance drops, containers and vendors when the source is known.
 
@@ -172,8 +176,10 @@ the middle. The game doesn't tell addons how high you are, so the floor shown is
 worked out: the ground floor when you come in, then the stairs and doorways you
 take. If it's wrong, pick a floor with the buttons on its left (G, B, 2 ...); your
 pick holds until you walk on a few yards or take a staircase. Click **Expand**
-to fill the map or **Collapse** to return to the corner. Nearby map icons,
-including quest objectives and waypoints, appear in both sizes. Scroll to zoom
+to fill the map, then left-drag to pan. **Center** resumes following your
+character and **Collapse** returns to the corner. Both sizes show nearby
+quest objectives and waypoints. The expanded view also shows the active
+trail, quest area and numbered Zone planner stops. Scroll to zoom
 and click **x** to hide the view until you next go indoors. The zone map
 (Shift+M) has the same controls. `/wf indoors` says what it knows about where
 you stand.
@@ -207,9 +213,12 @@ quest data picks the spot; otherwise the game's quest markers do. **Middle-click
 a quest to follow it** and **Outline a quest's area once you're in it** under
 Waypoints turn these off.
 
-The small zone map (Shift+M) shows the map's icons, your waypoints, the ant
-trail and the game's quest objectives, which it otherwise leaves out. Hover an
-objective for its progress and middle-click it to follow the quest. **Zone map
+On the small zone map (**Shift+M**), click **Expand** at the bottom left to
+look ahead. Left-drag to pan, scroll to zoom, and use **Center** to follow
+your character again. **Collapse** restores the small map. The expanded view
+keeps the quest markers, waypoints, numbered stops and active ant trail in
+place as you pan. It also checks Questie for missing objectives. Hover an
+objective for progress and middle-click to follow the quest. **Zone map
 (Shift+M)** on the Maps page's Map tab turns either part off. Icon tooltips on
 both maps say how far away the icon is and which way ("240 yd northeast").
 
