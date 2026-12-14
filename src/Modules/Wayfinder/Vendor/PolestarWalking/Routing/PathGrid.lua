@@ -714,6 +714,59 @@ local function decodeArcs(S, s)
 	end
 end
 
+-- Mini QoL can compile the exact grid columns ahead of time. Keep the
+-- upstream decoder for the source maps and as the build's reference.
+-- Store one byte per node (floor count or move length) and the
+-- cumulative offset at each page boundary. Expand only touched pages
+-- to the same bytes as the source decoder, including XO's overlap.
+local indexBuffer = {} -- expansion never yields or calls back into the grid
+local function expandIndex(pages, index)
+	if type(index) ~= "number" or index < 1 then return end
+	local data = pages.data
+	local start = (index - 1) * (INDEX_N + 3) + 1
+	if start > #data then return end
+	local a, b, d = byte(data, start, start+2)
+	local v = (a * 256 + b) * 256 + d
+	local buf, n = indexBuffer, 0
+	local floors = pages.floors
+	for i = start + 3, min(#data, start + INDEX_N + 2) do
+		local len = byte(data, i)
+		local value = floors and (len == 0 and 0 or v * 64 + len) or v
+		buf[n+1], buf[n+2], buf[n+3] = floor(value / 65536), floor(value / 256) % 256, value % 256
+		v, n = v + len, n + 3
+	end
+	if not floors then
+		buf[n+1], buf[n+2], buf[n+3] = floor(v / 65536), floor(v / 256) % 256, v % 256
+		n = n + 3
+	end
+	local result = char(unpack(buf, 1, n))
+	pages[index] = result
+	return result
+end
+local packedIndex = { __index = expandIndex }
+local function compiledGrid(st, s)
+	local a, b, c = byte(s, 1, 3)
+	if not c then return false end
+	local N, T = st.C * st.C, (a * 256 + b) * 256 + c
+	if T < N or T >= 131072 then return false end
+	local pos = 4
+	local function read(n)
+		local at = pos
+		pos = pos + n
+		return string.sub(s, at, pos - 1)
+	end
+	local col = {N = N, T = T}
+	col.kind, col.mv, col.z = read(T), read(N), read(2 * T)
+	col.fl, col.lm = read(2 * (T - N)), read(T)
+	local nf, nx = math.ceil(N / INDEX_N), math.ceil(T / INDEX_N)
+	col.first = setmetatable({data=read(N + 3*nf), floors=true}, packedIndex)
+	col.xo = setmetatable({data=read(T + 3*nx), floors=false}, packedIndex)
+	if pos > #s + 1 then return false end
+	col.xs = string.sub(s, pos)
+	col.bytes = #s + 3 * (N + T + nx) + 64 * (nf + nx) + 600
+	return col
+end
+
 -- Decode cluster k into its strings (above). -> the cluster ({ kind, mv, z, fl, first, lm, xo, xs, N, T, bytes }), or
 -- false when it has no data.
 local function decodeGrid(st, k)
@@ -722,6 +775,7 @@ local function decodeGrid(st, k)
 	if not s then
 		return false
 	end
+	if st.D.gridFormat == 1 then return compiledGrid(st, s) end
 	local height = unpackField(st.D, "height", k + 1)
 	if not height then
 		return false
@@ -1042,7 +1096,9 @@ local function grid(st, k)
 		st.sizes[k], st.decoded, decodedKB = size, st.decoded + 1, decodedKB + size
 		decodedCount = decodedCount + 1
 		if st.D.packed then
-			st.D.grid[k + 1], st.D.height[k + 1], st.D.floor[k + 1] = nil, nil, nil
+			st.D.grid[k + 1] = nil
+			if st.D.height then st.D.height[k + 1] = nil end
+			if st.D.floor then st.D.floor[k + 1] = nil end
 			if st.D.class then
 				st.D.class[k + 1] = nil
 			end

@@ -35,12 +35,23 @@ Sources and their licences:
   under CC BY 4.0" and "Data from Everloot (https://everloot.app), CC BY-SA 4.0". CC BY-SA 4.0
   material may be shared under GPL v3 (Creative Commons' compatibility list); the Drop Tables data
   itself stays under CC BY-SA 4.0. The Drop Tables addon's code is not used.
+- Kovarel (https://kovarel.com/wow-forever/factions) - WoW Forever reputation reference (rewards by
+  standing, the quartermasters who sell them, quests and the reputation they give), used with
+  Kovarel's permission (December 2026) and credited with this link back. Kovarel compiles it from
+  the game client, its own in-game cache captures and public community reference data; the
+  underlying game facts are Blizzard Entertainment's. It only fills gaps: the Forever client and
+  in-game recordings always win.
 - Zone borders (zbord, abord, agrid) are worked out from the WoW Forever client's own terrain files
   (each ADT map chunk's area ID), read by file ID from wago.tools for the client build. The way the
   terrain is read follows OpenMap's tools (MIT, Copyright (c) 2026 OpenMap contributors,
   https://github.com/openmap-world/openmap); no OpenMap code or data is copied.
 - Translations: the WoW Forever client's own texts per language (game data, read from wago.tools by build),
   QuestieDB's Forever translations (l10n/Forever, GPL-3.0) and pfQuest's (MIT).
+- Flight times (ftime, and the legs behind ftimeEst): InFlight Taxi Timer's built-in Classic Era and
+  WoW Forever times, https://github.com/LudiusMaximus/InFlight, MIT License, Copyright (c) 2009-2024
+  TotalPackage, 2022 Deranjata, 2025-2026 LudiusMaximus; full text in LICENSE-InFlight.txt. Only the
+  numbers are used (read from its Defaults.lua); none of its code is shipped. Times recorded in game
+  by Questicus replace them.
 - WoW Forever in-game recordings (Command Center's recorder).
 
 Wowhead is not scraped by this project.

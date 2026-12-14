@@ -133,7 +133,9 @@ ns.PathData[2991] = {
 		[52850] = "Rohashi Spires",
 		[52851] = "Rohashi Spires",
 	},
-	counts = { graph = 30, grid = 31, height = 31, floor = 31, class = 29, area = 11, arc = 26 },
+	-- Mini QoL compiled grid columns (tools/compile_walking.py)
+	gridFormat = 1,
+	counts = { graph = 30, grid = 31, height = 0, floor = 0, class = 0, area = 11, arc = 0 },
 	packed = { graph = {}, grid = {}, height = {}, floor = {}, class = {}, area = {}, arc = {} },
 }
 

@@ -54,6 +54,23 @@ which quest uses it, when to carry it, and when your character bank can hold it
 for later. It suggests discarding dedicated quest items only after verified
 turn-ins. Toggle it under **Settings → Item tooltips**.
 
+Open **Explore → World search** or type `/mqol find arrows`. Search by item
+name, link, ID, category, equipment slot, required level, quality, source or
+zone. Try `rare bow`, `leather boots level 10`, `12-slot bag`,
+`water vendor Mulgore`, `light leather skinning` or `copper ore mining`. Select **Items** and
+enter a creature, quest, profession or merchant name to see associated items.
+
+Choose **Sources** to see other locations. Filter by **Vendors**, **Gathering**,
+**Drops**, **Crafting**, **Quests** or **Containers** where available. Choose
+**Waypoint** for a mapped source or **Stock** for a seller's inventory.
+**Find item** follows an item that starts a quest or a container you need
+to open. **Back** returns to your previous results. **Next** shows more matches.
+
+Search includes every named item in the bundled database, including historical
+records. An item with no known source may be unavailable. Locations, drop
+rates and stock are estimates. Prices show the bundle size when known, and
+the last price seen by your character at that seller takes precedence.
+
 Open **Explore → Next Up** or type `/mqol next` to compare nearby turn-ins,
 unfinished quests, new quest pickups, and enemies worth grinding. Each row
 shows estimated XP per minute for the remaining work, walk and known return
@@ -161,6 +178,11 @@ is how long that takes at the speed you're moving (or would run or ride at,
 standing still). **Show the time to get there** turns the time off. Turn off
 **Follow walking turns with the arrow** under **Maps → Waypoints** to
 use the direct bearing again. You can switch while a route is active.
+
+The addon ships with precomputed terrain and lift connections for all three
+route styles. Wayfinder recalculates lift connections when water walking,
+zone danger or a custom trail affects the route. A short walk can skip the
+wider search when every route out of the area would cost more.
 
 **Show ant trails** (under Waypoints, on by default) draws the walking route
 on the continuous world map, the zone map (Shift+M) and the minimap. Follow the dots around obstacles
@@ -483,6 +505,11 @@ python tools/build.py --output build/clean
 python tests/run.py build/clean/MiniQoL
 ```
 
+The first build compiles Wayfinder's terrain and lift connections. It checks
+every grid against the source decoder and caches verified maps in
+`build/walking-cache`. Changing the maps, costs, router or compiler rebuilds
+the cache automatically.
+
 The builder accepts exactly the four named components and rejects unrelated
 addon folders. A normal build contains defaults, not personal settings. The
 optional `--account` import creates a private local profile snapshot; keep those
@@ -491,6 +518,11 @@ builds, account backups and `WTF` data out of source control and releases.
 Every build includes a WoW Forever gear catalog for **Nearby upgrades** (`/mqol nearby`)
 and item searches (`/mqol find [name]`). It loads when you first use it. The catalog
 includes vendors, quest rewards, creature drops, dungeon entrances and chests.
+
+World search also ships with its own catalog of containers, supplies, merchant
+inventories, NPCs, quests, creatures, gathering nodes and dungeons. To regenerate
+it, run `python tools/import_world_search.py <forever-db-checkout>` using the
+World search revision in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 Personal builds can still use `--outrider-data "<WoW AddOns directory>"` to import
 the installed Outrider packs, including additional World Search data. Outrider can

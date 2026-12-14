@@ -31,7 +31,7 @@ end
 function E:RecordMerchantPrices()
     local character = ns.Characters and ns.Characters.current
     if not character or not (C_MerchantFrame and C_MerchantFrame.GetItemInfo and GetMerchantItemID
-        and GetMerchantNumItems and C_Item and C_Item.GetItemInfoInstant) then return end
+        and GetMerchantNumItems) then return end
     local vendor = UnitCreatureID and UnitCreatureID("npc")
     if not Readable(vendor) or vendor == 0 then
         local guid = UnitGUID and UnitGUID("npc")
@@ -41,18 +41,15 @@ function E:RecordMerchantPrices()
     local changed = false
     for index = 1, GetMerchantNumItems() do
         local id = GetMerchantItemID(index)
-        if Readable(id) then
-            local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
-            if Readable(loc) and loc ~= "" and Readable(class) and (class == 2 or class == 4) then
-                local offer = MerchantOffer(index)
-                if offer then
-                    character.merchantPrices = character.merchantPrices or {}
-                    local offers = character.merchantPrices[vendor] or {}
-                    character.merchantPrices[vendor] = offers
-                    local old = offers[id]
-                    if not old or old[1] ~= offer[1] or old[2] ~= offer[2] or old[3] ~= offer[3] then
-                        offers[id], changed = offer, true
-                    end
+        if Readable(id) and id > 0 then
+            local offer = MerchantOffer(index)
+            if offer then
+                character.merchantPrices = character.merchantPrices or {}
+                local offers = character.merchantPrices[vendor] or {}
+                character.merchantPrices[vendor] = offers
+                local old = offers[id]
+                if not old or old[1] ~= offer[1] or old[2] ~= offer[2] or old[3] ~= offer[3] then
+                    offers[id], changed = offer, true
                 end
             end
         end
@@ -69,7 +66,8 @@ local function PriceText(offer)
     return text
 end
 
-local loot = { chest = true, drop = true, rare = true, dungeon = true, container = true }
+local loot = { chest = "opening", drop = "kill", rare = "kill", dungeon = "kill", container = "opening",
+    mining = "gather", herbalism = "gather", fishing = "catch", skin = "skin" }
 
 function E:SourceDetails(result)
     local source = result.source
@@ -83,17 +81,24 @@ function E:SourceDetails(result)
         if offers and offers[result.itemID] then
             return "Last seen price  " .. PriceText(offers[result.itemID])
         end
-        local base = prices and prices.base[result.itemID]
+        if result.specialCost then return "Check merchant for trade-in costs" end
+        local base = prices and prices.base[result.itemID] or (result.basePrice and { result.basePrice, result.quantity or 1 })
         if base then
             return "Base coin price  " .. PriceText(base), "The merchant may apply a discount or require trade-ins. Visit to record your price."
         end
-        return "Price unknown", "Visit this merchant to record the coin, currency or items required."
+        return "Price unknown", "Check the merchant for the coin, currency or items required."
+    elseif kind == "quest" and type(source[9]) == "string" then
+        return "Starts with " .. source[9]
+    elseif kind == "quest" and source[5] and not source[2] then
+        return "Pickup location unknown"
+    elseif kind == "crafted" and source[9] then
+        local skill = source[6] and source[6] > 0 and ("Skill " .. source[6] .. "  ·  ") or ""
+        return skill .. source[9]
     elseif loot[kind] then
         -- Older location packs can carry a percentage inside the source name.
         local rate = result.rate and result.rate / 100 or tonumber((source[5] or ""):match("([%d.]+)%%%)$"))
         if not rate or rate <= 0 or rate > 100 then return "Drop chance unknown" end
         local chance = ("%.2f"):format(rate):gsub("0+$", ""):gsub("%.$", "")
-        local unit = (kind == "chest" or kind == "container") and " per opening" or " per kill"
-        return "Estimated drop chance  " .. chance .. "%" .. unit
+        return "Estimated drop chance  " .. chance .. "% per " .. loot[kind]
     end
 end

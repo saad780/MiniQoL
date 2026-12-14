@@ -100,6 +100,55 @@ def check_walking_routes(package):
             assert(found, route[1])
         end
     ''', wayfinder)
+    lua.execute(b'''
+        local w = (...).Walking
+        local path, state = w.Nav.Path, w.PathGrid.State(1)
+        for _, map in ipairs({0, 1, 2991}) do
+            assert(w.PathData[map].gridFormat == 1, "expected compiled terrain")
+        end
+        local start = { x=-2380, y=-384 }
+        local gadgetzan = { x=-7177, y=-3777 }
+        local opts = { profile="Horde", walkLevel=36, style="balanced" }
+        local baked, direct = state.D.liftCosts, path.direct
+        local known = {}
+        for _, entry in pairs(baked["Horde:balanced"]) do known[entry] = true end
+        local function route(dest)
+            state.liftEnds = nil
+            local points, cost, nodes, job = path.FindSync(1, start, dest, opts)
+            assert(points and job.walkChecked and not job.reached, "expected a checked walk")
+            local reused, computed = 0, 0
+            for key, entry in pairs(state.liftEnds or {}) do
+                if key ~= "n" then
+                    if known[entry] then reused = reused + 1 else computed = computed + 1 end
+                end
+            end
+            return {points=points, cost=cost, nodes=nodes, reused=reused, computed=computed}
+        end
+        local function compare(dest)
+            local fast = route(dest)
+            state.D.liftCosts, path.direct = nil, false
+            local full = route(dest)
+            state.D.liftCosts, path.direct = baked, direct
+            assert(fast.nodes < full.nodes, "expected fewer expansions than the full search")
+            assert(fast.cost == full.cost and #fast.points == #full.points, "route cost or length changed")
+            for i, p in ipairs(fast.points) do
+                local q = full.points[i]
+                assert(p.x == q.x and p.y == q.y and p.z == q.z, "route geometry changed")
+            end
+            return fast
+        end
+        local localWalk = compare({x=-2440, y=-329})
+        assert(localWalk.nodes < 5000, "a short Mulgore walk flooded the whole cluster")
+        local long = compare(gadgetzan)
+        assert(long.reused > 0 and long.computed == 0, "standard lift connections were recomputed")
+        opts.waterWalking = true
+        local water = route(gadgetzan)
+        assert(water.reused == 0 and water.computed > 0, "reused swimming costs for water walking")
+        opts.waterWalking, opts.danger = nil, {[1413]=4, [1456]=4}
+        local danger = route(gadgetzan)
+        assert(danger.reused > 0 and danger.computed > 0, "expected only affected lifts to be recalculated")
+    ''', wayfinder)
+    print("Walking optimizations preserved local and long routes and honored water and zone costs")
     hillsbrad = Path(__file__).with_name("quest_route_hillsbrad.lua")
     lua.execute(hillsbrad.read_bytes(), wayfinder, module.as_posix().encode())
     print("Standalone walking pack: three covered maps and three distinct route styles without Polestar passed")

@@ -581,6 +581,42 @@ settle()
 assert(mark().x > 690 and mark().area, "on arrival: the herd and its area")
 eligibility.RefreshAndGetCapabilities = plainRefresh
 
+-- The planner already gets this objective from QuestieDB. The tracker can
+-- render the item count while its map actions are disabled for that step.
+assert(loadfile(root .. "/Modules/Wayfinder/QuestRouteData.lua"))("Wayfinder", ns)
+local cones = { title = "Stalk With The Earthmother", objectives = {
+    { type = "item", text = "Pine Nut Butter: 0/1", finished = false },
+} }
+QUESTS[76160] = cones
+local modules = QuestieLoader._modules
+local questieDB = modules.QuestieDB
+modules.QuestieDB = {
+    GetQuest = function(id)
+        if id == 76160 then return { ObjectiveData = { { Type = "item", Id = 206177 } } } end
+    end,
+    GetItem = function(_, id)
+        if id == 206177 then return { Sources = {} } end
+    end,
+    QueryNPCSingle = noop,
+    QueryObjectSingle = function(_, field)
+        if field == "spawns" then return { [12] = { { 52.7, 26.7 } } } end
+        return "Windfury Cone"
+    end,
+}
+eligibility.RefreshAndGetCapabilities = function(id)
+    if id ~= 76160 then return plainRefresh(id) end
+    return { Objectives = { { NativeIndex = 1, Needed = 1, Collected = 0, Completed = cones.objectives[1].finished } },
+        SpecialObjectives = { { Type = "object", Id = 123, RealObjectiveIndex = 1 } } }, { canNavigateQuest = false }
+end
+assert(Quests:Click(76160), "use Questie's objective hint when the tracker cannot navigate the step")
+near(mark().x, 527, "the Windfury Cone spawn comes from Questie")
+equal(mark().n, "Stalk With The Earthmother: Windfury Cone", "name the actual objective target")
+cones.objectives[1].finished = true
+local location = Quests:GetLocation(76160)
+equal(location, nil, "a finished objective is not used as a waypoint")
+Quests:Stop(true)
+modules.QuestieDB, eligibility.RefreshAndGetCapabilities = questieDB, plainRefresh
+
 -- Elixir of Agony has two mapped drops and an Alchemy item. The remaining
 -- crafted item can be acquired anywhere or searched for at an auction house.
 MAPS[1424] = { name = "Hillsbrad Foothills", mapType = 3, parent = 947, origin = 2000, span = 1000 }

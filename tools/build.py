@@ -326,7 +326,8 @@ def import_explorer_data(addons, output):
         source, count = assignment.subn(b"return ", source, count=1)
         if count != 1:
             raise ValueError(f"Unrecognized Outrider data format: {folder}")
-        code = (f"local _, ns = ...\nns.Explorer.loaders.{key} = function()\n".encode()
+        flag = "ns.Explorer.privateGear = true\n" if key == "gear" else ""
+        code = (f"local _, ns = ...\n{flag}ns.Explorer.loaders.{key} = function()\n".encode()
                 + source + b"\nend\n")
         ok, error = LUA_COMPILER(code)
         if not ok:
@@ -392,6 +393,10 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
             return shutil.copy2(source, dest)
         shutil.copytree(folder, target, dirs_exist_ok=refresh, copy_function=copy_input,
                         ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+        if name == "Wayfinder":
+            from compile_walking import prepare_maps
+            subdir = "Vendor/PolestarWalking"
+            prepare_maps(folder / subdir, target / subdir, ROOT / "build/walking-cache")
         for file in target.rglob("*"):
             if not file.is_file() or file.suffix.lower() not in {".lua", ".xml", ".toc"}:
                 continue
@@ -442,7 +447,7 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
         )
         credits.append(f"\n## {name}\n\nAuthor: {meta.get('Author', 'See retained source headers')}\n\nVersion: {meta.get('Version', 'unknown')}\n\nManifest: Modules/{name}/{toc.name}\n\nLicences: {', '.join(licence_files) or 'See retained source headers; no root licence supplied'}\n")
     entries += ["Fishing\\Core.lua", "Fishing\\Catches.lua", "Fishing\\Sound.lua", "Fishing\\Character.lua", "Fishing\\Lures.lua", "Fishing\\Stats.lua", "Fishing\\EasyCast.lua", "Fishing\\Gear.lua", "Fishing\\Outfit.lua", "Fishing\\Page.lua", "Fishing\\Bar.lua"]
-    entries += ["Explorer\\Core.lua", GEAR_CATALOG, "Explorer\\Search.lua", "Explorer\\Upgrades.lua",
+    entries += ["Explorer\\Core.lua", GEAR_CATALOG, "Explorer\\GearData\\World.lua", "Explorer\\Search.lua", "Explorer\\Upgrades.lua",
                 "Explorer\\SourceDetails.lua", "Explorer\\Page.lua"]
     entries += ["Explorer\\PrepData.lua", "Explorer\\PrepRoute.lua", "Explorer\\PrepPage.lua"]
     entries += ["Explorer\\Leveling.lua", "Explorer\\LevelingDungeons.lua", "Explorer\\LevelingData.lua", "Explorer\\LevelingPage.lua"]

@@ -4,6 +4,24 @@ local E, T = ns.Explorer, ns.Theme
 local QUERY_LIMIT = 40
 local slots = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16, 17, 18 }
 local query, kind, gearSlot = "", "all", nil
+local searchView = { page = 1 }
+local function ResetScroll()
+    ns.scroll:SetVerticalScroll(0)
+    ns:Refresh()
+end
+
+local function SearchFromStart()
+    searchView = { page = 1 }
+    ResetScroll()
+end
+
+local function Browse(result)
+    searchView = { page = 1, parent = searchView, result = result }
+    if result.relatedID and (result.sourceCount or 0) <= 1 then
+        searchView.lookup = result.relatedID
+    end
+    ResetScroll()
+end
 
 local function Visible(page)
     return ns:Showing(page)
@@ -52,6 +70,20 @@ local function ResultRow(key, y, result)
         row.waypoint:SetPoint("RIGHT", -8, 0)
     end
     row.result = result
+    local multi = (result.sourceCount or 0) > 1
+    local browse = result.stock or multi or result.relatedID ~= nil
+    if browse and not row.browse then
+        row.browse = T:Button(row, "", 105, 24, function() Browse(row.result) end)
+        row.browse:SetPoint("RIGHT", row.waypoint, "LEFT", -6, 0)
+    end
+    if row.browse then
+        row.browse:SetShown(browse)
+        if browse then
+            row.browse:SetText(result.stock and "Stock" or multi and ("Sources (%d)"):format(result.sourceCount) or "Find item")
+        end
+    end
+    row.detail:SetWidth(browse and 362 or 452)
+    row.terms:SetWidth(browse and 362 or 452)
     row:SetPoint("TOPLEFT", 0, -y)
     row.name:SetPoint("TOPLEFT", result.itemID and 46 or 10, -7)
     row.detail:SetPoint("BOTTOMLEFT", result.itemID and 46 or 10, terms and 23 or 7)
@@ -71,7 +103,12 @@ local function ResultRow(key, y, result)
     elseif result.effectNotes then detail = "Set comparison · " .. detail end
     if result.slot then detail = Gearwise.slotNames[result.slot] .. " · " .. detail end
     if place ~= "" then detail = detail .. " · " .. place end
-    row.name:SetText(result.name)
+    local label = result.name
+    if result.size and not result.sourceRow then label = label .. "  ·  " .. result.size .. " slots" end
+    if result.level and result.level > 1 and not result.sourceRow then
+        label = label .. "  ·  Lv " .. result.level
+    end
+    row.name:SetText(label)
     row.detail:SetText(detail)
     row.gain:SetText(result.planOnly and "Set option" or result.breakEven and ("%.2f/min"):format(result.breakEven)
         or result.delta and (result.delta < 0.1 and "<0.1 score" or ("+%.1f score"):format(result.delta)) or "")
@@ -87,16 +124,12 @@ local function ResultRow(key, y, result)
             elseif item.percent then text = text .. ("\n%.1f%% above the equipped slot score."):format(item.percent) end
             if item.effectNotes then text = text .. "\n" .. table.concat(item.effectNotes, "\n") end
             if item.effects then text = text .. "\nSome item effects or set bonuses are outside the score." end
+            if item.itemID and not item.slot then text = text .. "\nItem ID " .. item.itemID end
             return text
         end)
         row.hasTip = true
     end
     return y + height + 4
-end
-
-local function ResetScroll()
-    ns.scroll:SetVerticalScroll(0)
-    ns:Refresh()
 end
 
 local searchGeneration = 0
@@ -105,14 +138,91 @@ local function UpdateQuery(text)
     searchGeneration = searchGeneration + 1
     local generation = searchGeneration
     C_Timer.After(0.18, function()
-        if generation == searchGeneration and Visible("worldsearch") then ResetScroll() end
+        if generation == searchGeneration and Visible("worldsearch") then SearchFromStart() end
     end)
 end
 
 function E:OpenSearch(text)
+    searchGeneration = searchGeneration + 1
+    searchView = { page = 1 }
     query, kind = text, "all"
     ns:ShowPage("worldsearch")
     ns.rows["explorer.search"].edit:SetFocus()
+end
+
+local sourceFilters = { "all", "vendor", "gather", "loot", "craft", "quest", "chest" }
+local sourceNames = {vendor="Vendors", gather="Gathering", loot="Drops", craft="Crafting",
+    quest="Quests", chest="Containers", all="All sources"}
+
+local function FilterSources(view, y)
+    local first = view.groups and next(view.groups)
+    if not first or not next(view.groups, first) then return y end
+    local row = ns:Row("explorer.sources", 30)
+    row:SetPoint("TOPLEFT", 0, -y)
+    row.filters = row.filters or {}
+    local x = 0
+    for _, filter in ipairs(sourceFilters) do
+        local button = row.filters[filter]
+        if filter == "all" or view.groups[filter] then
+            if not button then
+                button = T:Button(row, sourceNames[filter], 85, 22, function()
+                    searchView.filter = filter ~= "all" and filter or nil
+                    searchView.page = 1
+                    ResetScroll()
+                end)
+                row.filters[filter] = button
+            end
+            button:ClearAllPoints()
+            button:SetPoint("TOPLEFT", x, 0)
+            button:SetPrimary((view.filter or "all") == filter)
+            button:Show()
+            x = x + 91
+        elseif button then button:Hide() end
+    end
+    return y + 30
+end
+
+local function SearchPage(y, results, total)
+    local view = searchView
+    local pages = math.max(1, math.ceil(total / QUERY_LIMIT))
+    view.page = math.min(view.page, pages)
+    local first = (view.page - 1) * QUERY_LIMIT + 1
+    local last = math.min(first + QUERY_LIMIT - 1, total)
+    local row = ns:Row("explorer.pages", 30)
+    if not row.status then
+        row.back = T:Button(row, "Back", 60, 22, function()
+            searchView = searchView.parent or {page=1}
+            ResetScroll()
+        end)
+        row.back:SetPoint("TOPLEFT", 0, 0)
+        row.status = SingleLine(row, "GameFontHighlightSmall", T.MUTED, 332, "TOPLEFT", 0, -4)
+        row.prev = T:Button(row, "Previous", 74, 22, function()
+            searchView.page = math.max(1, searchView.page - 1)
+            ResetScroll()
+        end)
+        row.prev:SetPoint("TOPRIGHT", -80, 0)
+        row.next = T:Button(row, "Next", 74, 22, function()
+            searchView.page = searchView.page + 1
+            ResetScroll()
+        end)
+        row.next:SetPoint("TOPRIGHT", 0, 0)
+    end
+    row:SetPoint("TOPLEFT", 0, -y)
+    row.back:SetShown(view.parent ~= nil)
+    row.prev:SetShown(pages > 1)
+    row.next:SetShown(pages > 1)
+    row.prev:SetEnabled(view.page > 1)
+    row.next:SetEnabled(view.page < pages)
+    local what = view.result and ((view.result.stock and "Stock at " or "Sources for ") .. view.result.name) or "Results"
+    if view.lookup then what = "Item needed for " .. view.result.name end
+    row.status:ClearAllPoints()
+    row.status:SetPoint("TOPLEFT", view.parent and 68 or 0, -4)
+    if view.filter then what = sourceNames[view.filter] .. " for " .. view.result.name end
+    row.status:SetWidth(view.parent and 402 or 470)
+    row.status:SetText(("%d–%d of %d  ·  %s"):format(first, last, total, what))
+    y = FilterSources(view, y + 30)
+    for i = first, last do y = ResultRow("search." .. (i - first + 1), y, results[i]) end
+    return y
 end
 
 function E:RenderSearch(y)
@@ -132,7 +242,7 @@ function E:RenderSearch(y)
         edit:SetTextColor(T.Color(T.TEXT))
         edit:SetAutoFocus(false)
         edit:SetMaxLetters(80)
-        local hint = T:Text(edit, "Search the world by name, role, zone or ID…", "GameFontDisableSmall", 440, T.MUTED)
+        local hint = T:Text(edit, "Try sword vendor, leather boots, copper ore, a zone or an item ID…", "GameFontDisableSmall", 500, T.MUTED)
         hint:SetPoint("LEFT", 10, 0)
         local clear = T:CloseButton(field, function() UpdateQuery(""); edit:SetText(""); edit:SetFocus() end)
         clear:SetSize(18, 18)
@@ -147,11 +257,11 @@ function E:RenderSearch(y)
         edit:SetScript("OnEditFocusGained", function() field:SetBackdropBorderColor(T.Color(T.BORDER_HI)) end)
         edit:SetScript("OnEditFocusLost", function() field:SetBackdropBorderColor(T.Color(T.BORDER)) end)
         edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-        edit:SetScript("OnEnterPressed", function(self) self:ClearFocus(); ResetScroll() end)
+        edit:SetScript("OnEnterPressed", function(self) self:ClearFocus(); SearchFromStart() end)
         row.filters = {}
         for i, filter in ipairs(self.searchKinds) do
-            local button = T:Button(row, filter[2], 83, 22, function() kind = filter[1]; ResetScroll() end)
-            button:SetPoint("TOPLEFT", (i - 1) * 89, -36)
+            local button = T:Button(row, filter[2], 75, 22, function() kind = filter[1]; SearchFromStart() end)
+            button:SetPoint("TOPLEFT", (i - 1) * 80, -36)
             row.filters[i] = button
         end
         hint:SetShown(query == "")
@@ -160,19 +270,24 @@ function E:RenderSearch(y)
     if row.edit:GetText() ~= query then row.edit:SetText(query) end
     for i, filter in ipairs(self.searchKinds) do row.filters[i]:SetPrimary(filter[1] == kind) end
     y = y + 68
-    if not (self.loaders.npcs or self.npcs) then
-        y = ns:Note("finder.data", "World search data is missing from this Mini QoL build.", y)
-    end
     if #query:match("^%s*(.-)%s*$") < 2 then
         return ns:Note("finder.status", "Type at least two characters to search.", y)
     end
-    local results, total = self:Search(query, kind, QUERY_LIMIT)
-    if total == 0 then return ns:Note("finder.status", "No matches. Try another name or category.", y) end
-    local status = total > QUERY_LIMIT and ("Showing %d of %d matches. Narrow the search to see more."):format(QUERY_LIMIT, total)
-        or ("%d match%s"):format(total, total == 1 and "" or "es")
-    y = ns:Note("finder.status", status, y)
-    for i, result in ipairs(results) do y = ResultRow("search." .. i, y, result) end
-    return y
+    local focus = searchView.result
+    local results, total
+    if searchView.lookup then results, total = self:Search("item:" .. searchView.lookup, "item")
+    elseif focus and focus.stock then results, total = self:SearchStock(focus)
+    elseif focus then results, total, searchView.groups = self:SearchSources(focus, searchView.filter)
+    else results, total = self:Search(query, kind) end
+    if total == 0 then
+        if focus then
+            searchView = {page=1}
+            results, total = self:Search(query, kind)
+            if total > 0 then return SearchPage(y, results, total) end
+        end
+        return ns:Note("finder.status", "No matches. Try fewer words or another category.", y)
+    end
+    return SearchPage(y, results, total)
 end
 
 local function NearbyVisible() return Visible("nearby") end

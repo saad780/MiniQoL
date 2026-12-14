@@ -277,30 +277,34 @@ local function OpenObjectives(quest, cont, zones)
 	local visible = phasing and type(phasing.IsSpawnVisible) == "function" and phasing.IsSpawnVisible
 	local result, total = {}, 0
 	local function Add(objective)
-		if type(objective) ~= "table" or type(objective.spawnList) ~= "table" then return end
+		if type(objective) ~= "table" or (ns.Readable(objective.Completed) and objective.Completed == true) then return end
 		local needed, collected = tonumber(objective.Needed), tonumber(objective.Collected)
 		if needed and collected and collected >= needed then return end
 		local entry = { left = needed and collected and math.max(1, needed - collected) or 1, spawns = {} }
-		for _, target in pairs(objective.spawnList) do
-			local name = type(target) == "table" and type(target.Name) == "string" and target.Name ~= "" and target.Name or nil
-			for areaID, list in pairs(type(target) == "table" and type(target.Spawns) == "table" and target.Spawns or {}) do
-				local ok, mapID = pcall(zones.GetUiMapIdByAreaId, zones, areaID)
-				if ok and Number(mapID) and type(list) == "table" then
-					for _, spawn in pairs(list) do
-						local x, y
-						if type(spawn) == "table" then x, y = tonumber(spawn[1]), tonumber(spawn[2]) end
-						local shown = x and (not visible or spawn[3] == nil or select(2, pcall(visible, spawn[3])) ~= false)
-						if shown and y and x >= 0 and y >= 0 and total < MAX_SPAWNS then
-							local c, wx, wy = ns.MapToWorld(mapID, x / 100, y / 100)
-							if c == cont then
-								total = total + 1
-								entry.spawns[#entry.spawns + 1] = { x = wx, y = wy, name = name, m = mapID }
+		local function ReadSpawns(sources)
+			for _, target in pairs(type(sources) == "table" and sources or {}) do
+				local name = type(target) == "table" and type(target.Name) == "string" and target.Name ~= "" and target.Name or nil
+				for areaID, list in pairs(type(target) == "table" and type(target.Spawns) == "table" and target.Spawns or {}) do
+					local ok, mapID = pcall(zones.GetUiMapIdByAreaId, zones, areaID)
+					if ok and Number(mapID) and type(list) == "table" then
+						for _, spawn in pairs(list) do
+							local x, y
+							if type(spawn) == "table" then x, y = tonumber(spawn[1]), tonumber(spawn[2]) end
+							local shown = x and (not visible or spawn[3] == nil or select(2, pcall(visible, spawn[3])) ~= false)
+							if shown and y and x >= 0 and y >= 0 and total < MAX_SPAWNS then
+								local c, wx, wy = ns.MapToWorld(mapID, x / 100, y / 100)
+								if c == cont then
+									total = total + 1
+									entry.spawns[#entry.spawns + 1] = { x = wx, y = wy, name = name, m = mapID }
+								end
 							end
 						end
 					end
 				end
 			end
 		end
+		ReadSpawns(objective.spawnList)
+		if not entry.spawns[1] and objective.fallbackSpawns then ReadSpawns(objective.fallbackSpawns) end
 		if entry.spawns[1] then result[#result + 1] = entry end
 	end
 	for _, objective in pairs(type(quest.Objectives) == "table" and quest.Objectives or {}) do Add(objective) end
@@ -348,25 +352,33 @@ end
 -- The spot Questie knows for the quest: the best camp of an open objective
 -- while it is open, the nearest finisher once complete. uiMapID, x, y (0-1),
 -- what is there, and the area to outline around a camp.
-local function QuestiePlace(questID)
+local function QuestiePlace(questID, tick)
 	if not (type(Questie) == "table" and type(Questie.API) == "table" and Questie.API.isReady) then
 		return nil
 	end
 	local eligibility = QuestieModule("TrackerMapEligibility")
 	local distance = QuestieModule("DistanceUtils")
 	local zones = QuestieModule("ZoneDB")
-	if not (eligibility and distance and zones and type(eligibility.RefreshAndGetCapabilities) == "function"
-		and type(distance.GetNearestSpawnForQuest) == "function" and type(zones.GetUiMapIdByAreaId) == "function") then
+	if not (eligibility and zones and type(eligibility.RefreshAndGetCapabilities) == "function"
+		and type(zones.GetUiMapIdByAreaId) == "function") then
 		return nil
 	end
 	local ok, quest, capabilities = pcall(eligibility.RefreshAndGetCapabilities, questID)
-	if not (ok and type(quest) == "table" and type(capabilities) == "table" and capabilities.canNavigateQuest) then
-		return nil
-	end
+	if not (ok and type(quest) == "table") then return nil end
+	local canNavigate = type(capabilities) == "table" and capabilities.canNavigateQuest
 	if not IsComplete(questID) then
-		local placed, mapID, x, y, name, area = pcall(CampPlace, quest, zones)
-		if placed and mapID then return mapID, x, y, name, area end
+		if canNavigate then
+			local placed, mapID, x, y, name, area = pcall(CampPlace, quest, zones)
+			if placed and mapID then return mapID, x, y, name, area end
+		end
+		local data = ns.QuestRouteData
+		local objectives = data and data:WaypointObjectives(questID, quest, tick)
+		if objectives then
+			local placed, mapID, x, y, name, area = pcall(CampPlace, objectives, zones)
+			if placed and mapID then return mapID, x, y, name, area end
+		end
 	end
+	if not (canNavigate and distance and type(distance.GetNearestSpawnForQuest) == "function") then return nil end
 	local found, spawn, zone, name = pcall(distance.GetNearestSpawnForQuest, quest)
 	if not (found and type(spawn) == "table" and zone) then
 		return nil
@@ -432,7 +444,7 @@ end
 -- Where the quest leads, in Wayfinder's world terms, what stands there, and
 -- the area of a camp to outline once you're in it.
 local function Locate(questID, tick)
-	local mapID, x, y, name, area = QuestiePlace(questID)
+	local mapID, x, y, name, area = QuestiePlace(questID, tick)
 	if not mapID then
 		mapID, x, y = GamePlace(questID, tick)
 	end

@@ -87,6 +87,10 @@ adaptations. Generated Lua adapters are marked in their headers.
   adapts the Lua namespace for Wayfinder, and generates the load list for the
   bundled files. The walkable terrain, route costs, and road classes come from
   the released pack. Mini QoL provides the client and waypoint integration.
+- Mini QoL modifies Path.lua and PathGrid.lua to reduce search work.
+  `tools/compile_walking.py` repacks terrain and calculates standard lift
+  connections during the build. It checks the decoded grids against the
+  original map data retained in `src/Modules/Wayfinder/Vendor/PolestarWalking`.
 - Includes the path follower, danger weighting and zone level estimates from
   the same release. The zone level estimates derive from pfQuest's MIT data,
   credited in [Polestar's notices](https://github.com/Polestar-Guides/polestar/blob/v0.4.5.1/THIRD_PARTY.md).
@@ -142,6 +146,17 @@ Mini QoL's Nearby Upgrades gear catalog derives its item and source records from
 The upstream data and attribution notices are in `Explorer/GearData/LICENSE-*.txt`.
 `tools/import_explorer_gear.py` selects equippable items with mapped sources,
 links dungeon drops to entrances, and converts map coordinates to fractions.
+
+## World search
+
+`tools/import_world_search.py` builds `Explorer/GearData/World.lua` from
+[ForeverDB](https://github.com/foreverfraddons/forever-db/tree/3fcfa8b2cea55203c3b7fed174d7c4231f7cef03).
+It indexes named items, equipment properties, merchant inventories, bundle
+sizes, recipes, reagents, quest starters, rewards, containers and gathering
+sources. It packs long creature loot lists into references to shared locations
+and drop rates. It also groups NPCs, quest givers,
+creatures, gathering nodes and dungeon entrances by location. The upstream
+licences and attribution notices are in `Explorer/GearData/LICENSE-*.txt`.
 
 ## Next Up dungeon data
 

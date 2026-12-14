@@ -981,6 +981,79 @@ rows, total = explorer:Search("test innkeeper", "npc", 40)
 assert(total == 1 and rows[1].name == "Innkeeper Test", "cached text respects faction and unordered search words")
 print("World search ranking, faction filtering, gear comparison and waypoint integration passed")
 
+do
+    local previousNPCs, previousMap = explorer.npcs, playerMap
+    local previousPage, previousTab = ns.db.page, ns.db.tabs.explore
+    local oldFaction, oldMoney = UnitFactionGroup, GetMoneyString
+    function UnitFactionGroup() return "Horde" end
+    function GetMoneyString(value) return value .. " copper" end
+    maps[1412], maps[1456] = {name="Mulgore", mapType=3}, {name="Thunder Bluff", mapType=3}
+    explorer.npcs, playerMap = nil, 1412
+    assert(loadfile(root .. "/Explorer/GearData/World.lua"))("MiniQoL", ns)
+    SlashCmdList.MINIQOL("find bag")
+    local pages, row = ns.rows["explorer.pages"], ns.rows["explorer.search.1"]
+    assert(row.result.itemID == 4496 and row.name:GetText():find("6 slots"))
+    assert(row.browse:IsShown() and row.terms:GetText():find("500 copper"))
+    local function click(b) assert(b:IsShown()); b.scripts.OnClick(b) end
+    click(pages.next)
+    local secondPageKey = row.result.key
+    assert(row.result.itemID ~= 4496 and pages.status:GetText():find("41"))
+    click(pages.prev)
+    click(row.browse)
+    local sources = ns.rows["explorer.sources"].filters
+    assert(pages.back:IsShown() and sources.vendor:IsShown())
+    click(sources.vendor)
+    assert(row.result.name == "Moorat Longstride" and row.result.sourceRow)
+    click(row.waypoint)
+    assert(pin[1] == 1412 and pin[4] == "Moorat Longstride")
+    click(pages.back)
+    click(pages.next)
+    assert(row.result.key == secondPageKey)
+    SlashCmdList.MINIQOL("find bag thunder bluff")
+    click(ns.rows["explorer.search"].filters[6])
+    assert(row.result.name == "Pakwa" and row.browse:GetText() == "Stock")
+    click(row.browse)
+    assert(row.result.itemID == 4496 and row.result.mapID == 1456)
+    click(row.browse)
+    click(pages.back)
+    assert(row.result.mapID == 1456 and pages.back:IsShown())
+    click(pages.back)
+    assert(row.result.name == "Pakwa" and not pages.back:IsShown())
+    SlashCmdList.MINIQOL("find copper ore")
+    assert(row.result.itemID == 2770 and row.result.source[1] == "mining")
+    click(row.browse)
+    assert(not sources.vendor:IsShown())
+    click(sources.loot)
+    assert(row.result.group == "loot" and pages.next:IsShown())
+    click(sources.gather)
+    assert(row.result.name == "Copper Vein" and row.result.mapID == 1412)
+    click(sources.chest)
+    assert(row.result.group == "chest")
+    click(sources.all)
+    click(pages.back)
+    SlashCmdList.MINIQOL("find healing potion")
+    click(row.browse)
+    click(sources.craft)
+    assert(row.result.group == "craft" and row.terms:GetText():find("Skill"))
+    click(sources.vendor)
+    click(row.browse)
+    assert(row.result.source[1] == "vendor" and pages.status:GetText():find("Stock at"))
+    click(pages.back)
+    click(sources.quest)
+    assert(row.result.group == "quest")
+    SlashCmdList.MINIQOL("find Outlaw Sabre")
+    assert(row.browse:GetText() == "Find item" and not row.waypoint:IsShown())
+    click(row.browse)
+    assert(row.result.itemID == 16782 and row.waypoint:IsShown())
+    click(pages.back)
+    assert(row.result.itemID == 16886)
+    explorer.npcs, playerMap = previousNPCs, previousMap
+    maps[1412], maps[1456] = nil, nil
+    UnitFactionGroup, GetMoneyString = oldFaction, oldMoney
+    ns.db.page, ns.db.tabs.explore = previousPage, previousTab
+    print("World search UI: paging, seller inventory, vendor filter, back navigation and waypoint passed")
+end
+
 -- The score stub makes availability and cross-slot ordering independent of
 -- stat weights. Gearwise's comparison and tooltip suites exercise the scores.
 do

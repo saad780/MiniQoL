@@ -105,7 +105,8 @@ local function weights(st, profile, style, danger)
 		if multCount >= 32 then
 			mults, multCount = {}, 0
 		end
-		mult = { tag = tag, min = Costs.Min(style), danger = kept }
+		mult = { tag = tag, min = Costs.Min(style), danger = kept,
+			liftTag = (Costs.Profile(profile) or "") .. ":" .. style }
 		for c = 0, 47 do -- every byte a run-length literal can hold
 			mult[c] = Costs.Mult(c, Costs.Profile(profile), style)
 		end
@@ -405,6 +406,7 @@ function Safe.weights(st, profile, style, danger, job, from, to)
 	if not job.check then return base, hmin end
 	local policy = tostring(job.report or profile)
 	return { min = base and base.min or 1, kinds = kindMults(base), danger = base and base.danger,
+		liftTag = base and base.liftTag,
 		tag = (base and base.tag or tostring(profile)) .. ":strict:" .. policy .. ":" .. tostring(job.policy)
 			.. (job.filtered and ":checked" or ":candidate"),
 		check = job.filtered and job.check, policy = job.policy, from = from, to = to }, hmin
@@ -481,6 +483,14 @@ local function search(st, k, swim, mult, source, tree, goal, targets, left, back
 		return best
 	end
 	local function relax(v, length)
+		-- A positive step cannot improve a label that already costs no
+		-- more than the node we came from. Skip terrain and height reads
+		-- on back edges without changing heap order or cost arithmetic.
+		local j = v % PAGE
+		local key = (v - j) / PAGE + 1
+		local page = tree[key]
+		local mk = page and page[j + 1] or 0
+		if mk >= open and page[j + PAGE + 1] <= gu then return end
 		local i = v + 1
 		local kb = byte(kind, i)
 		local gv
@@ -494,10 +504,6 @@ local function search(st, k, swim, mult, source, tree, goal, targets, left, back
 		else
 			gv = gu + length * cs * WM[kb] * WS[kb]
 		end
-		local j = v % PAGE
-		local key = (v - j) / PAGE + 1
-		local page = tree[key]
-		local mk = page and page[j + 1] or 0
 		if mk < open or gv < page[j + PAGE + 1] then
 			if gate and gate(ux * C + uy, cell) then return end
 			if not page then page = addPage(tree, key) end
@@ -1262,7 +1268,14 @@ local function landingEnds(st, swim, mult, lifts, i)
 	local key = i .. ":" .. swim .. ":" .. (mult and mult.tag or "")
 	st.liftEnds = st.liftEnds or { n = 0 }
 	local entry = st.liftEnds[key]
-	if entry == nil then
+	if entry ~= nil then return entry end
+	-- Only the terrain and weights inside the landing's cluster affect
+	-- this Dijkstra. Reuse the identical offline result when those match.
+	local baked = st.D.liftCosts and mult and st.D.liftCosts[mult.liftTag]
+	if baked and baked[i] and swim == st.swim and not st.trail and not mult.check
+		and not (mult.danger and chunkDanger(st, lifts[i].k, mult.danger)) then
+		entry = baked[i]
+	else
 		local l = lifts[i]
 		local k, lc = locate(st, l.x, l.y)
 		local node = k and snap(st, k, lc, l.x, l.y, l.z)
@@ -1282,12 +1295,25 @@ local function landingEnds(st, swim, mult, lifts, i)
 			hk, hv, hn = keys, values, size
 			entry = { node = node, edges = edges, yards = yards }
 		end
-		if st.liftEnds.n >= LIFT_ENDS then
-			st.liftEnds = { n = 0 }
-		end
-		st.liftEnds[key], st.liftEnds.n = entry, st.liftEnds.n + 1
 	end
+	if st.liftEnds.n >= LIFT_ENDS then st.liftEnds = { n = 0 } end
+	st.liftEnds[key], st.liftEnds.n = entry, st.liftEnds.n + 1
 	return entry
+end
+
+-- Build-time entry point for tools/compile_walking.py. Use the same
+-- snapping, one-way links and cost arithmetic as live searches.
+if ns.compileWalking then
+	function ns.compileLifts(map, profile, style)
+		Deadline(huge)
+		local st = State(map)
+		local lifts, mult = liftsOf(st, map), weights(st, profile, style)
+		local entries = {}
+		for i = 1, #lifts do
+			entries[i] = landingEnds(st, st.swim, mult, lifts, i)
+		end
+		return mult.liftTag, entries
+	end
 end
 
 -- Whether the lifts can join a start whose entrances lie in components `comps` ({ [component] = true }) to a goal
@@ -1684,6 +1710,43 @@ local function finishDraw(st, P, keep, points, drawnYards, job, profile)
 	return line
 end
 
+-- A short walk can often be proved without building either full endpoint
+-- tree. Leaving this cluster costs at least the cheapest trip to any exit
+-- plus the cheapest trip back from any entrance. Use the same conservative
+-- per-yard lower bound as the graph. Only one unambiguous floor at each end,
+-- and no lifts, so no alternative connection is missed.
+function Safe.localPath(st, k, swim, mult, a, b, from, to, lower, tree)
+	if st.trail or from.rescue or to.rescue or from.floors or to.floors then return end
+	-- A known goal already has exact entrance costs for the usual direct search.
+	local key = k .. ":" .. b .. ":" .. swim .. ":" .. (mult and mult.tag or "") .. ":b"
+	if st.ends[key] then return end
+	local starts, goals = surfaces(st, k, a, from.z), surfaces(st, k, b, to.z)
+	if #starts ~= 1 or #goals ~= 1 or starts[1] ~= a or goals[1] ~= b then return end
+	local C = st.C
+	local ca, cb = cellOf(st, k, a), cellOf(st, k, b)
+	local ax, ay, bx, by = floor(ca / C), ca % C, floor(cb / C), cb % C
+	local da, db, nearest = huge, huge
+	for _, id in ipairs(nodesOf(st, k)) do
+		local lc = metadata(st, id)
+		local x, y = floor(lc / C), lc % C
+		local sa, sb = (x-ax)^2 + (y-ay)^2, (x-bx)^2 + (y-by)^2
+		if sa < da then da = sa end
+		if sb < db then db, nearest = sb, id end
+	end
+	if not nearest then return end
+	local bound = (sqrt(da) + sqrt(db)) * st.cs * lower
+	if ((ax-bx)^2 + (ay-by)^2) * (st.cs * (mult and mult.min or 1))^2 >= bound^2 then return end
+	-- A short reverse A* witness prevents a disconnected ledge from
+	-- bypassing settle's usual floor recovery. An inconclusive probe
+	-- always falls through to the original search.
+	local e = entrance(st, nearest)
+	local limit = sqrt(db) * st.cs * 1.35 + 24
+	if not e or not search(st, k, swim, mult, b, trees.R, e, nil, nil, true, limit) then return end
+	if search(st, k, swim, mult, a, tree, b, nil, nil, nil, bound) and Grid.costAt(tree, b) < bound then
+		return Grid.costAt(tree, b), yardsAt(st, tree, b)
+	end
+end
+
 -- Sliced A* and refinement share scratch trees; splitting adds hot-path calls and upvalues
 local function run(map, from, to, waterWalking, costOnly, profile, job, style, danger)
 	runStamp = runStamp + 1
@@ -1731,7 +1794,16 @@ local function run(map, from, to, waterWalking, costOnly, profile, job, style, d
 	-- over every entrance costs what the full search finds (a tie may draw another line), without the start's tree.
 	-- Its A* stops once past that bound, so a surface that cannot reach the goal costs little. No lift in the cluster
 	-- (a ride enters through no entrance); otherwise, or when no direct walk is under the bound, the full search.
-	if not job.filtered and Path.direct ~= false and sk == gk and #(lifts.byCluster[sk] or {}) == 0 then
+	if not job.filtered and Path.direct ~= false and sk == gk and not lifts.byCluster[sk] then
+		local lower = max(0, 1 - 0.5 / cs) * hmin
+		cost, yards = Safe.localPath(st, sk, swim, mult, sc, gc, from, to, lower, S)
+		if cost then
+			hops, directFrom, directTo = { GOAL, START }, sc, gc
+			goals = { { node = gc, asked = gc }, directTree = S }
+			liftStart, liftGoal = {}, {}
+		end
+	end
+	if not hops and not job.filtered and Path.direct ~= false and sk == gk and not lifts.byCluster[sk] then
 		local lower = max(0, 1 - 0.5 / cs) * hmin
 		goals, target, targetVia, targetYards = connectPoint(st, swim, mult, gk, gc, to.z, to.floors, true, to.rescue)
 		-- (from each start surface's own cell centre, where its search begins: snap may place it cells from the point)
@@ -2180,7 +2252,7 @@ local function run(map, from, to, waterWalking, costOnly, profile, job, style, d
 				add(kb, nb)
 			end
 		elseif a == START and b == GOAL then
-			if not search(st, sk, swim, mult, directFrom, S, directTo) then return nil, "unreachable" end
+			if goals.directTree ~= S and not search(st, sk, swim, mult, directFrom, S, directTo) then return nil, "unreachable" end
 			local nodes = trace(S, directTo, {})
 			addAll(sk, nodes, #nodes, 1, -1)
 		elseif a == START then

@@ -109,6 +109,7 @@ Fishing\Page.lua
 Fishing\Bar.lua
 Explorer\Core.lua
 Explorer\GearData\Catalog.lua
+Explorer\GearData\World.lua
 Explorer\Search.lua
 Explorer\Upgrades.lua
 Explorer\SourceDetails.lua

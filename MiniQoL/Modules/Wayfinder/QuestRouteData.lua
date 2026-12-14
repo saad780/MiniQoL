@@ -147,6 +147,62 @@ local function objectiveSources(c, obj)
 	return groups
 end
 
+local function sourceReaders(c)
+	local shell = MiniQoL
+	local function reader(entity, fallback)
+		return shell and shell.QuestieFieldReader and shell:QuestieFieldReader(entity, fallback) or fallback
+	end
+	c.questField = reader("Quest", c.db.QueryQuestSingle)
+	c.npcField = reader("Npc", c.db.QueryNPCSingle)
+	c.objectField = reader("Object", c.db.QueryObjectSingle)
+end
+
+local function objectiveGroups(c, live, metadata)
+	if live.spawnList and next(live.spawnList) then return live.spawnList end
+	return objectiveSources(c, metadata)
+end
+
+local function eachObjective(quest, display, optional, add)
+	local specials = display.SpecialObjectives or empty
+	local hints = {}
+	for _, index in ipairs(sortedKeys(specials)) do
+		local obj = specials[index]
+		if number(obj.RealObjectiveIndex) and obj.RealObjectiveIndex > 0 then hints[obj.RealObjectiveIndex] = obj end
+	end
+	local rows = optional and quest.ObjectiveData or display.Objectives
+	for _, index in ipairs(sortedKeys(rows)) do
+		local row = rows[index]
+		local nativeIndex = number(row.NativeIndex) or index
+		add("o" .. nativeIndex, row, quest.ObjectiveData and quest.ObjectiveData[nativeIndex] or row, hints[nativeIndex], nativeIndex)
+	end
+	for _, index in ipairs(sortedKeys(specials)) do
+		local obj = specials[index]
+		if not number(obj.RealObjectiveIndex) or obj.RealObjectiveIndex <= 0 then add("s" .. index, obj, obj) end
+	end
+end
+
+-- A quest can have working sources in QuestieDB even when its tracker
+-- snapshot has no locations enabled for the quest's map buttons.
+function Data:WaypointObjectives(questID, display, tick)
+	if not display or safe(display.objectivesLoaded) == false or safe(display.completionState) == -1 then return end
+	local db = QuestieLoader and QuestieLoader._modules and QuestieLoader._modules.QuestieDB
+	if not (db and db.QueryNPCSingle and db.QueryObjectSingle) then return end
+	local quest = call(db.GetQuest, questID) or display.enrichment
+	if not quest then return end
+	local c = { db = db, tick = tick or noop }
+	sourceReaders(c)
+	local objectives = {}
+	eachObjective(quest, display, false, function(_, live, metadata, hint)
+		if safe(live.Completed) == true then return end
+		objectives[#objectives + 1] = {
+			Needed = number(live.Needed), Collected = number(live.Collected),
+			spawnList = objectiveGroups(c, live, metadata),
+			fallbackSpawns = hint and objectiveSources(c, hint),
+		}
+	end)
+	return { Objectives = objectives }
+end
+
 -- Geometry is immutable until invalidated; candidate ranking is re-evaluated
 -- from the current player position. Dense fields keep their best camp even
 -- when there are several more isolated camps much closer to the player.
@@ -279,9 +335,7 @@ local function objectives(c, quest, display, cache, after, pickup)
 		local identity = live.spawnList and next(live.spawnList) and live.spawnList or metadata
 		local row = cache[role]
 		if not row or row.identity ~= identity or row.hint ~= hints then
-			local groups = live.spawnList
-			if not groups or not next(groups) then groups = objectiveSources(c, metadata) end
-			local points, outside = readSpawns(c, groups)
+			local points, outside = readSpawns(c, objectiveGroups(c, live, metadata))
 			if #points == 0 and hints then
 				local fallback, off = readSpawns(c, objectiveSources(c, hints))
 				points, outside = fallback, outside or off
@@ -319,22 +373,7 @@ local function objectives(c, quest, display, cache, after, pickup)
 		if got and need and need > 0 then t.progress = ("%d/%d"):format(got, need) end
 		tasks[#tasks + 1] = t
 	end
-	local specials = display.SpecialObjectives or empty
-	local hints = {}
-	for _, index in ipairs(sortedKeys(specials)) do
-		local obj = specials[index]
-		if number(obj.RealObjectiveIndex) and obj.RealObjectiveIndex > 0 then hints[obj.RealObjectiveIndex] = obj end
-	end
-	local rows = optional and quest.ObjectiveData or display.Objectives
-	for _, index in ipairs(sortedKeys(rows)) do
-		local row = rows[index]
-		local nativeIndex = number(row.NativeIndex) or index
-		add("o" .. nativeIndex, row, quest.ObjectiveData and quest.ObjectiveData[nativeIndex] or row, hints[nativeIndex], nativeIndex)
-	end
-	for _, index in ipairs(sortedKeys(specials)) do
-		local obj = specials[index]
-		if not number(obj.RealObjectiveIndex) or obj.RealObjectiveIndex <= 0 then add("s" .. index, obj, obj) end
-	end
+	eachObjective(quest, display, optional, add)
 	return tasks, missing
 end
 
@@ -641,13 +680,7 @@ function Data:Collect(mapID, origin, opts, tick)
 	local c = { mapID=mapID, origin=origin, opts=opts or {}, tick=tick or noop, db=db,
 		modules=modules, zones=modules.ZoneDB, maps=geometry.maps, cache=geometry,
 		level=call(modules.QuestiePlayer.GetPlayerLevel) or 1, phased=modules.Phasing and modules.Phasing.IsSpawnVisible }
-	local shell = MiniQoL
-	local function reader(entity, fallback)
-		return shell and shell.QuestieFieldReader and shell:QuestieFieldReader(entity, fallback) or fallback
-	end
-	c.questField = reader("Quest", db.QueryQuestSingle)
-	c.npcField = reader("Npc", db.QueryNPCSingle)
-	c.objectField = reader("Object", db.QueryObjectSingle)
+	sourceReaders(c)
 	c.markers, c.professions = markerPositions(c), {}
 	local professions = modules.QuestieProfessions
 	if (c.opts.pickups or c.opts.unlocks) and professions and professions.GetSortIdByProfessionId then

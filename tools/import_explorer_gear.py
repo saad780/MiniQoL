@@ -69,17 +69,18 @@ def client_prices(path):
                 for row in csv.DictReader(file) if int(row["BuyPrice"]) > 0}
 
 
-def import_gear(checkout, item_sparse=None):
+def load_database(checkout):
     revision = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
     vm = LuaRuntime()
     for pack in ("ForeverDB", "ForeverDB_Full"):
         folder = checkout / pack
         for entry in read_toc(folder / (pack + ".toc"))[1]:
-            vm.execute((folder / entry).read_bytes())
-    db, full = vm.globals().ForeverDB, vm.globals().ForeverDBFull
-    prices = client_prices(item_sparse)
-    gear_prices, merchant_ids = {}, {}
+            if not entry.endswith("_API.lua"):
+                vm.execute((folder / entry).read_bytes())
+    return revision, vm.globals().ForeverDB, vm.globals().ForeverDBFull
 
+
+def location_lookup(db, full):
     # Vanilla dungeon spawns often have only an instance world-map ID.
     instance_areas = {}
     outdoor_maps = {assignment[2] for assignment in db.umaa.values()}
@@ -112,6 +113,14 @@ def import_gear(checkout, item_sparse=None):
                 if p and (*p, dungeon[1]) not in spots:
                     spots.append((*p, dungeon[1]))
         return spots
+    return locations
+
+
+def import_gear(checkout, item_sparse=None):
+    revision, db, full = load_database(checkout)
+    locations = location_lookup(db, full)
+    prices = client_prices(item_sparse)
+    gear_prices, merchant_ids = {}, {}
 
     source_ids, items = {}, {}
     requirements = {"items": {}, "quests": {}, "vendors": {}}

@@ -98,6 +98,8 @@ Explorer.sourceLabels = {
     vendor = "Sold by", quest = "Quest reward from", drop = "Dropped by", rare = "Dropped by",
     dungeon = "Dungeon drop from", chest = "Found in", container = "Found in", world = "World drop from",
     crafted = "Made with",
+    mining = "Mine", herbalism = "Gather", fishing = "Fish in", skin = "Skin",
+    disenchant = "Disenchant with",
 }
 
 function Explorer.Waypoint(result)
