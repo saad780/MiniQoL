@@ -136,10 +136,12 @@ function addon.ValidateRecipient(text)
   end
 
   local ownName = UnitName("player")
+  local fullName = ns.Mail and ns.Mail.PlayerName and ns.Mail.PlayerName()
   local name, realm = recipient:match("^([^%-]+)%-(.+)$")
   name = name or recipient
-  if ownName and strlower(addon.Trim(name)) == strlower(ownName) then
-    local ownRealm = GetNormalizedRealmName() or ""
+  local folded = strlower(addon.Trim(name))
+  if (ownName and folded == strlower(ownName)) or (fullName and folded == strlower(fullName)) then
+    local ownRealm = GetNormalizedRealmName and GetNormalizedRealmName() or ""
     if not realm or strlower((realm:gsub("%s+", ""))) == strlower(ownRealm) then
       return nil, "Choose a different character as the recipient."
     end

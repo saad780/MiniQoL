@@ -152,7 +152,7 @@ local function settingsDialog(owner)
     f.scanInfo:SetPoint("TOPLEFT", X + 4, y)
     f.scanInfo:SetWidth(440)
     f.scanInfo:SetWordWrap(true)
-    y = y - 30
+    y = y - 48
 
     f.error = UI.Text(f, "GameFontRedSmall", "")
     f.error:SetPoint("TOPLEFT", X, y)
@@ -180,13 +180,10 @@ local function settingsDialog(owner)
         self.highlightSellAmount:SetChecked(rules.highlightSellAmount)
         self.vendorPremiumAmount:SetEnabled(rules.highlightSellAmount)
         self.tooltip:SetChecked(rules.tooltip)
-        local items = 0
-        for _ in pairs(A:PriceDB()) do items = items + 1 end
         local last = A:LastScan()
         local scan = last and ("Last full scan: %s ago."):format(SecondsToTime(math.max(60, GetServerTime() - last), true))
             or "Prices will be scanned on your next visit to the auction house."
-        self.scanInfo:SetText(("Prices known for %s items on this realm. %s"):format(
-            BreakUpLargeNumbers and BreakUpLargeNumbers(items) or items, scan))
+        self.scanInfo:SetText(scan .. "\n" .. A:SyncStatus())
     end
     function f:Load()
         local rules = A:Pricing()
@@ -287,14 +284,15 @@ ns:RegisterFeature({ id = "auctions.tooltip", label = "Auction and vendor prices
     group = "Pricing", kind = "check", wide = true,
     get = function() return A:Pricing().tooltip end,
     set = function(value) A:Pricing().tooltip = value and true or false; A:SettingsChanged() end,
-    tooltip = "Adds the last known auction price and the vendor price to item tooltips." })
+    tooltip = "Shows vendor and auction prices, estimated sales and stock turnover." })
+ns:RegisterFeature({ id = "auctions.syncInfo", label = "Auction Sync", wide = true,
+    page = "auctions", group = "Pricing", kind = "info",
+    get = function() return A:SyncStatus() end })
 ns:RegisterFeature({ id = "auctions.scanInfo", label = "Auction prices are recorded each time you visit the auction house.",
     page = "auctions", group = "Pricing", kind = "info",
     get = function()
-        local items = 0
-        for _ in pairs(A:PriceDB()) do items = items + 1 end
         local last = A:LastScan()
-        local scan = last and ("last full scan %s ago"):format(SecondsToTime(math.max(60, GetServerTime() - last), true))
-            or "no full scan yet"
-        return ("Prices known for %s items on this realm, %s."):format(BreakUpLargeNumbers and BreakUpLargeNumbers(items) or items, scan)
+        local scan = last and ("Last scan %s ago."):format(SecondsToTime(math.max(60, GetServerTime() - last), true))
+            or "No local scan yet."
+        return scan .. " Newer in-game observations take priority over synced prices."
     end })

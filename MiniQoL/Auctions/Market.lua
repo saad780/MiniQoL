@@ -401,9 +401,10 @@ function A:Listings(key, commodity, maxPrice)
         else r = AH.GetItemSearchResultInfo(key, i) end
         if r then
             local price = commodity and r.unitPrice or r.buyoutAmount
+            if price and price <= 0 then price = nil end
             -- An item row may represent several identical auctions. Its buyout is for one.
             local own = r.containsOwnerItem or r.containsAccountItem or false
-            if not maxPrice or (price and price > 0 and price <= maxPrice) then
+            if (price or not commodity) and (not maxPrice or (price and price <= maxPrice)) then
                 rows[#rows + 1] = { id = r.auctionID, price = price, bid = r.minBid, bidder = r.bidder,
                     count = r.quantity, own = own, available = commodity and
                         math.max(0, r.quantity - (r.numOwnerItems or 0)) or r.quantity,
@@ -424,7 +425,7 @@ end
 function A:Cheapest(listings)
     local competitor, owned
     for _, r in ipairs(listings) do
-        if r.price then
+        if r.price and r.price > 0 then
             if r.own then
                 owned = owned or r.price
                 -- A commodity tier can mix the player's stock with others'.

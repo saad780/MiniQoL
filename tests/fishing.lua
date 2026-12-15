@@ -404,6 +404,19 @@ equal(F:WearingGear(), true, "this one still is")
 F:ToggleGear()
 settle()
 equal(F:WearingGear(), false, "and goes back")
+do
+    local previous = GetNormalizedRealmName
+    GetNormalizedRealmName = function() return "" end
+    local key = "tester one@region1/PvE"
+    ns.Characters = { PlayerKey = function() return key end }
+    F:SetSwapRecord({ [15] = "empty" })
+    key = "tester two@region1/PvE"
+    assert(not F:WearingGear(), "two Forever characters with the same given name have separate outfits")
+    key = "tester one@region1/PvE"
+    assert(F:WearingGear(), "returning to the first character finds the saved gear")
+    F:SetSwapRecord(nil)
+    GetNormalizedRealmName, ns.Characters = previous, nil
+end
 -- A record from an older build, kept for every character as bare links.
 F.db.gear.worn, F.db.gear.active, F.db.gear.saved = nil, true, { [15] = "empty" }
 equal(F:WearingGear(), true, "an older record is picked up")
@@ -689,6 +702,7 @@ print("-- the fishing window --")
 -- Building the window is what caught a secure button missing BackdropTemplate.
 F:SetupBar()
 assert(F.bar, "the window exists")
+assert(F.bar:GetScript("OnUpdate"), "the refresh timer sleeps when the fishing window is hidden")
 equal(F.bar:IsShown(), false, "hidden without a pole")
 
 POLES[777] = true

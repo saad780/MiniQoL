@@ -53,7 +53,7 @@ function Speed:Update()
 
     local db, frame = self.db, self.frame
     if not self.unlocked and (not percent or (db.hideNormal and percent == 100) or (db.hideStill and current == 0)) then
-        frame:Hide()
+        if frame:IsShown() then frame:Hide() end
         return
     end
 
@@ -69,7 +69,7 @@ function Speed:Update()
             frame.text:SetTextColor(1, 1, 1)
         end
     end
-    frame:Show()
+    if not frame:IsShown() then frame:Show() end
 end
 
 function Speed:Apply()

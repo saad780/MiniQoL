@@ -1137,9 +1137,116 @@ do
     assert(pace(1) == "No recent estimate", "old measurements stop appearing")
     A.listener:Fire("OnEvent", "AUCTION_HOUSE_SHOW")
     assert(A.scan)
-    replicate = { row(1, 2, 10, 1) }
+    replicate = { row(1, 2, 10, 1), row(75, 50, 100, 2) }
     A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
     assert(pace(1) == "Waiting for another full scan", "a distant pair cannot be used to estimate new sales")
+
+    A:PriceDB()["1"] = nil
+    function GetCurrentRegion() return 1 end
+    ns.AuctionSnapshot = { ["us/normal/horde"] = {
+        time = now + 10, items = { [1] = { 70, 25, 20, 50, 24, 22 } },
+    } }
+    now = now + 10
+    local function tipValue(label)
+        tip.lines = nil
+        tooltipCalls[1](tip, { id = 1, hyperlink = "|Hitem:1|h" })
+        for _, line in ipairs(tip.lines or {}) do
+            if line[1] == label then return line[2] end
+        end
+    end
+    assert(A:PriceOf("1") == 70, "the newer market snapshot supplies the price outside the auction house")
+    assert(tipValue("Est. AH sales (24h)") == "25 estimated (20 confirmed)")
+    assert(tipValue("Stock turnover") == "~50% · steady")
+    assert(A:SellPace({ id = "1" }) == "~25 sold · 24h observed · steady")
+    assert(tipValue("Recent sales average") == "~22/day")
+    assert(not A:PriceOf("1:5"), "an aggregated snapshot cannot price a suffix")
+
+    now = now + 901
+    assert(A:FullScan())
+    replicate = { row(1, 1, 63, 1), row(75, 50, 120, 2) }
+    A.listener:Fire("OnEvent", "REPLICATE_ITEM_LIST_UPDATE")
+    assert(A:PriceOf("1") == 63, "a newer full scan wins over the hourly price")
+    assert(tipValue("Est. AH sales") == "Limited scan data", "one missing unit cannot justify a daily projection")
+    assert(tipValue("Last scan pair") and tipValue("Market estimate (24h)") == "25",
+        "keep a day's market context separate from the short local pair")
+    assert(A:SellPace({ id = "1" }) == "Scan pair ~1 in 15m · Market ~25/24h")
+    assert(pace(75) == "None seen in scans", "a relisted stack at a higher price is not fifty sales")
+    ns.AuctionSnapshot["us/normal/horde"].time = now + 1
+    now = now + 1
+    assert(A:PriceOf("1") == 70 and tipValue("Est. AH sales (24h)"), "a newer API sample wins again")
+
+    local previousFaction = UnitFactionGroup
+    UnitFactionGroup = function() return "Alliance" end
+    assert(not tipValue("Est. AH sales (24h)"), "the snapshot cannot cross factions")
+    UnitFactionGroup = previousFaction
+    now = now + 6 * 3600
+    assert(A:PriceOf("1") == 63 and not tipValue("Est. AH sales (24h)"), "stale snapshots leave local data usable")
+    assert(A:SyncStatus():find("expired"), "an old file is visible in settings")
+
+    -- Forever returns an empty realm name. Game rules identify the regional
+    -- house even if the player has never visited a city on this character.
+    local oldName = GetRealmName
+    GetRealmName = function() return "" end
+    assert(not A:MarketSnapshot(), "missing realm information cannot silently pick Normal")
+    local flags = {}
+    Enum.GameRule = { PvPRuleset = 1, RPRuleset = 2, HardcoreRuleset = 3 }
+    C_GameRules = { IsGameRuleActive = function(rule) return flags[rule] == true end }
+    local normal = { time = now, count = 3, pages = {
+        [0] = "1,30,12,8,4,23,-2," .. (now - 7200) .. ";2,104,-1,-1,0,0,-1,-1;",
+        [1] = "129,70,0,-1,0,3,-1,-1;",
+    } }
+    ns.AuctionSnapshot = { ["us/normal/horde"] = normal }
+    A:SelectMarket()
+    assert(A:Realm() == "us/normal/horde" and A:PriceOf("1") == 30)
+    assert(not normal.pages[0] and normal.pages[1] and normal.items[2] and not normal.items[129])
+    assert(A:SyncStatus():find("3 items") and A:SellPace({ id = "1" }) == "~12 sold · 23h observed · fast")
+    assert(tipValue("auctionhouse.tk.gg"):find("23/24h observed"))
+    assert(tipValue("Recent sales average") == "<1/day")
+    assert(tipValue("Last estimated sale") == "2h ago" and tipValue("Stock turnover") == "~300% · fast")
+    assert(not A:SellPace({ id = "2" }), "no measured hours is different from observing zero sales")
+    assert(A:SellPace({ id = "129" }) == "~0 sold · 3h observed", "sparse data cannot imply a daily pace")
+    assert(A:SellPace({ id = "1:-3" }):find("all variants") and not A:PriceOf("1:-3"))
+    A:RecordPrice("1", 31)
+    assert(A:PriceOf("1") == 31, "an in-game observation wins on a timestamp tie")
+    A:RecordListings("1", {}, false)
+    assert(A:PriceOf("1") == 31, "an incomplete result cannot retire a known price")
+    A:RecordListings("1", {}, true)
+    assert(not A:PriceOf("1") and #A:History("1") == 1, "an empty market clears the quote but preserves history")
+    A:RecordListings("1", { { price = 0 }, { price = 42 } })
+    assert(A:PriceOf("1") == 42 and A:Cheapest({{price = 0}, {price = 42}}) == 42,
+        "bid-only listings cannot set a zero buyout")
+    now = now + 1
+    A:FinishScan(false)
+    replicate = { row(2, 1, 52, 1), { count = 2, buyout = 8 } }
+    assert(A:FullScan())
+    A:ScanEvent("REPLICATE_ITEM_LIST_UPDATE")
+    assert(A:PriceOf("1") == 42 and A:PriceOf("2") == 52 and A:PriceOf("129") == 70,
+        "an incomplete scan updates readable prices without erasing other quotes")
+    assert(not A:LastScan() and A:ScanWait() == 900, "an incomplete scan observes the cooldown without claiming completion")
+    now = now + 901
+    replicate = { row(2, 1, 51, 1) }
+    assert(A:FullScan())
+    A:ScanEvent("REPLICATE_ITEM_LIST_UPDATE")
+    assert(not A:PriceOf("1") and not A:PriceOf("129") and #A:History("1") == 1,
+        "a newer complete scan retires missing listings without erasing price history")
+    normal.time = now + 120
+    assert(not A:MarketSnapshot(), "future snapshot rejected")
+    flags[1] = true
+    A:SelectMarket()
+    assert(A:Realm() == "us/pvp/horde" and not A:PriceOf("2") and not A:LastScan())
+    flags[2] = true
+    A:SelectMarket()
+    assert(A:Realm() == "us/rppvp/horde")
+    flags[1] = false
+    GetCurrentRegion = function() return 3 end
+    A:SelectMarket()
+    assert(A:Realm() == "eu/rp/horde")
+    flags[3] = true
+    A:SelectMarket()
+    assert(A:Realm() == "eu/hardcore/horde")
+    GetRealmName, C_GameRules, Enum.GameRule = oldName, nil, nil
+    ns.AuctionSnapshot, GetCurrentRegion = nil, nil
+    A:SelectMarket()
 end
 AuctionHouseFrame:SetDisplayMode({ "BrowseResultsFrame" })
 

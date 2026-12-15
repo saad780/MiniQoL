@@ -175,6 +175,8 @@ playerName, realm = "First Other", ""
 addon.RestoreLegacySettings()
 assert(reads == 0)
 playerName = "First Last"
+assert(not addon.ValidateRecipient("  first   LAST  "), "reject this character's full Forever name")
+assert(addon.ValidateRecipient("First Other") == "First Other", "a different surname remains valid")
 addon.RestoreLegacySettings()
 assert(reads == 1 and addon.GetGroup(1).name == "Cloth" and addon.GetGroup(1).label == "Cloth")
 assert(addon.GetGroup(2).name == "Bank Alt" and addon.GetGroup(2).label == "", "legacy placeholders follow the recipient")

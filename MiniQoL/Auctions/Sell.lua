@@ -194,6 +194,8 @@ function Sell:BuildForm()
     self.name:SetPoint("RIGHT", form, "RIGHT", -100, 0)
     self.stock = UI.Text(form, "GameFontHighlightSmall")
     self.stock:SetPoint("TOPLEFT", self.name, "BOTTOMLEFT", 0, -6)
+    self.stock:SetPoint("RIGHT", form, "RIGHT", -100, 0)
+    self.stock:SetWordWrap(false)
     self.skip = UI.Button(form, "Skip", 76, function() self:Skip() end)
     self.skip:SetPoint("TOPRIGHT", -12, -14)
     UI.Tip(self.skip, "Skip", "Move on to the next item in your bags.")
@@ -483,7 +485,8 @@ function Sell:Paint()
         self.iconBorder:SetVertexColor(c[1], c[2], c[3])
         self.name:SetText(item.name)
         UI.Color(self.name, c)
-        self.stock:SetText(("%d in your bags"):format(item.count or 0))
+        local pace = A:SellPace(item)
+        self.stock:SetText(("%d in your bags"):format(item.count or 0) .. (pace and " · " .. pace or ""))
     else
         self.name:SetText("Choose an item from your bags")
         UI.Color(self.name, UI.GOLD)
@@ -640,7 +643,7 @@ function Sell:ScanEnded()
     if self.inventoryDuringScan or (self.pendingBagItems and next(self.pendingBagItems)) then self:RefreshInventory()
     elseif self:IsVisible() then
         self.bags:Repaint()
-        if self.item and not self.live then self:Paint() end
+        if self.item then self:Paint() end
     end
 end
 

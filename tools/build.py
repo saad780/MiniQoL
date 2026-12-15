@@ -457,7 +457,7 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
                        "Imported from the installed Outrider data packs for personal use. "
                        "See each folder in `Explorer/PrivateData` for the original sources and notices.\n")
     entries += ["Vendor\\LibAHTab\\LibStub.lua", "Vendor\\LibAHTab\\LibAHTab.lua",
-                "Auctions\\Market.lua", "Auctions\\Data.lua", "Auctions\\Widgets.lua", "Auctions\\Search.lua",
+                "Auctions\\Market.lua", "Auctions\\MarketSnapshot.lua", "Auctions\\Data.lua", "Auctions\\Widgets.lua", "Auctions\\Search.lua",
                 "Auctions\\Settings.lua", "Auctions\\Tabs.lua", "Auctions\\Buy.lua", "Auctions\\Sell.lua",
                 "Auctions\\Cancel.lua"]
     entries += ["Professions\\Thresholds.lua", "Professions\\RecipeList.lua"]

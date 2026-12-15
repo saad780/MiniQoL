@@ -4,8 +4,11 @@ from lupa.lua51 import LuaRuntime
 
 root = Path(__file__).resolve().parents[1]
 shell = root / "src" / "MiniQoL"
+sys.path.insert(0, str(root / "tools"))
 from scope import check_scope
+from auction_sync import check_auction_sync
 check_scope(root, Path(sys.argv[1]) if len(sys.argv) > 1 else None)
+check_auction_sync(root)
 runtime = LuaRuntime(unpack_returned_tuples=True)
 runtime.execute((root / "tests/runtime.lua").read_text(), str(shell).replace("\\", "/"))
 LuaRuntime(unpack_returned_tuples=True).execute(
@@ -142,7 +145,7 @@ sidegrades.execute((root / "tests/sidegrades.lua").read_text(), str(gearwise).re
 upgrades = LuaRuntime(unpack_returned_tuples=True)
 upgrades.execute((root / "tests/upgrades.lua").read_text(), str(gearwise).replace("\\", "/"), str(shell).replace("\\", "/"))
 
-for name in ("builds", "gear_events", "items"):
+for name in ("builds", "gear_events", "gear_display", "items"):
     LuaRuntime(unpack_returned_tuples=True).execute(
         (root / f"tests/{name}.lua").read_text(), str(gearwise).replace("\\", "/"), str(shell).replace("\\", "/"))
 

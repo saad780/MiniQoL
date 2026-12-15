@@ -270,14 +270,18 @@ local function Describe(count)
     return count == 1 and "1 piece" or (count .. " pieces")
 end
 
--- The realm without its spaces and hyphens, worked out from its own name as
--- alt gear does: the game's ready-made short form can stop answering, and the
--- full name in its place would be a different character's record.
+-- Keep legacy keys on named realms. On Forever two characters may
+-- share a given name, and both realm calls can return an empty string.
 local function CharacterKey()
     local realm = GetRealmName and GetRealmName()
     realm = type(realm) == "string" and realm:gsub("[%s%-]", "") or ""
     if realm == "" then realm = (GetNormalizedRealmName and GetNormalizedRealmName()) or "" end
-    return (UnitName("player") or "?") .. "-" .. realm
+    local legacy = (UnitName("player") or "?") .. "-" .. realm
+    if realm == "" and ns.Characters and ns.Characters.PlayerKey then
+        local key = ns.Characters.PlayerKey()
+        if key then return key, legacy end
+    end
+    return legacy
 end
 
 local function GUIDAt(location)
@@ -422,7 +426,22 @@ end
 function Fishing:SwapRecord()
     local gear = self.db.gear
     if type(gear.worn) ~= "table" then gear.worn = {} end
-    local key = CharacterKey()
+    local key, legacy = CharacterKey()
+    local old = legacy and gear.worn[legacy]
+    if type(old) == "table" and not gear.worn[key] and self.legacyChecked ~= key then
+        -- A saved item GUID in this character's bags identifies the owner
+        -- of the old first-name-only record, even with a namesake alt.
+        for slot, value in pairs(old) do
+            if tonumber(slot) and type(value) == "table" and value.guid then
+                local _, _, _, exact = FindInBags(value, {})
+                if exact or WornGUID(tonumber(slot)) == value.guid then
+                    gear.worn[key], gear.worn[legacy] = old, nil
+                    break
+                end
+            end
+        end
+        self.legacyChecked = key
+    end
     -- Older builds kept a single record for every character.
     if gear.active ~= nil or gear.saved ~= nil then
         if gear.active and type(gear.saved) == "table" and gear.worn[key] == nil then gear.worn[key] = gear.saved end
@@ -695,6 +714,7 @@ function Fishing:SetupGear()
         if event == "PLAYER_REGEN_DISABLED" then
             if self:WearingGear() then self:SwapBack(true) end
         elseif event == "PLAYER_ENTERING_WORLD" then
+            self.legacyChecked = nil
             self:RefreshGearMacro()
             local previous = self:SwapRecord()
             if previous and (previous.restoring or InCombatLockdown()) then self:SwapBack() end

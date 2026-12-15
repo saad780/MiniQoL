@@ -365,6 +365,43 @@ first, and Gearwise's upgrade arrows still mark the rewards. Keys yield to
 typing, combat, popups, settings and gamepad mode. Switch *Mini QoL dialogue
 window* off to keep the game's own windows, with the same keys on top of them.
 
+## Auction price sync on Windows
+
+With MiniQoL and Python 3.10 or later installed, run this from the source checkout
+and adjust the game folder if needed.
+
+```powershell
+python tools\SyncAuctions.py --install --game "C:\Program Files (x86)\World of Warcraft\_forever_"
+```
+
+The companion starts at Windows sign-in. It looks for the exact WoW Forever
+installation and checks [auctionhouse.tk.gg](https://auctionhouse.tk.gg/data/)
+at game start and hourly during play. It stays idle with the game closed.
+The installer reads the region from the game configuration. Use `--region us`
+or `--region eu` to override it. The download covers Alliance and Horde markets
+in that region. Neutral Blackwater markets are excluded.
+
+Open `/mqol auctions` to see the selected market, the number of items and the
+snapshot age. MiniQoL uses the game's ruleset even on realms without a name.
+WoW reads the file at login or with `/reload` anywhere. If the download finishes
+after login, reload to pick it up. Snapshots expire after six hours. The companion
+keeps its last good data and a log under `%LOCALAPPDATA%\MiniQoL\AuctionSync`.
+
+**QoL Sell** shows sales pace beside your bag count. Tooltips show estimated
+24-hour volume, how many hours could be compared, and the last estimated sale
+when available. Confirmed commodity purchases are included in volume. Gear
+sales are estimates. Stock turnover compares estimated units sold with average
+listed stock, so it can exceed 100%. The pace label requires at least 18
+observed hours for synced data. A recent daily average appears after at least
+36 hours of earlier observations across separate daily windows within a week.
+Items with a random suffix share sales estimates across variants. Their prices
+come from matching in-game listings.
+
+Newer local prices and usable scan pairs take priority, including on a tie.
+A complete local scan clears quotes for missing listings and preserves price
+history. A partial scan updates only what it read. The hourly volume remains
+visible beside a newer local estimate for context.
+
 ## Authors and credits
 
 Most of the addon implementation is by **[saad780](https://github.com/saad780)**:
@@ -465,12 +502,14 @@ keep your price when your own auction is already the cheapest, whether to move
 to the next item after posting, and whether to show auction and vendor sell
 prices in item tooltips. Under **Mini QoL**, prices show the total value of the
 matching items in your bags. Hold **Shift** to add the price per item in
-parentheses. **Est. AH sales** uses your own Auction House scans to estimate
-units sold per day. It compares two completed full scans about 15–28 minutes
+parentheses. **Est. AH sales** supports both [Auction Sync](#auction-price-sync-on-windows)
+and local scans. It compares two completed full scans about 15–28 minutes
 apart and estimates sales from stock that disappeared before expiry. Stay at
 the Auction House after the first scan and Mini QoL will try a follow-up when
 the server cooldown ends. Cancellations and relistings can affect the estimate.
-The estimates are stored locally. **Auction House** and its tooltip prices are
+Short samples with fewer than three estimated units show the observed change
+without projecting a daily rate. The estimates are stored locally.
+**Auction House** and its tooltip prices are
 on by default.
 Mini QoL names other active auction addons in chat when it detects them.
 You can switch the module off in `/mqol auctions` and reload.

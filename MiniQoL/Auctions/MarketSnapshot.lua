@@ -1,0 +1,1 @@
+-- MiniQoL Auction Sync replaces this file with market snapshots on this PC.

@@ -116,6 +116,15 @@ function View:BrowseQuery(spec, favorites, done, failed)
     return true
 end
 
+local function readListings(item, done)
+    local rows = A:Listings(item.key, item.commodity)
+    local full
+    if item.commodity then full = AH.HasFullCommoditySearchResults(item.key.itemID)
+    else full = AH.HasFullItemSearchResults(item.key) end
+    if not item.restrictedLevels then A:RecordListings(item.id or A:KeyString(item.key), rows, full) end
+    done(rows, full)
+end
+
 -- Listings for one item. Commodity or not comes from the item key, which the
 -- client may have to load first.
 function View:ListingsQuery(item, done, failed, levels, knownCommodity)
@@ -135,6 +144,7 @@ function View:ListingsQuery(item, done, failed, levels, knownCommodity)
             end
             local sort = item.commodity and Enum.AuctionHouseSortOrder.Price or Enum.AuctionHouseSortOrder.Buyout
             local range = not item.commodity and levels or nil
+            item.restrictedLevels = range and ((range.minLevel or 0) > 0 or (range.maxLevel or 0) > 0)
             AH.SendSearchQuery(item.key, {{sortOrder = sort, reverseSort = false}}, true,
                 range and range.minLevel or 0, range and range.maxLevel or 0)
         end,
@@ -143,14 +153,7 @@ function View:ListingsQuery(item, done, failed, levels, knownCommodity)
                 or event == "COMMODITY_SEARCH_RESULTS_ADDED" or event == "ITEM_SEARCH_RESULTS_ADDED")
                 and A:Matches(item, item.commodity, key)
         end,
-        done = function()
-            local rows = A:Listings(item.key, item.commodity)
-            A:RecordListings(item.id or A:KeyString(item.key), rows)
-            local full
-            if item.commodity then full = AH.HasFullCommoditySearchResults(item.key.itemID)
-            else full = AH.HasFullItemSearchResults(item.key) end
-            done(rows, full)
-        end })
+        done = function() readListings(item, done) end })
 end
 
 function View:MoreListings(item, done)
@@ -164,13 +167,7 @@ function View:MoreListings(item, done)
                 or event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_UPDATED")
                 and A:Matches(item, item.commodity, key)
         end,
-        done = function()
-            local rows = A:Listings(item.key, item.commodity)
-            local full
-            if item.commodity then full = AH.HasFullCommoditySearchResults(item.key.itemID)
-            else full = AH.HasFullItemSearchResults(item.key) end
-            done(rows, full)
-        end })
+        done = function() readListings(item, done) end })
 end
 
 ---------------------------------------------------------------------------
@@ -257,6 +254,10 @@ function A:ScanFinished(scan, complete, items)
     end
     local text = complete and ("Full scan complete. Prices for %s items."):format(BreakUpLargeNumbers(items))
         or "The full scan stopped before it finished."
+    if complete and scan.missing > 0 then
+        text = ("Partial scan. Prices for %s items. Skipped %s unreadable listings."):format(
+            BreakUpLargeNumbers(items), BreakUpLargeNumbers(scan.missing))
+    end
     if ns.Print then ns:Print(text) end
     if self.sellView and not self.sellView.stale then self.sellView:ScanEnded() end
 end
@@ -316,6 +317,7 @@ end
 
 function A:Start()
     if self.listener or not AH then return end
+    self:SelectMarket()
     self:Pricing()
     self:HookTooltips()
     self:ConnectBaganatorMarks()

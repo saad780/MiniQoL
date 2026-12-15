@@ -611,8 +611,15 @@ function Regen:Paint(track, state, now, force)
         value = 1
         if row.atlas then Fill(row, WHITE, IDLE_SHADE, true) else Fill(row, IDLE_FILL, 1, false) end
     end
-    row:SetValue(value)
-    row.spark:SetShown(state ~= "idle" and value > 0.02 and value < 0.98)
+    if force or row.lastProgress ~= value then
+        row.lastProgress = value
+        row:SetValue(value)
+    end
+    local glowing = state ~= "idle" and value > 0.02 and value < 0.98
+    if force or row.glowing ~= glowing then
+        row.glowing = glowing
+        row.spark:SetShown(glowing)
+    end
 
     local lit = track.flashAt and now - track.flashAt < FLASH and (1 - (now - track.flashAt) / FLASH) or 0
     if lit > 0 or row.lit ~= 0 then

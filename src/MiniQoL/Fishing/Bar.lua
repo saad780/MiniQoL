@@ -318,13 +318,13 @@ end
 
 function Fishing:SetupBar()
     self:CreateBar()
-    local ticker = CreateFrame("Frame")
     local elapsed = 0
-    ticker:SetScript("OnUpdate", Guarded(function(_, delta)
+    -- Hidden frames receive no OnUpdate. Let the bar own its own clock.
+    bar:SetScript("OnUpdate", Guarded(function(_, delta)
         elapsed = elapsed + delta
         if elapsed < 1 then return end
-        elapsed = 0
-        if bar:IsShown() then self:RefreshBar() end
+        elapsed = elapsed % 1
+        self:RefreshBar()
     end, "Fishing bar"))
     for _, event in ipairs({ "CATCHES_CHANGED", "GEAR_CHANGED", "CASTING_CHANGED" }) do
         self:On(event, function() self:UpdateBar() end)

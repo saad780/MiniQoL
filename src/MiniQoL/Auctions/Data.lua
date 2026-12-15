@@ -8,6 +8,7 @@ local KEEP_RECENT = 20
 local SALES_MIN_GAP = 10 * 60
 local SALES_MAX_GAP = 28 * 60
 local SALES_KEEP = 7 * DAY
+local SNAPSHOT_KEEP = 6 * 60 * 60
 A.SCAN_COOLDOWN = 15 * 60
 
 ---------------------------------------------------------------------------
@@ -26,15 +27,11 @@ function A:LinkKey(link)
     if type(link) ~= "string" then return end
     local species = link:match("battlepet:(%d+)")
     if species then return "p" .. species end
-    local id, rest = link:match("item:(%-?%d+):?([^|]*)")
+    local id, start = link:match("item:(%-?%d+)()")
     if not id then return end
-    local fields, i = {}, 0
-    for field in (rest .. ":"):gmatch("([^:]*):") do
-        i = i + 1
-        fields[i] = field
-        if i >= 6 then break end
-    end
-    local suffix = tonumber(fields[6])
+    -- Replicate listings can number in the hundreds of thousands. Avoid a
+    -- table and a separate string for every field of every link.
+    local suffix = tonumber(link:match("^:[^:|]*:[^:|]*:[^:|]*:[^:|]*:[^:|]*:(%-?%d+)", start))
     if suffix and suffix ~= 0 then return id .. ":" .. suffix end
     return id
 end
@@ -56,10 +53,63 @@ end
 ---------------------------------------------------------------------------
 -- Price database
 ---------------------------------------------------------------------------
--- Per realm and faction: { [key] = { p = latest lowest buyout, d = day it was
--- seen, h = { [day] = lowest that day } } }.
+-- Forever can give an empty realm name and realm ID 0. Its auction houses
+-- are shared across servers with the same region, game rules and faction.
+local function regionName()
+    local region = GetCurrentRegion and GetCurrentRegion()
+    if region == 1 then return "us" end
+    if region == 3 then return "eu" end
+    if region and region ~= 0 then return end
+    local portal = GetCVar and (GetCVar("portal") or ""):lower()
+    if portal == "us" or portal == "eu" then return portal end
+end
+
+local function clientRules()
+    local active, rule = C_GameRules and C_GameRules.IsGameRuleActive, Enum and Enum.GameRule
+    if not (active and rule and rule.PvPRuleset and rule.RPRuleset and rule.HardcoreRuleset) then return end
+    if active(rule.HardcoreRuleset) then return "hardcore" end
+    local pvp, rp = active(rule.PvPRuleset), active(rule.RPRuleset)
+    if pvp == nil or rp == nil then return end
+    return rp and (pvp and "rppvp" or "rp") or (pvp and "pvp" or "normal")
+end
+
+local function namedRules()
+    local realm = GetRealmName and GetRealmName()
+    if not realm or realm == "" or realm:match("^%d+$") then return end
+    realm = realm:lower()
+    local pvp = realm:find("pvp", 1, true) or realm:match("%f[%a]jcj%f[%A]") or realm:match("%f[%a]jxj%f[%A]")
+    local rp = realm:match("%f[%a]rp%f[%A]") or realm:match("%f[%a]jdr%f[%A]")
+        or realm:match("%f[%a]gdr%f[%A]") or realm:match("%f[%a]rol%f[%A]") or realm:find("rppvp", 1, true)
+    return realm:find("hardcore", 1, true) and "hardcore"
+        or (pvp and rp and "rppvp") or (pvp and "pvp") or (rp and "rp") or "normal"
+end
+
+function A:MarketKey()
+    local faction = UnitFactionGroup("player")
+    if faction ~= "Alliance" and faction ~= "Horde" then return end
+    if self.marketFaction == faction and self.marketKey then return self.marketKey, self.marketRules end
+    if not C_GameRules and not ns.AuctionSnapshot then return end
+    local region = regionName()
+    local rules = clientRules()
+    local group = rules or namedRules()
+    if region and group then return region .. "/" .. group .. "/" .. faction:lower(), rules end
+end
+
+function A:SelectMarket()
+    self.marketKey = nil
+    local key, rules = self:MarketKey()
+    if not rules then return end
+    self.marketKey, self.marketRules, self.marketFaction = key, rules, UnitFactionGroup("player")
+end
+
 function A:Realm()
-    local realm = GetNormalizedRealmName and GetNormalizedRealmName() or GetRealmName()
+    local key, rules = self:MarketKey()
+    if rules then return key end
+    -- Keep existing per-realm records on clients without game rules.
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    if not realm or realm == "" then
+        realm = ns.Characters and ns.Characters.Realm() or GetRealmName()
+    end
     return (realm or "?") .. "-" .. (UnitFactionGroup("player") or "")
 end
 
@@ -71,17 +121,53 @@ local function bucket(name, realm)
     return here
 end
 
+function A:MarketSnapshot()
+    local key = self:MarketKey()
+    local snapshot = key and ns.AuctionSnapshot and ns.AuctionSnapshot[key]
+    if not snapshot then return nil, key end
+    local age = GetServerTime() - snapshot.time
+    if age >= -60 and age < SNAPSHOT_KEEP then return snapshot, key, age end
+    return nil, key, age
+end
+
+-- The companion packs rows into small pages of numeric text. Decode a page
+-- once, only for the character's own market and items actually inspected.
+-- Older companion files already contain an items table.
+local function marketRow(snapshot, itemID)
+    if not snapshot or not itemID then return end
+    if snapshot.pages then
+        local page = math.floor(itemID / 128)
+        local data = snapshot.pages[page]
+        if data then
+            snapshot.items = snapshot.items or {}
+            for id, price, sold, sure, stock, hours, average, last in
+                data:gmatch("(%d+),(%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+),(%-?%d+);") do
+                snapshot.items[tonumber(id)] = { tonumber(price), tonumber(sold), tonumber(sure),
+                    tonumber(stock), tonumber(hours), tonumber(average), tonumber(last) }
+            end
+            snapshot.pages[page] = nil
+        end
+    end
+    return snapshot.items and snapshot.items[itemID]
+end
+
 function A:PriceDB() return bucket("auctionPrices", self:Realm()) end
 
 function A:Today() return math.floor(GetServerTime() / DAY) end
 
-function A:RecordPrice(id, price, day, db)
+function A:RecordPrice(id, price, day, db, seen)
     if not id or type(price) ~= "number" or price <= 0 then return end
-    day = day or self:Today()
+    if not seen then
+        seen = GetServerTime()
+        if day and day < math.floor(seen / DAY) then seen = day * DAY end
+    end
+    day = day or math.floor(seen / DAY)
     db = db or self:PriceDB()
     local entry = db[id]
     if not entry then entry = { h = {} }; db[id] = entry end
-    if not entry.d or day >= entry.d then entry.p, entry.d = price, day end
+    if not entry.d or (entry.t and seen > entry.t) or (day >= entry.d and (not entry.t or seen == entry.t)) then
+        entry.p, entry.d, entry.t = price, day, seen
+    end
     local low = entry.h[day]
     if not low or price < low then entry.h[day] = price end
     if low then return end
@@ -91,9 +177,21 @@ function A:RecordPrice(id, price, day, db)
     end
 end
 
+local function priceOf(self, id, snapshot)
+    local realm = self:Realm()
+    local entry = id and bucket("auctionPrices", realm)[id]
+    local row = marketRow(snapshot, tonumber(id))
+    local scanned = bucket("auctionScans", "time")[realm] or 0
+    local seen = entry and (entry.t or entry.d * DAY) or 0
+    if entry and not entry.t and entry.d == math.floor(scanned / DAY) then seen = scanned end
+    if row and row[1] > 0 and snapshot.time > math.max(seen, scanned) then
+        return row[1], math.floor(snapshot.time / DAY), snapshot.time
+    end
+    if entry and seen >= scanned then return entry.p, entry.d end
+end
+
 function A:PriceOf(id)
-    local entry = id and self:PriceDB()[id]
-    if entry then return entry.p, entry.d end
+    return priceOf(self, id, self:MarketSnapshot())
 end
 
 -- Newest first: { day, price }.
@@ -105,15 +203,26 @@ function A:History(id)
 end
 
 function A:RecordBrowse(rows)
-    for _, row in ipairs(rows) do self:RecordPrice(row.id, row.price) end
+    local now, db = GetServerTime(), self:PriceDB()
+    local day = math.floor(now / DAY)
+    for _, row in ipairs(rows) do self:RecordPrice(row.id, row.price, day, db, now) end
 end
 
-function A:RecordListings(id, listings)
+function A:RecordListings(id, listings, full)
     local cheapest
     for _, row in ipairs(listings) do
-        if row.price and (not cheapest or row.price < cheapest) then cheapest = row.price end
+        if row.price and row.price > 0 and (not cheapest or row.price < cheapest) then cheapest = row.price end
     end
-    self:RecordPrice(id, cheapest)
+    if cheapest then
+        self:RecordPrice(id, cheapest)
+    elseif full and id then
+        -- A complete, unfiltered search with no buyout supersedes an older
+        -- quote. Retain the historical lows and timestamp the observation.
+        local db, now = self:PriceDB(), GetServerTime()
+        local entry = db[id] or { h = {} }
+        entry.p, entry.d, entry.t = nil, math.floor(now / DAY), now
+        db[id] = entry
+    end
 end
 
 function A:DayText(day)
@@ -125,8 +234,8 @@ end
 ---------------------------------------------------------------------------
 -- Full scan
 ---------------------------------------------------------------------------
--- The whole auction house in one reply, allowed every 15 minutes. It is read a
--- thousand auctions a frame so a large house does not stall the game.
+-- The whole auction house in one reply, allowed every 15 minutes. Read at
+-- most a thousand auctions or roughly two milliseconds per frame.
 function A:LastScan() return bucket("auctionScans", "time")[self:Realm()] end
 
 function A:ScanWait()
@@ -144,9 +253,7 @@ local function salesSupported()
 end
 
 local function salesDB(self)
-    local realm = ns.Characters and ns.Characters.Realm()
-    local market = realm and realm ~= "" and (realm .. "-" .. (UnitFactionGroup("player") or "")) or self:Realm()
-    return bucket("auctionSales", market)
+    return bucket("auctionSales", self:Realm())
 end
 
 local function addStock(stock, itemID, price, quantity)
@@ -156,7 +263,10 @@ local function addStock(stock, itemID, price, quantity)
 end
 
 local function observeStock(scan, index, itemID, price, quantity)
-    addStock(scan.stock, itemID, price, quantity)
+    -- Only a usable pair needs the entire price ladder, and only for
+    -- items which had non-expiring stock in the earlier observation.
+    scan.hasStock = true
+    if scan.before and scan.before[itemID] then addStock(scan.stock, itemID, price, quantity) end
     local band = AH.GetReplicateItemTimeLeft(index)
     if not readable(band) or type(band) ~= "number" or band < 0 or band > 3 then return end
     local minimum = scan.minimums[band]
@@ -170,37 +280,40 @@ end
 local function recordSales(self, scan)
     local db = salesDB(self)
     db.attempted = true
-    if not next(scan.stock) or scan.missing > 0 then return end
-    local previous = db.snapshot
-    local elapsed = previous and scan.time - previous.time
-    local paired = elapsed and elapsed >= SALES_MIN_GAP and elapsed <= SALES_MAX_GAP
-    if paired then
+    if not scan.hasStock then return end
+    if scan.before then
         db.estimates = db.estimates or {}
-        for itemID, before in pairs(previous.eligible) do
+        for itemID, before in pairs(scan.before) do
             local after = scan.stock[itemID]
             local lowest, listed = nil, 0
-            for price, quantity in pairs(after or {}) do
-                lowest = lowest and math.min(lowest, price) or price
-                listed = listed + quantity
+            if after then
+                for price, quantity in pairs(after) do
+                    lowest = lowest and math.min(lowest, price) or price
+                    listed = listed + quantity
+                end
             end
-            local moved = 0
+            local moved, survivingTier = 0, false
             for price, quantity in pairs(before) do
+                if after and after[price] then survivingTier = true end
                 -- Count losses before expiry and discount removals above the cheapest remaining tier.
                 if not lowest or price <= lowest then
                     moved = moved + math.max(0, quantity - (after and after[price] or 0))
                 end
             end
+            -- If every price changed, the remaining stock could just have
+            -- been relisted. Only the missing units are evidence of sales.
+            if not survivingTier then moved = math.max(0, moved - listed) end
             local old = db.estimates[itemID]
             local weight = old and math.max(0, 1 - (scan.time - old.time) / SALES_KEEP) or 0
-            db.estimates[itemID] = { time = scan.time, listed = listed,
+            db.estimates[itemID] = { time = scan.time, listed = listed, elapsed = scan.elapsed, moved = moved,
                 units = moved + (old and old.units or 0) * weight,
-                seconds = elapsed + (old and old.seconds or 0) * weight }
+                seconds = scan.elapsed + (old and old.seconds or 0) * weight }
         end
         for itemID, estimate in pairs(db.estimates) do
             if scan.time - estimate.time >= SALES_KEEP then db.estimates[itemID] = nil end
         end
     end
-    db.snapshot = { time = scan.time, eligible = scan.eligible, followUp = not paired and next(scan.eligible) ~= nil }
+    db.snapshot = { time = scan.time, eligible = scan.eligible, followUp = not scan.before and next(scan.eligible) ~= nil }
 end
 
 local function needsSalesScan(self, wait)
@@ -238,9 +351,16 @@ function A:ScanEvent(event)
     if event == "AUCTION_HOUSE_CLOSED" then
         self:FinishScan(false)
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" and not scan.total then
-        scan.total, scan.index, scan.mins = AH.GetNumReplicateItems(), 0, {}
+        if scan.timeout then scan.timeout:Cancel(); scan.timeout = nil end
+        scan.total, scan.index, scan.mins, scan.time = AH.GetNumReplicateItems(), 0, {}, GetServerTime()
+        scan.missing = 0
         if salesSupported() then
-            scan.sales = { time = GetServerTime(), stock = {}, eligible = {}, minimums = {}, missing = 0 }
+            scan.sales = { time = scan.time, stock = {}, eligible = {}, minimums = {} }
+            local previous = salesDB(self).snapshot
+            local elapsed = previous and scan.time - previous.time
+            if elapsed and elapsed >= SALES_MIN_GAP and elapsed <= SALES_MAX_GAP and next(previous.eligible) then
+                scan.sales.before, scan.sales.elapsed = previous.eligible, elapsed
+            end
         end
         self:ScanBatch()
     end
@@ -250,16 +370,19 @@ function A:ScanBatch()
     local scan = self.scan
     if not scan then return end
     local stop = math.min(scan.index + 1000, scan.total)
+    local deadline = debugprofilestop and debugprofilestop() + 2
     for i = scan.index, stop - 1 do
         local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = AH.GetReplicateItemInfo(i)
-        if itemID and itemID > 0 and buyout and buyout > 0 and count and count > 0 then
-            local id = self:LinkKey(AH.GetReplicateItemLink(i)) or tostring(itemID)
+        if not readable(itemID) or itemID <= 0 or not readable(count) or count <= 0 or not readable(buyout) then
+            scan.missing = scan.missing + 1
+        elseif buyout > 0 then
+            local link = AH.GetReplicateItemLink(i)
+            local id = readable(link) and self:LinkKey(link) or tostring(itemID)
             local unit = math.ceil(buyout / count)
             if not scan.mins[id] or unit < scan.mins[id] then scan.mins[id] = unit end
             if scan.sales then observeStock(scan.sales, i, itemID, unit, count) end
-        elseif scan.sales and (not itemID or itemID == 0 or not count or not buyout) then
-            scan.sales.missing = scan.sales.missing + 1
         end
+        if deadline and i % 64 == 63 and debugprofilestop() >= deadline then stop = i + 1; break end
     end
     scan.index = stop
     if stop >= scan.total then
@@ -274,19 +397,26 @@ function A:FinishScan(complete)
     local scan = self.scan
     if not scan then return end
     self.scan = nil
+    if scan.timeout then scan.timeout:Cancel(); scan.timeout = nil end
     self.listener:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     local items = 0
     if complete then
-        local day, db = self:Today(), self:PriceDB()
+        local day, db = math.floor(scan.time / DAY), self:PriceDB()
         for id, price in pairs(scan.mins) do
-            self:RecordPrice(id, price, day, db)
+            self:RecordPrice(id, price, day, db, scan.time)
             items = items + 1
         end
-        if scan.sales then recordSales(self, scan.sales) end
-        bucket("auctionScans", "time")[self:Realm()] = GetServerTime()
+        -- An unreadable listing cannot prove that another item disappeared.
+        -- Keep the prices actually seen, but don't infer sales or invalidate
+        -- other prices until a fully readable scan arrives.
+        if scan.missing == 0 then
+            bucket("auctionScans", "time")[self:Realm()] = scan.time
+            if scan.sales then recordSales(self, scan.sales) end
+        end
         if self:Pricing().tooltip then refreshItemTooltips() end
     end
     self:ScanFinished(scan, complete, items)
+    scan.mins, scan.sales = nil, nil
     self:ScheduleAutoScan()
 end
 
@@ -298,10 +428,10 @@ function A:FullScan()
     bucket("auctionScans", "requested")[self:Realm()] = GetServerTime()
     self.listener:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     self:PaintScan(scan)
-    AH.ReplicateItems()
-    C_Timer.After(90, function()
+    scan.timeout = C_Timer.NewTimer(90, function()
         if self.scan == scan and not scan.total then self:FinishScan(false) end
     end)
+    AH.ReplicateItems()
     return true
 end
 
@@ -499,13 +629,40 @@ local function addValue(tooltip, label, unitPrice, count, shift)
     tooltip:AddDoubleLine(label, value, 0.75, 0.75, 0.75, 1, 1, 1)
 end
 
-local function salesEstimate(self, itemID, knownPrice)
-    if not itemID or not salesSupported() then return end
-    local db = salesDB(self)
+local function paceFor(sold, stock, seconds)
+    if sold <= 0 or stock <= 0 then return end
+    local days = stock * seconds / (sold * DAY)
+    if days < 1 then return "fast" end
+    if days <= 3 then return "steady" end
+    if days <= 14 then return "slow" end
+    return "very slow"
+end
+
+local function pairVolume(estimate)
+    return ("~%s in %dm"):format(BreakUpLargeNumbers(estimate.moved), math.floor(estimate.elapsed / 60 + 0.5))
+end
+
+-- A short pair of local scans and an overlapping market day are separate
+-- observations. Never add them together or count confirmed units twice.
+local function salesEstimate(self, itemID, knownPrice, snapshot)
+    if not itemID then return end
+    local db = salesSupported() and salesDB(self)
+    local estimate = db and db.estimates and db.estimates[itemID]
+    local now = GetServerTime()
+    local freshLocal = estimate and estimate.seconds > 0 and now >= estimate.time and now - estimate.time < SALES_KEEP
+    local row = marketRow(snapshot, itemID)
+    local measured = row and row[2] >= 0 and row[5] > 0
+    if measured and (not freshLocal or snapshot.time > estimate.time) then
+        local sold, stock, hours = row[2], row[4], row[5]
+        local pace = stock > 0 and hours >= 18 and paceFor(sold, stock, hours * 3600) or nil
+        local volume = BreakUpLargeNumbers(sold) .. " estimated"
+        if row[3] > 0 then volume = volume .. (" (%s confirmed)"):format(BreakUpLargeNumbers(row[3])) end
+        return volume, row, nil, pace
+    end
+    if not db then return end
     local sample = db.snapshot
-    local estimate = db.estimates and db.estimates[itemID]
-    if not estimate or GetServerTime() - estimate.time >= SALES_KEEP then
-        if not knownPrice then return end
+    if not freshLocal then
+        if not knownPrice and not self:PriceDB()[tostring(itemID)] then return end
         if not sample then return "Needs two full scans" end
         if sample.followUp then
             if GetServerTime() < sample.time + SALES_MAX_GAP then return "Waiting for another full scan" end
@@ -513,16 +670,50 @@ local function salesEstimate(self, itemID, knownPrice)
         end
         return "No recent estimate"
     end
-    if estimate.units == 0 then return "None seen in scans" end
+    if estimate.units == 0 then return "None seen in scans", measured and row or nil, estimate end
+    -- One cancelled listing during a 15-minute sample could otherwise
+    -- appear as 96 sales/day. Keep the measurement, omit the projection.
+    if (estimate.seconds < 3600 and estimate.units < 3) or estimate.listed == 0 then
+        return "Limited scan data", measured and row or nil, estimate
+    end
     local rate = estimate.units * DAY / estimate.seconds
     local volume = rate < 1 and "<1/day" or ("~%s/day"):format(BreakUpLargeNumbers(math.floor(rate + 0.5)))
-    local days = estimate.listed / rate
-    local pace
-    if days < 1 then pace = "fast"
-    elseif days <= 3 then pace = "steady"
-    elseif days <= 14 then pace = "slow"
-    else pace = "barely sells" end
-    return volume .. " · " .. pace
+    local pace = paceFor(estimate.units, estimate.listed, estimate.seconds)
+    return volume .. " · " .. pace, measured and row or nil, estimate, pace
+end
+
+function A:SellPace(item)
+    local itemID = item.id and tonumber(item.id:match("^%d+"))
+    local rate, row, estimate, pace = salesEstimate(self, itemID, nil, self:MarketSnapshot())
+    local suffix = item.id and item.id:find(":", 1, true) and " (all variants)" or ""
+    if estimate then
+        if pace then return "Scans suggest " .. pace .. " sales" .. suffix end
+        local sample = estimate.elapsed and ("Scan pair " .. pairVolume(estimate)) or rate
+        if row then sample = sample .. (" · Market ~%s/24h"):format(BreakUpLargeNumbers(row[2])) end
+        return sample .. suffix
+    end
+    if row then
+        return ("~%s sold · %dh observed"):format(BreakUpLargeNumbers(row[2]), row[5])
+            .. (pace and " · " .. pace or "") .. suffix
+    end
+end
+
+local function ageText(seconds)
+    if seconds < 3600 then return math.floor(math.max(0, seconds) / 60) .. "m ago" end
+    if seconds < DAY then return math.floor(seconds / 3600) .. "h ago" end
+    return math.floor(seconds / DAY) .. "d ago"
+end
+
+function A:SyncStatus()
+    local snapshot, key, age = self:MarketSnapshot()
+    if not key then return "Auction Sync is waiting for a supported market." end
+    if not snapshot then
+        if age and age < 0 then return "Auction Sync has a future timestamp. Check the system clock." end
+        if age then return ("Auction Sync · %s · %s, expired. Use /reload after sync."):format(key, ageText(age)) end
+        return ("Auction Sync · No snapshot loaded for %s."):format(key)
+    end
+    local count = snapshot.count and (" · %s items"):format(BreakUpLargeNumbers(snapshot.count)) or ""
+    return ("Auction Sync · %s%s · %s. Use /reload to load updates."):format(key, count, ageText(age))
 end
 
 function A:TooltipLine(tooltip, data, header)
@@ -536,11 +727,17 @@ function A:TooltipLine(tooltip, data, header)
     local id = self:LinkKey(link) or (readable(itemID) and tostring(itemID))
     if not id then return end
     itemID = tonumber(id:match("^%d+"))
-    local price, day = self:PriceOf(id)
+    local snapshot = self:MarketSnapshot()
+    local price, day, priceSnapshot = priceOf(self, id, snapshot)
     local vendor = itemID and select(11, C_Item.GetItemInfo(link or itemID))
     local hasVendor = readable(vendor) and type(vendor) == "number" and vendor > 0
-    local rate = salesEstimate(self, itemID, price)
-    if not (hasVendor or price or rate) then return end
+    local rate, row, estimate, pace = salesEstimate(self, itemID, price, snapshot)
+    local history = row or marketRow(snapshot, itemID)
+    local last = history and history[7]
+    local showLast = last and last > 0 and last <= snapshot.time and (history[2] <= 0 or snapshot.time - last >= 3600)
+    local baseline = history and history[6]
+    local hasAverage = baseline and (baseline >= 0 or baseline == -2)
+    if not (hasVendor or price or rate or showLast or hasAverage) then return end
     header()
 
     local count = (hasVendor or price) and carriedCount(id)
@@ -548,12 +745,38 @@ function A:TooltipLine(tooltip, data, header)
     if hasVendor then addValue(tooltip, "Vendor", vendor, count, shift) end
     if price then
         local ago = self:Today() - day
-        local label = ago <= 0 and "Auction" or ("Auction (%dd ago)"):format(ago)
+        local label = priceSnapshot and "Auction (snapshot)" or ago <= 0 and "Auction" or ("Auction (%dd ago)"):format(ago)
         addValue(tooltip, label, price, count, shift)
     end
     if rate then
         local label = id:find(":", 1, true) and "Est. AH sales (all variants)" or "Est. AH sales"
+        if row and not estimate then
+            label = id:find(":", 1, true) and "Est. AH sales (24h, all variants)" or "Est. AH sales (24h)"
+        end
         tooltip:AddDoubleLine(label, rate, 0.75, 0.75, 0.75, 1, 1, 1)
+    end
+    if estimate and estimate.elapsed then
+        local sample = pairVolume(estimate) .. " · " .. ageText(GetServerTime() - estimate.time)
+        tooltip:AddDoubleLine("Last scan pair", sample, 0.75, 0.75, 0.75, 1, 1, 1)
+    end
+    if row and estimate then
+        tooltip:AddDoubleLine("Market estimate (24h)", BreakUpLargeNumbers(row[2]), 0.75, 0.75, 0.75, 1, 1, 1)
+    elseif row and row[4] > 0 then
+        local turnover = math.floor(row[2] * 100 / row[4] + 0.5)
+        local text = turnover == 0 and row[2] > 0 and "<1%" or ("~%s%%"):format(BreakUpLargeNumbers(turnover))
+        tooltip:AddDoubleLine("Stock turnover", text .. (pace and " · " .. pace or ""), 0.75, 0.75, 0.75, 1, 1, 1)
+    end
+    if showLast then
+        tooltip:AddDoubleLine("Last estimated sale", ageText(GetServerTime() - last), 0.75, 0.75, 0.75, 1, 1, 1)
+    end
+    if hasAverage then
+        local average = baseline == -2 and "<1/day" or ("~%s/day"):format(BreakUpLargeNumbers(baseline))
+        tooltip:AddDoubleLine("Recent sales average", average, 0.75, 0.75, 0.75, 1, 1, 1)
+    end
+    if priceSnapshot or row or showLast or hasAverage then
+        local age = ageText(GetServerTime() - snapshot.time)
+        if row and row[5] < 24 then age = ("%d/24h observed · %s"):format(row[5], age) end
+        tooltip:AddDoubleLine("auctionhouse.tk.gg", age, 0.55, 0.55, 0.55, 0.8, 0.8, 0.8)
     end
 end
 
@@ -577,6 +800,7 @@ function A:HookTooltips()
     events:RegisterEvent("PLAYER_ENTERING_WORLD")
     events:RegisterEvent("MODIFIER_STATE_CHANGED")
     events:SetScript("OnEvent", function(_, event, key)
+        if event == "PLAYER_ENTERING_WORLD" then self:SelectMarket() end
         if event ~= "MODIFIER_STATE_CHANGED" then
             bagCounts = nil
         elseif key ~= "LSHIFT" and key ~= "RSHIFT" then

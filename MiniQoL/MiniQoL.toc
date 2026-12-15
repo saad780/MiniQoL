@@ -124,6 +124,7 @@ Explorer\LevelingPage.lua
 Vendor\LibAHTab\LibStub.lua
 Vendor\LibAHTab\LibAHTab.lua
 Auctions\Market.lua
+Auctions\MarketSnapshot.lua
 Auctions\Data.lua
 Auctions\Widgets.lua
 Auctions\Search.lua

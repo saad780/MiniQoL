@@ -3,6 +3,7 @@ local Display = { buttons = setmetatable({}, { __mode = "k" }), arrows = setmeta
 	shades = setmetatable({}, { __mode = "k" }), coins = setmetatable({}, { __mode = "k" }),
 	layers = setmetatable({}, { __mode = "k" }), hooks = {} }
 ns.Display = Display
+local visible = setmetatable({}, { __mode = "k" })
 local MEDIA = "Interface\\AddOns\\Gearwise\\Media\\"
 local labels = { str = "Strength", agi = "Agility", sta = "Stamina", int = "Intellect", spi = "Spirit",
 	ap = "Attack power", rap = "Ranged AP", feralAP = "Feral AP", sp = "Spell power", heal = "Healing",
@@ -127,9 +128,18 @@ function Display:Track(button, kind)
 		if ok and bag ~= nil then self.buttons[button] = "bag" end
 	end
 	if not previous and self.buttons[button] then
-		button:HookScript("OnShow", function() self:Schedule() end)
-		button:HookScript("OnHide", function() self:Arrow(button); self:Shade(button); self:Coin(button) end)
+		if button:IsVisible() then visible[button] = self.buttons[button] end
+		button:HookScript("OnShow", function()
+			visible[button] = self.buttons[button]
+			self:Schedule()
+		end)
+		button:HookScript("OnHide", function()
+			visible[button] = nil
+			self:Arrow(button); self:Shade(button); self:Coin(button)
+		end)
 		self:Schedule()
+	elseif previous and button:IsVisible() then
+		visible[button] = self.buttons[button]
 	end
 end
 
@@ -248,9 +258,8 @@ function Display:Arrow(button, result)
 	arrow:Show()
 end
 
--- The reward and bag frames the game names. Discover runs twice a second for
--- as long as you are logged in, so the names are spelled out once here rather
--- than built again on every pass.
+-- Reuse names during discovery, including the occasional fallback pass
+-- for third-party bag frames created without firing a Blizzard hook.
 local QUEST_BUTTONS, CONTAINER_FRAMES = {}, {}
 for i = 1, 20 do
 	for _, prefix in ipairs({ "QuestInfoRewardsFrameQuestInfoItem", "MapQuestInfoRewardsFrameQuestInfoItem",
@@ -309,17 +318,19 @@ function Display:Discover()
 	end
 end
 
-function Display:Update()
+function Display:Update(knownOnly)
 	if not ns.profile then return end
-	self:Discover()
+	if not knownOnly then self:Discover() end
 	local choices = {}
-	for button, kind in pairs(self.buttons) do
-		self:Coin(button)
+	for button, kind in pairs(visible) do
 		if not button:IsVisible() then
+			visible[button] = nil
+			self:Coin(button)
 			self:Arrow(button)
 			self:Shade(button)
 		else
-			local ok, link = pcall(self.Link, self, button, kind)
+			if kind == "quest" then self:Coin(button) end
+			local ok, link, count = pcall(self.Link, self, button, kind)
 			local result = ok and link and ns.Compare:Get(link) or nil
 			self:Arrow(button, ((kind == "bag" and ns.db.bags) or (kind == "quest" and ns.db.quests)) and result or nil)
 			self:Shade(button, result)
@@ -330,10 +341,9 @@ function Display:Update()
 				if not group then group = {}; choices[parent] = group end
 				local getInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 				local info = ok and link and getInfo and { getInfo(link) } or {}
-				local _, count = self:QuestReward(button)
 				if not ns.Number(info[11]) then group.pending = true
 				else
-					local value = info[11] * count
+					local value = info[11] * (count or 1)
 					local index = button:GetID()
 					if value > 0 and (not group.value or value > group.value or (value == group.value and index < group.index)) then
 						group.best, group.value, group.index = button, value, index
@@ -375,14 +385,14 @@ function Display:InstallHooks()
 	end
 	for _, method in ipairs({ "QuestInfo_ShowRewards", "QuestInfo_Display", "QuestFrameItems_Update", "QuestLog_Update",
 		"ContainerFrame_Update", "ContainerFrame_GenerateFrame", "ToggleAllBags", "OpenAllBags" }) do
-		Hook(_G, method, function() self:Discover(); self:Schedule() end)
+		Hook(_G, method, function() self:Schedule() end)
 	end
 	for _, name in ipairs({ "QuestInfoRewardsFrame", "MapQuestInfoRewardsFrame", "QuestFrameRewardPanel", "QuestFrameDetailPanel" }) do
 		local root = _G[name]
 		local key = tostring(root) .. ":GearwiseOnShow"
 		if root and root.HookScript and not self.hooks[key] then
 			self.hooks[key] = true
-			root:HookScript("OnShow", function() self:Discover(); self:Schedule() end)
+			root:HookScript("OnShow", function() self:Schedule() end)
 		end
 	end
 	-- Bagnon's classes can be installed after its shared BagBrother addon.
@@ -416,5 +426,15 @@ function Display:Init()
 	end
 	self:InstallHooks()
 	self:Discover()
-	C_Timer.NewTicker(0.5, function() self:Update() end)
+	local ticks = 0
+	C_Timer.NewTicker(0.5, function()
+		if self.pending then return end
+		ticks = ticks + 1
+		if ticks == 4 then
+			ticks = 0
+			self:Update()
+		elseif next(visible) then
+			self:Update(true)
+		end
+	end)
 end
