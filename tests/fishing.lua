@@ -897,8 +897,7 @@ equal(CVARS.Sound_MasterVolume, "0.3", "with the volume")
 assert(not F:SoundBoosted(), "leaving nothing for the next login to undo")
 
 print("-- the skill breakdown --")
--- The window asks for the breakdown every second, for its timers. Worn gear
--- and buffs are read when they change, not on every asking.
+-- The window asks for the breakdown every second and reuses recent reads.
 local GEAR_READS, BUFF_READS, POLE_BONUS = 0, 0, 20
 local AURAS = { { auraInstanceID = 1, name = "Well Fed", expirationTime = NOW + 600 } }
 function GetProfessions() return nil, nil, nil, 9 end
@@ -911,17 +910,36 @@ C_TooltipInfo.GetUnitBuffByAuraInstanceID = function()
     BUFF_READS = BUFF_READS + 1
     return { lines = { { leftText = "Fishing skill increased by 10." } } }
 end
-C_UnitAuras = { GetBuffDataByIndex = function(_, index) return AURAS[index] end }
+local aurasSecret, auraScans = false, 0
+C_Secrets = { ShouldAurasBeSecret = function() return aurasSecret end }
+C_UnitAuras = { GetBuffDataByIndex = function(_, index)
+    if index == 1 then auraScans = auraScans + 1 end
+    return AURAS[index]
+end }
 F:SetupCharacter()
-local auraEvents = scripts[#scripts]
+local characterEvents = scripts[#scripts]
+assert(characterEvents.events.PLAYER_ENTERING_WORLD and not characterEvents.events.UNIT_AURA,
+    "fishing stays off the aura event path")
 F:Fire("GEAR_CHANGED")
-auraEvents:Fire("UNIT_AURA", "player")
 local skill = F:Skill()
 equal(skill.total, 120 + 25 + 20 + 10, "trained, lure, gear and food add up")
 local gearReads, buffReads = GEAR_READS, BUFF_READS
 for _ = 1, 5 do F:Skill() end
 equal(GEAR_READS, gearReads, "worn gear is not read again while it is the same gear")
 equal(BUFF_READS, buffReads, "nor the buffs")
+AURAS = {}
+NOW = NOW + 2
+equal(F:Skill().buffs, 10, "a recent skill read uses cached buffs")
+NOW = NOW + 1
+aurasSecret = true
+equal(F:Skill().buffs, 10, "secret auras keep the last readable result outside combat")
+equal(auraScans, 1, "no aura API calls while the client marks auras secret")
+aurasSecret = false
+equal(F:Skill().buffs, 0, "a removed buff is picked up as soon as reads resume")
+AURAS = { { auraInstanceID = 2, name = "Well Fed", expirationTime = NOW + 600 } }
+characterEvents:Fire("PLAYER_ENTERING_WORLD")
+equal(F:Skill().buffs, 10, "entering the world invalidates the cache for the next read")
+C_Secrets = nil
 POLE_BONUS = 5
 equal(F:Skill().gear, 20, "a change nobody announced is not seen")
 F:Fire("GEAR_CHANGED")
@@ -930,8 +948,8 @@ POLE_BONUS = 7
 NOW = NOW + 11
 equal(F:Skill().gear, 7, "and it is looked at again every so often regardless")
 AURAS = {}
-auraEvents:Fire("UNIT_AURA", "player")
-equal(F:Skill().buffs, 0, "and so is a buff ending")
+NOW = NOW + 3
+equal(F:Skill().buffs, 0, "the polling refresh also works on clients without a secrecy predicate")
 
 print("-- lifetime catch percentages --")
 F:ResetAll()

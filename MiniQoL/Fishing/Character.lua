@@ -97,24 +97,29 @@ local function ScanBuffs()
     return total, expires, others
 end
 
--- Buffs cannot be read in combat, so the last good reading is kept. It is
--- kept between changes too: every reading is a tooltip per buff you have.
+-- Refresh only when the fishing bar needs the skill breakdown. Each scan
+-- reads a tooltip per buff, so reuse the result for a few seconds.
+local BUFF_REFRESH_SECONDS = 3
 local lastBonus, lastExpires, lastOthers = 0, nil, {}
-local buffsRead = false
+local nextBuffRead = 0
 
 local function BuffBonus()
-    if buffsRead or not (C_UnitAuras and C_TooltipInfo) or InCombatLockdown() then return lastBonus end
+    local now = GetTime()
+    if now < nextBuffRead or not (C_UnitAuras and C_TooltipInfo) or InCombatLockdown()
+        or (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()) then
+        return lastBonus
+    end
+    nextBuffRead = now + BUFF_REFRESH_SECONDS
     local ok, bonus, expires, others = pcall(ScanBuffs)
-    if ok then lastBonus, lastExpires, lastOthers, buffsRead = bonus, expires, others, true end
+    if ok then lastBonus, lastExpires, lastOthers = bonus, expires, others end
     return lastBonus
 end
 
--- Your buffs changing is what makes the next reading a fresh one.
+-- Invalidate on world entry without subscribing to the player's aura updates.
 function Fishing:SetupCharacter()
     local events = CreateFrame("Frame")
-    events:RegisterUnitEvent("UNIT_AURA", "player")
     events:RegisterEvent("PLAYER_ENTERING_WORLD")
-    events:SetScript("OnEvent", function() buffsRead = false end)
+    events:SetScript("OnEvent", function() nextBuffRead = 0 end)
 end
 
 -- { rank, lure, gear, buffs, total }, or nil when Fishing is not trained.
