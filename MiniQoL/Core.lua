@@ -46,6 +46,11 @@ ns.modules = {
           { id = "prep", label = "Zone planner", render = function(y) return ns.Explorer.Prep:Render(y) end },
           { id = "leveling", label = "Next Up", render = function(y) return ns.Explorer.Leveling:Render(y) end },
       } },
+    { id = "worldcodex", label = "World Codex", group = "World", key = "WorldCodex",
+      icon = "Interface\\Icons\\INV_Misc_Book_09",
+      summary = "Search quests, items, NPCs and places with the backtick key",
+      description = "Press ` or type /mqol codex to open the Codex. Quest details use your quest log and QuestieDB. Item, NPC and place results use Explore's World Search.",
+      start = function() if ns.WorldCodex then ns.WorldCodex:Start() end end },
     { id = "dialogue", label = "Dialogue", group = "World", switch = "dialogue.enabled",
       icon = "Interface\\Icons\\INV_Scroll_03",
       summary = "A new NPC chat and quest window, with number keys",
@@ -465,6 +470,12 @@ SlashCmdList.MINIQOL = function(input)
         -- Which addon the game blamed for "Interface action failed", and the
         -- errors counted rather than repeated (Diagnostics.lua).
         if ns.Diagnostics then ns.Diagnostics.Print() end
+    elseif command == "codex" then
+        if ns.WorldCodex and ns.WorldCodex.running and ns:ModuleOn("WorldCodex") then
+            if rest == "" then ns.WorldCodex:Toggle() else ns.WorldCodex:Open(rest) end
+        else
+            ns:ShowPage("worldcodex")
+        end
     elseif command == "track" then
         if Wayfinder and Wayfinder.TargetFinder and Wayfinder.db then
             Wayfinder.TargetFinder:Open(rest)

@@ -7,6 +7,7 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | --- | --- | --- |
 | World | **Maps** | World map that zooms into minimap detail, service icons, waypoints, walking and zone quest routes |
 | World | **Explore** | Nearby gear upgrades, world search, the Zone planner and Next Up leveling advice |
+| World | **World Codex** | Backtick search with quest details, mapped objectives and rewards |
 | World | **Dialogue** | A parchment NPC chat and quest window in place of the game's, with number keys for options and rewards and Space to accept or complete |
 | World | **Experience** | XP and reputation gains in chat, kills and time to level, floating text |
 | World | **Fishing** | Louder splash, one-key casting, lures, an outfit swap and a catch log |
@@ -53,6 +54,15 @@ Hover a quest item in your bags or bank for **Quest item advice**. Mini QoL show
 which quest uses it, when to carry it, and when your character bank can hold it
 for later. It suggests discarding dedicated quest items only after verified
 turn-ins. Toggle it under **Settings → Item tooltips**.
+
+Press backtick or type `/mqol codex` to open **World Codex**. Search by quest
+name, quest ID, or link. A quest result shows starters, turn-ins, objectives,
+item sources, requirements, follow-up quests, and rewards. Choose **Map** next
+to a location to set a waypoint. QuestieDB supplies the world quest catalog.
+WoW supplies progress and exact rewards when available, and the Codex labels
+recorded or estimated rewards from QuestieDB. The Items, NPCs and Places tabs
+reuse Explore’s World Search. Switch **World Codex** off in the Mini QoL
+overview and reload to restore your regular backtick action.
 
 Open **Explore → World search** or type `/mqol find arrows`. Search by item
 name, link, ID, category, equipment slot, required level, quality, source or

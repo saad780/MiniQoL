@@ -627,7 +627,8 @@ function E:Search(text, kind, limit)
         add("npc:" .. row[1] .. ":" .. mapID, row[5], NpcDetail(row), mapID, row[3], row[4], rank, row[1], row[11] == true)
     end)
     visit("quest", function(row, mapID, giver)
-        add("quest:" .. row[1], row[2], QuestDetail(row, giver), mapID, giver[3], giver[4], NameRank(row[2], query))
+        local rank = tonumber(query) == row[1] and 0 or NameRank(row[2], query)
+        add("quest:" .. row[1], row[2], QuestDetail(row, giver), mapID, giver[3], giver[4], rank)
     end)
 
     if wants("npc") or wants("place") then

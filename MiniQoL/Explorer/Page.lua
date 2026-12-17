@@ -71,15 +71,22 @@ local function ResultRow(key, y, result)
     end
     row.result = result
     local multi = (result.sourceCount or 0) > 1
-    local browse = result.stock or multi or result.relatedID ~= nil
+    local codex = ns.WorldCodex
+    local questID = codex and codex.running and ns:ModuleOn("WorldCodex") and result.key and result.key:match("^quest:(%d+)$")
+    row.codexQuest = questID
+    local browse = questID or result.stock or multi or result.relatedID ~= nil
     if browse and not row.browse then
-        row.browse = T:Button(row, "", 105, 24, function() Browse(row.result) end)
+        row.browse = T:Button(row, "", 105, 24, function()
+            if row.codexQuest then ns.WorldCodex:Open("quest:" .. row.codexQuest)
+            else Browse(row.result) end
+        end)
         row.browse:SetPoint("RIGHT", row.waypoint, "LEFT", -6, 0)
     end
     if row.browse then
-        row.browse:SetShown(browse)
+        row.browse:SetShown(browse and true or false)
         if browse then
-            row.browse:SetText(result.stock and "Stock" or multi and ("Sources (%d)"):format(result.sourceCount) or "Find item")
+            row.browse:SetText(questID and "Quest details" or result.stock and "Stock"
+                or multi and ("Sources (%d)"):format(result.sourceCount) or "Find item")
         end
     end
     row.detail:SetWidth(browse and 362 or 452)

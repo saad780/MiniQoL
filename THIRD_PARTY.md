@@ -30,6 +30,12 @@ adaptations. Generated Lua adapters are marked in their headers.
 - The optional Working Overtime estimate follows SkillUp Forever 1.21.1's
   measured rank-five multiplier and extrapolation for the lower ranks.
 
+## Terminal
+
+World Codex adapts the fuzzy scorer from Terminal 1.13.0 by pjeli. The MIT
+license and copyright notice are in `WorldCodex/LICENSE-Terminal.txt` in the
+source and packaged addon.
+
 ## Peddler
 
 - Original author: Cartas @ Bloodfang-Classic, with upstream contributors.

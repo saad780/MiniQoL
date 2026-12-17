@@ -31,6 +31,8 @@ LuaRuntime(unpack_returned_tuples=True).execute(
     (root / "tests/nearby_catalog.lua").read_text(encoding="utf-8"), package.resolve().as_posix())
 LuaRuntime(unpack_returned_tuples=True).execute(
     (root / "tests/world_search.lua").read_text(encoding="utf-8"), package.resolve().as_posix())
+LuaRuntime(unpack_returned_tuples=True).execute(
+    (root / "tests/world_codex.lua").read_text(encoding="utf-8"), package.resolve().as_posix())
 mixins.execute((root / "tests/native_mixins.lua").read_text(), str(package).replace("\\", "/"))
 
 memory = LuaRuntime(unpack_returned_tuples=True)

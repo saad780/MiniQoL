@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Mini QoL
 ## Author: saad780 and credited module authors
-## Version: 1.5.0
+## Version: 1.6.0
 ## X-License: GPL-3.0-only
 ## Notes: Standalone consolidation for WoW Forever.
 ## LoadSavedVariablesFirst: 1
@@ -121,6 +121,10 @@ Explorer\Leveling.lua
 Explorer\LevelingDungeons.lua
 Explorer\LevelingData.lua
 Explorer\LevelingPage.lua
+WorldCodex\Search.lua
+WorldCodex\Fuzzy.lua
+WorldCodex\Quests.lua
+WorldCodex\Window.lua
 Vendor\LibAHTab\LibStub.lua
 Vendor\LibAHTab\LibAHTab.lua
 Auctions\Market.lua
