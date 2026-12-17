@@ -368,33 +368,74 @@ window* off to keep the game's own windows, with the same keys on top of them.
 
 ## AI Chat on Windows
 
-Start the companion from the source checkout with Python 3.10 or later. For an
-OpenAI API key, run the command below and enter the key at the private prompt.
-Replace `gpt-6.1-terra` with another [Chat Completions model](https://developers.openai.com/api/docs/models) if needed.
+Start the companion from the source checkout with Python 3.10 or later. Use a
+model ID available from your provider. `--ask-key` prompts for the key privately.
 
 ```powershell
 python tools\AIChat.py --model gpt-6.1-terra --ask-key
+python tools\AIChat.py --mode responses --model gpt-6.1-terra --ask-key
+python tools\AIChat.py --mode messages --model claude-sonnet-4-6 --ask-key
 ```
 
-For an OpenAI-compatible server such as Ollama, pass its full Chat Completions
-URL and a model installed on that server. Add `--ask-key` if the server needs
-authentication.
+For a custom endpoint, use `--base-url` with your provider's API path, including
+`/v1` where required. `chat` is the default mode and appends `/chat/completions`.
+`responses` appends `/responses`, and `messages` appends `/messages`. Use
+`--endpoint` when the provider gives you the full POST URL, such as an Azure
+deployment URL with an `api-version` query parameter.
 
 ```powershell
-python tools\AIChat.py --endpoint http://localhost:11434/v1/chat/completions --model llama3.2
+python tools\AIChat.py --base-url http://localhost:11434/v1 --model llama3.2
+python tools\AIChat.py --base-url https://agent.example.com/v1 --model hermes-agent --ask-key
 ```
 
-For a custom agent with its own web search or knowledge base, use agent mode.
-The companion sends `POST` JSON containing `request_id` and `messages`, an
-array of objects with `role` and `content` fields. Return a JSON object such
-as `{"reply":"The answer, with source URLs when available."}`.
+The Hermes example uses its OpenAI-compatible API and the model ID advertised
+by that Hermes server. For a custom JSON endpoint that returns `{"reply":"..."}`,
+use `--mode agent --endpoint <full URL>`. The companion sends `request_id` and
+`messages`, an array of objects with `role` and `content` fields.
+
+### Provider settings file
+
+Save a JSON file for each provider you use. This example configures an
+OpenAI-compatible gateway with extra headers and model-specific parameters.
+
+```json
+{
+  "mode": "chat",
+  "baseURL": "https://gateway.example.com/v1",
+  "model": "organization/model-id",
+  "apiKeyEnv": "MY_MODEL_API_KEY",
+  "timeout": 180,
+  "headers": { "X-Project": "miniqol" },
+  "headerEnv": { "X-Gateway-Key": "MY_GATEWAY_KEY" },
+  "requestOptions": {
+    "temperature": 0.3,
+    "max_tokens": 1024,
+    "chat_template_kwargs": { "enable_thinking": false }
+  }
+}
+```
 
 ```powershell
-python tools\AIChat.py --mode agent --endpoint http://localhost:8080/ask
+python tools\AIChat.py --config .\my-provider.json
 ```
 
-The companion also accepts `MINIQOL_AI_API_KEY` or, for `api.openai.com`,
-`OPENAI_API_KEY` from its environment. Enter credentials in the companion.
+Keep the settings your provider needs. `apiKeyEnv` and `--api-key-env` name the
+environment variable containing the main key. `headerEnv` maps additional HTTP
+header names to environment variable names. For an Azure-style `api-key`
+header, use `"headerEnv": { "api-key": "AZURE_OPENAI_API_KEY" }`. The companion
+also accepts `MINIQOL_AI_API_KEY` for the selected endpoint, `OPENAI_API_KEY`
+for OpenAI's API, and `ANTHROPIC_API_KEY` for Claude's API. Use HTTPS for
+credentials and custom headers sent to a remote host.
+
+`requestOptions` takes the exact JSON field names supported by your endpoint.
+For example, a Responses endpoint may use `max_output_tokens` and
+`"reasoning": { "effort": "low" }`, while a Chat Completions endpoint may use
+`max_completion_tokens` or `max_tokens`. The companion supplies the model,
+conversation, and synchronous response settings. It displays the text result,
+and any agent tools run on the provider's side. Use `python tools\AIChat.py --help`
+to see command-line options.
+
+### In game
 
 1. In WoW, type `/mqol ask`, or open **AI Chat** in Mini QoL. You can bind
    **Toggle Mini QoL AI Chat** in the game's **Keybindings** menu.

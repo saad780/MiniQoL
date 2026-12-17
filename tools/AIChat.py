@@ -9,14 +9,28 @@ from getpass import getpass
 from http.client import HTTPException
 import json
 import os
+from pathlib import Path
 import re
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote_to_bytes, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
-OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_BASE = "https://api.openai.com/v1"
+ANTHROPIC_BASE = "https://api.anthropic.com/v1"
+ROUTES = {"chat": "chat/completions", "responses": "responses", "messages": "messages"}
+MODES = (*ROUTES, "agent")
+CONFIG_FIELDS = {"mode", "baseURL", "endpoint", "model", "timeout", "apiKeyEnv",
+                 "headers", "headerEnv", "requestOptions"}
+RESERVED_OPTIONS = {"model", "messages", "input", "instructions", "system", "request_id",
+                    "stream", "background"}
+RESERVED_HEADERS = {"accept", "connection", "content-encoding", "content-length", "content-type",
+                    "expect", "host", "proxy-authorization", "transfer-encoding", "upgrade"}
+HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", re.ASCII)
+HEADER_VALUE = re.compile(r"[\t\x20-\x7e\xa0-\xff]*")
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 SYSTEM = ("You are a helpful World of Warcraft: Forever reference assistant. "
           "Distinguish Forever from Retail and Classic. Keep answers concise and use plain text. "
           "When you look something up, include the source URLs. Say when you are unsure.")
@@ -67,33 +81,97 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def parse_url(value):
+    message = "use a full HTTP(S) URL without embedded credentials or fragments"
+    if not isinstance(value, str) or re.search(r"[\x00-\x20\x7f\\#]", value):
+        raise ValueError(message)
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        raise ValueError(message) from None
+    if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or port == 0:
+        raise ValueError(message)
+    return url
+
+
+def text_parts(parts, fields):
+    if isinstance(parts, str):
+        return parts
+    if not isinstance(parts, list):
+        return ""
+    text = []
+    for part in parts:
+        if isinstance(part, dict):
+            value = part.get(fields.get(part.get("type")))
+            if isinstance(value, str):
+                text.append(value)
+    return "".join(text)
+
+
 class Provider:
-    def __init__(self, endpoint, mode, model, key, timeout):
+    def __init__(self, endpoint, mode, model, key, timeout, *, headers=None, options=None):
+        url = parse_url(endpoint)
         self.endpoint, self.mode, self.model = endpoint, mode, model
-        self.headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        self.hostname = url.hostname
+        self.headers = {"content-type": "application/json", "accept": "application/json"}
+        if mode == "messages":
+            self.headers["anthropic-version"] = "2023-06-01"
+        local = self.hostname in LOOPBACK
+        if (key or headers) and url.scheme != "https" and not local:
+            raise ValueError("use HTTPS when sending a key or custom headers to a remote endpoint")
+        self.headers.update(headers or {})
         if key:
-            self.headers["Authorization"] = f"Bearer {key}"
+            name, value = ("x-api-key", key) if mode == "messages" else ("authorization", f"Bearer {key}")
+            if name in self.headers:
+                raise ValueError("configure the provider key or its authentication header once")
+            if not HEADER_VALUE.fullmatch(value):
+                raise ValueError("the API key contains invalid header characters")
+            self.headers[name] = value
+        self.options = options or {}
         self.timeout = timeout
-        self.opener = build_opener(NoRedirect())
+        self.opener = build_opener(NoRedirect(), ProxyHandler({})) if local else build_opener(NoRedirect())
+
+    def payload(self, turn, messages):
+        if self.mode == "agent":
+            return {**self.options, "request_id": turn, "messages": messages}
+        payload = {**self.options, "model": self.model, "stream": False}
+        if self.mode == "responses":
+            payload.setdefault("store", False)
+            payload.update(instructions=messages[0]["content"], input=messages[1:])
+        elif self.mode == "messages":
+            payload.setdefault("max_tokens", 2048)
+            payload.update(system=messages[0]["content"], messages=messages[1:])
+        else:
+            payload["messages"] = messages
+        return payload
+
+    def answer(self, result):
+        if self.mode == "agent":
+            return result["reply"]
+        if self.mode == "responses":
+            if result.get("status") in ("cancelled", "failed", "in_progress", "queued"):
+                return None
+            fields = {"output_text": "text", "refusal": "refusal"}
+            return "\n".join(filter(None, (
+                text_parts(item.get("content"), fields)
+                for item in result["output"] if item.get("type") == "message"
+            )))
+        if self.mode == "messages":
+            return text_parts(result["content"], {"text": "text"})
+        message = result["choices"][0]["message"]
+        return text_parts(message.get("content"), {"text": "text"}) or message.get("refusal")
 
     def ask(self, turn, messages):
-        payload = {"messages": messages}
-        if self.mode == "agent":
-            payload["request_id"] = turn
-        else:
-            payload.update(model=self.model, stream=False)
-        request = Request(self.endpoint, json.dumps(payload).encode("utf-8"), self.headers, method="POST")
         try:
+            payload = self.payload(turn, messages)
+            request = Request(self.endpoint, json.dumps(payload, allow_nan=False).encode("utf-8"),
+                              self.headers, method="POST")
             with self.opener.open(request, timeout=self.timeout) as response:
                 body = response.read(MAX_HTTP_BODY + 1)
             if len(body) > MAX_HTTP_BODY:
                 return "ERROR", "The provider response was too large. Ask for a shorter answer."
-            result = json.loads(body)
-            if self.mode == "agent":
-                answer = result["reply"]
-            else:
-                message = result["choices"][0]["message"]
-                answer = message["content"] or message.get("refusal")
+            answer = self.answer(json.loads(body))
             if not isinstance(answer, str):
                 return "ERROR", "The provider returned no text. Check the companion's mode and model."
             answer = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", answer.replace("\r\n", "\n").replace("\r", "\n").expandtabs(4)).strip()
@@ -105,7 +183,7 @@ class Provider:
             return "ERROR", f"Provider HTTP {error.code}. Check the companion's endpoint, key, model or quota."
         except (TimeoutError, URLError, OSError, HTTPException):
             return "ERROR", "Could not reach the provider or it timed out. Check the endpoint and try again."
-        except (TypeError, KeyError, IndexError, ValueError):
+        except (TypeError, KeyError, IndexError, ValueError, AttributeError):
             return "ERROR", "The provider response could not be read. Check the companion's endpoint and mode."
 
 
@@ -214,43 +292,143 @@ class Bridge:
         return delivered
 
 
-def main():
+def config_object(value, name):
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a JSON object")
+    return value
+
+
+def env_value(name, environment):
+    if not isinstance(name, str) or not ENV_NAME.fullmatch(name):
+        raise ValueError("use an environment variable name for apiKeyEnv and headerEnv values")
+    value = environment.get(name, "").strip()
+    if not value:
+        raise ValueError(f"set the {name} environment variable")
+    return value
+
+
+def provider_url(mode, *, endpoint=None, baseURL=None):
+    if mode not in MODES:
+        raise ValueError("mode must be chat, responses, messages or agent")
+    if endpoint is not None:
+        return parse_url(endpoint)
+    if mode == "agent":
+        raise ValueError("agent mode requires a full endpoint URL")
+    default = ANTHROPIC_BASE if mode == "messages" else OPENAI_BASE
+    base = parse_url(default if baseURL is None else baseURL)
+    return base._replace(path=f"{base.path.rstrip('/')}/{ROUTES[mode]}")
+
+
+def origin(url):
+    return url.scheme, url.hostname, url.port or (443 if url.scheme == "https" else 80)
+
+
+def provider_from_args(args, environment, prompt_key=getpass):
+    settings = {}
+    if args.config:
+        try:
+            settings = config_object(json.loads(args.config.read_text(encoding="utf-8-sig")), "config")
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            raise ValueError("could not read the provider config as a UTF-8 JSON file") from None
+    if not settings.keys() <= CONFIG_FIELDS:
+        raise ValueError("unknown config field; see the AI Chat settings in README.md")
+    if "baseURL" in settings and "endpoint" in settings:
+        raise ValueError("set either baseURL or endpoint in the provider config")
+
+    configured_mode = settings.get("mode", "chat")
+    mode = args.mode or configured_mode
+    address = {name: settings[name] for name in ("baseURL", "endpoint") if name in settings}
+    if args.endpoint is not None or args.baseURL is not None:
+        url = provider_url(mode, endpoint=args.endpoint, baseURL=args.baseURL)
+    else:
+        url = provider_url(mode, **address)
+    if {"apiKeyEnv", "headers", "headerEnv"} & settings.keys():
+        if origin(url) != origin(provider_url(configured_mode, **address)):
+            raise ValueError("use a separate config to send different credentials or headers to another origin")
+
+    model = args.model if args.model is not None else settings.get("model")
+    if mode != "agent" and (not isinstance(model, str) or not model.strip()):
+        raise ValueError(f"{mode} mode requires a model name")
+    timeout = args.timeout if args.timeout is not None else settings.get("timeout", 90)
+    if type(timeout) is not int or timeout < 1:
+        raise ValueError("timeout must be a positive number of seconds")
+
+    options = config_object(settings.get("requestOptions", {}), "requestOptions")
+    if args.request_options is not None:
+        try:
+            options = options | config_object(json.loads(args.request_options), "--request-options")
+        except json.JSONDecodeError:
+            raise ValueError("--request-options must contain a JSON object") from None
+    reserved = options.keys() & RESERVED_OPTIONS
+    if reserved:
+        raise ValueError(f"the companion sets these request fields: {', '.join(sorted(reserved))}")
+    try:
+        json.dumps(options, allow_nan=False)
+    except ValueError:
+        raise ValueError("requestOptions must contain finite JSON values") from None
+
+    headers = {}
+    for field in ("headers", "headerEnv"):
+        for name, value in config_object(settings.get(field, {}), field).items():
+            name = name.lower()
+            if not HEADER_NAME.fullmatch(name) or name in RESERVED_HEADERS or name in headers:
+                raise ValueError("custom header names must be valid, distinct and outside the HTTP transport headers")
+            if field == "headerEnv":
+                value = env_value(value, environment)
+            if not isinstance(value, str) or not HEADER_VALUE.fullmatch(value):
+                raise ValueError("custom headers must contain valid HTTP header text")
+            headers[name] = value
+
+    official_env = None
+    if origin(url) == ("https", "api.openai.com", 443) and mode != "messages":
+        official_env = "OPENAI_API_KEY"
+    elif origin(url) == ("https", "api.anthropic.com", 443) and mode == "messages":
+        official_env = "ANTHROPIC_API_KEY"
+    key_env = args.apiKeyEnv if args.apiKeyEnv is not None else settings.get("apiKeyEnv")
+    custom_auth = headers.keys() & {"authorization", "api-key", "x-api-key"}
+    key = None
+    if not args.ask_key:
+        if key_env is not None:
+            key = env_value(key_env, environment)
+        elif not custom_auth:
+            key = environment.get("MINIQOL_AI_API_KEY") or (environment.get(official_env) if official_env else None)
+    if args.ask_key or (official_env and not (key or custom_auth)):
+        key = prompt_key("API key: ").strip()
+        if not key:
+            raise ValueError("enter a key or set the API key environment variable")
+    return Provider(url.geturl(), mode, model, key, timeout, headers=headers, options=options)
+
+
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("chat", "agent"), default="chat",
-                        help="OpenAI-compatible Chat Completions or a custom JSON agent")
-    parser.add_argument("--endpoint", help="full POST URL (defaults to OpenAI in chat mode)")
-    parser.add_argument("--model", help="provider model name for chat mode")
+    parser.add_argument("--config", type=Path, help="JSON provider settings file")
+    parser.add_argument("--mode", choices=MODES,
+                        help="API protocol: Chat Completions (default), Responses, Claude Messages, or a JSON agent")
+    urls = parser.add_mutually_exclusive_group()
+    urls.add_argument("--base-url", dest="baseURL", help="API base URL, including any /v1 or proxy path")
+    urls.add_argument("--endpoint", help="full POST URL, including any required query parameters")
+    parser.add_argument("--model", help="provider model ID")
     parser.add_argument("--ask-key", action="store_true", help="enter an API key privately at startup")
-    parser.add_argument("--timeout", type=int, default=90, help="provider timeout in seconds")
+    parser.add_argument("--api-key-env", dest="apiKeyEnv", help="environment variable containing the provider key")
+    parser.add_argument("--request-options", help="JSON object with additional model request fields")
+    parser.add_argument("--timeout", type=int, help="provider timeout in seconds (default 90)")
+    return parser
+
+
+def main():
+    parser = argument_parser()
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("the clipboard companion requires Windows")
-    if args.mode == "chat" and not args.model:
-        parser.error("chat mode requires --model")
-    if args.mode == "agent" and not args.endpoint:
-        parser.error("agent mode requires --endpoint")
-    if args.timeout < 1:
-        parser.error("--timeout must be positive")
-    endpoint = args.endpoint or OPENAI_URL
     try:
-        url = urlsplit(endpoint)
-        if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.fragment:
-            raise ValueError
-    except ValueError:
-        parser.error("use a full HTTP(S) endpoint URL without embedded credentials or fragments")
+        provider = provider_from_args(args, os.environ)
+    except ValueError as error:
+        parser.error(str(error))
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     create_mutex = Clipboard.bind(kernel.CreateMutexW, wintypes.HANDLE, ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
     mutex = create_mutex(None, False, "Local\\MiniQoL.AIChat")
     if not mutex or ctypes.get_last_error() == 183:
         parser.error("close the other Mini QoL AI Chat companion first")
-    openai = url.scheme == "https" and url.netloc.lower() == "api.openai.com"
-    key = os.environ.get("MINIQOL_AI_API_KEY") or (os.environ.get("OPENAI_API_KEY") if openai else None)
-    if args.ask_key or (openai and not key):
-        key = getpass("API key: ").strip()
-        if not key:
-            parser.error("enter a key or set the API key environment variable")
-    if key and url.scheme != "https" and url.hostname not in ("127.0.0.1", "localhost", "::1"):
-        parser.error("use HTTPS when sending a key to a remote endpoint")
 
     import tkinter
     import winsound
@@ -258,8 +436,8 @@ def main():
     root = tkinter.Tk()
     root.withdraw()
     root.update_idletasks()
-    bridge = Bridge(Clipboard(root.winfo_id()), Provider(endpoint, args.mode, args.model, key, args.timeout))
-    print(f"Mini QoL AI Chat is listening for copied prompts ({url.hostname}, {args.mode} mode).")
+    bridge = Bridge(Clipboard(root.winfo_id()), provider)
+    print(f"Mini QoL AI Chat is listening for copied prompts ({provider.hostname}, {provider.mode} mode).")
     print("Use /mqol ask in WoW. Press Ctrl+C in this console to stop.", flush=True)
     try:
         while True:
