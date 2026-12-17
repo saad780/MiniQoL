@@ -143,6 +143,7 @@ MovementSpeed.lua
 QuestItems.lua
 Dialogue.lua
 DialogueWindow.lua
+AIChat.lua
 Integrations.lua
 QuickBar.lua
 Panel.lua

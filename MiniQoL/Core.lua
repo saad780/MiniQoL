@@ -122,6 +122,10 @@ ns.modules = {
       description = "Mark stacks in your bags for one of two alts with a key press, then send them at the next mailbox, by hand or automatically.",
       -- Its files load straight away when switched on, rather than at login.
       running = function() return ns.AltMail ~= nil and ns.AltMail.loaded == true end },
+    { id = "ai", label = "AI Chat", group = "Mini QoL", switch = "ai.enabled",
+      icon = "Interface\\Icons\\INV_Misc_Book_09",
+      summary = "A keyboard-friendly chat window for your AI provider",
+      description = "Ask questions in WoW through the Mini QoL Windows companion. Use your own API key or connect the companion to a self-hosted agent." },
     { id = "quickbar", label = "Quick Bar", group = "Mini QoL", switch = "quickbar.enabled",
       icon = ns.media .. "QuickBar",
       summary = "Buttons on your screen for Mini QoL's tools",
@@ -483,6 +487,8 @@ SlashCmdList.MINIQOL = function(input)
             ns:Print(ns:ModuleWanted(module) and "Quick Bar on. /mqol bar hides it again."
                 or "Quick Bar off. /mqol bar brings it back.")
         end
+    elseif command == "ask" and rest == "" and ns.AIChat then
+        ns.AIChat:Toggle()
     elseif (command == "prep" or command == "plan" or command == "planner" or command == "find" or command == "nearby" or command == "next")
         and not (ns.Explorer and ns.Explorer.loaded) then
         ns:Print("Switch Explore on to use that. /mqol explore opens its page.")

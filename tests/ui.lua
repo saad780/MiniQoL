@@ -23,6 +23,7 @@ function methods:SetWidth(w) self.width = w end
 function methods:SetHeight(h) self.height = h end
 function methods:GetWidth() return self.width or 100 end
 function methods:GetHeight() return self.height or 280 end
+function methods:GetName() return self.name end
 function methods:SetText(value)
     self.value = value
     if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end
@@ -68,7 +69,8 @@ local noops = { "SetJustifyH", "SetJustifyV", "SetWordWrap", "SetColorTexture", 
     "SetMinMaxValues", "SetValueStep", "SetThickness", "SetStartPoint", "SetEndPoint",
     "SetVertexColor", "SetRotation", "EnableMouseWheel", "SetClipsChildren", "SetPassThroughButtons",
     -- Module icons, the page head and the pins.
-    "SetDesaturated", "SetAtlas", "SetMaxLines", "SetSpacing", "SetHitRectInsets" }
+    "SetDesaturated", "SetAtlas", "SetMaxLines", "SetSpacing", "SetHitRectInsets",
+    "SetMaxBytes", "SetFading", "HighlightText", "ScrollToBottom" }
 for _, name in ipairs(noops) do methods[name] = function() end end
 local function object(kind, name, parent)
     local obj = setmetatable({ kind = kind, name = name, parent = parent, shown = true, scripts = {} }, { __index = methods })
@@ -134,6 +136,7 @@ assert(loadfile(root .. "/Integrations.lua"))("MiniQoL", ns)
 EventRegistry = nil
 assert(loadfile(root .. "/MovementSpeed.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/QuickBar.lua"))("MiniQoL", ns)
+assert(loadfile(root .. "/AIChat.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Panel.lua"))("MiniQoL", ns)
 assert(loadfile(root .. "/Minimap.lua"))("MiniQoL", ns)
 -- The Auction House page's own rows, over a stand-in for the auction module.
@@ -451,6 +454,16 @@ assert(ns.rows["feature.wayfinder.cat.bank"]:IsShown() and not ns.rows["feature.
     "the Icons tab lists the service icons")
 ns:ShowPage("dialogue")
 assert(not ns.tabBar:IsShown(), "a short module has no tabs")
+
+-- AI Chat uses the normal slash entry points and the live module switch.
+SlashCmdList.MINIQOL("ai")
+assert(ns.panel:IsShown() and ns.db.page == "ai")
+SlashCmdList.MINIQOL("ask")
+assert(ns.AIChat.frame:IsShown() and not ns.panel:IsShown())
+local aiModule = ns:Module("ai")
+assert(ns:SetModule(aiModule, false) and not ns.AIChat.frame:IsShown())
+assert(ns:SetModule(aiModule, true))
+ns:ShowPage("dialogue")
 
 -- Module switches. A live built-in (Dialogue) applies at once, and its own
 -- switch sits in the head instead of the list.

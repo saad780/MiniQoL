@@ -19,6 +19,7 @@ Mini QoL is a set of small quality-of-life modules for WoW Forever (interface
 | Bags & mail | **Auction House** | Saved shopping searches, live price comparisons and posting from your bags |
 | Bags & mail | **Mail** | Says who new mail is from, and lists your alts and contacts beside Send Mail |
 | Bags & mail | **Alt Mail** | Mark bag stacks for an alt with a key press, then mail them in one go |
+| Mini QoL | **AI Chat** | Ask questions in a keyboard-friendly popup connected to your API provider or self-hosted agent through a Windows companion |
 | Mini QoL | **Quick Bar** | A bar of buttons you place on screen for Mini QoL, Target Finder, the Zone planner, World search, Nearby upgrades and Next Up |
 
 Maps, Gear, Vendor and Experience were the standalone addons Wayfinder, Gearwise,
@@ -364,6 +365,49 @@ and turning in the quest are separate actions, a PvP or gold-costing quest asks
 first, and Gearwise's upgrade arrows still mark the rewards. Keys yield to
 typing, combat, popups, settings and gamepad mode. Switch *Mini QoL dialogue
 window* off to keep the game's own windows, with the same keys on top of them.
+
+## AI Chat on Windows
+
+Start the companion from the source checkout with Python 3.10 or later. For an
+OpenAI API key, run the command below and enter the key at the private prompt.
+Replace `gpt-6.1-terra` with another [Chat Completions model](https://developers.openai.com/api/docs/models) if needed.
+
+```powershell
+python tools\AIChat.py --model gpt-6.1-terra --ask-key
+```
+
+For an OpenAI-compatible server such as Ollama, pass its full Chat Completions
+URL and a model installed on that server. Add `--ask-key` if the server needs
+authentication.
+
+```powershell
+python tools\AIChat.py --endpoint http://localhost:11434/v1/chat/completions --model llama3.2
+```
+
+For a custom agent with its own web search or knowledge base, use agent mode.
+The companion sends `POST` JSON containing `request_id` and `messages`, an
+array of objects with `role` and `content` fields. Return a JSON object such
+as `{"reply":"The answer, with source URLs when available."}`.
+
+```powershell
+python tools\AIChat.py --mode agent --endpoint http://localhost:8080/ask
+```
+
+The companion also accepts `MINIQOL_AI_API_KEY` or, for `api.openai.com`,
+`OPENAI_API_KEY` from its environment. Enter credentials in the companion.
+
+1. In WoW, type `/mqol ask`, or open **AI Chat** in Mini QoL. You can bind
+   **Toggle Mini QoL AI Chat** in the game's **Keybindings** menu.
+2. Enter a question and press **Enter**, then **Ctrl+C** to send the selected
+   prompt to the companion.
+3. After the Windows chime, press **Ctrl+A**, then **Ctrl+V** in the same field
+   to display the reply. Scroll the transcript to see earlier replies. Choose
+   **New chat** to clear it.
+
+WoW addons use the clipboard for this handoff. If you copy something else
+while waiting, use **Select prompt** and copy it again to recover the reply.
+Each request sends your question and up to three previous turns from this
+chat to the configured provider. The transcript is kept for this WoW session.
 
 ## Auction price sync on Windows
 

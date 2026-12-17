@@ -7,8 +7,10 @@ shell = root / "src" / "MiniQoL"
 sys.path.insert(0, str(root / "tools"))
 from scope import check_scope
 from auction_sync import check_auction_sync
+from ai_chat import check_ai_chat
 check_scope(root, Path(sys.argv[1]) if len(sys.argv) > 1 else None)
 check_auction_sync(root)
+check_ai_chat(shell)
 runtime = LuaRuntime(unpack_returned_tuples=True)
 runtime.execute((root / "tests/runtime.lua").read_text(), str(shell).replace("\\", "/"))
 LuaRuntime(unpack_returned_tuples=True).execute(

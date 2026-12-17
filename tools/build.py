@@ -462,7 +462,7 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
                 "Auctions\\Cancel.lua"]
     entries += ["Professions\\Thresholds.lua", "Professions\\RecipeList.lua"]
     entries += ["Characters.lua", "AltGear.lua", "Mail.lua", "Regen.lua", "MovementSpeed.lua", "QuestItems.lua",
-                "Dialogue.lua", "DialogueWindow.lua", "Integrations.lua", "QuickBar.lua", "Panel.lua", "Minimap.lua"]
+                "Dialogue.lua", "DialogueWindow.lua", "AIChat.lua", "Integrations.lua", "QuickBar.lua", "Panel.lua", "Minimap.lua"]
     entries += ["AltMail\\Categories.lua", "AltMail\\Mail.lua", "AltMail\\Panel.lua", "AltMail\\Backpack.lua"]
     saved, per_char = {"MiniQoLDB"}, set(ALT_MAIL_SAVED)
     for m in modules.values():
