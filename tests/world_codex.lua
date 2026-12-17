@@ -1,7 +1,7 @@
 local root = ...
 local ns = {}
 assert(loadfile(root .. "/Theme.lua"))("MiniQoL", ns)
-for _, file in ipairs({ "Search", "Fuzzy", "Quests", "Window" }) do
+for _, file in ipairs({ "Search", "Fuzzy", "Catalog", "Quests", "Library", "Character", "Window" }) do
     assert(loadfile(root .. "/WorldCodex/" .. file .. ".lua"))("MiniQoL", ns)
 end
 local codex = ns.WorldCodex
@@ -154,6 +154,19 @@ assert(has(live, "Choose · Heirloom ×2"))
 assert(has(live, "Spell · Patrol Whistle"))
 codex:Toggle()
 assert(not MiniQoLWorldCodexFrame:IsShown())
+codex:Open("recipe:25704")
+local window = MiniQoLWorldCodexFrame
+assert(window.detailTitle:GetText() == "Smoked Sagefish")
+local reagent
+for _, line in ipairs(window.detailLines) do
+    if line:IsShown() and line.data.link and line.data.link.itemID == 21071 then reagent = line.link end
+end
+assert(reagent and reagent:IsShown(), "Recipe reagents link to their item entries in the window")
+reagent.scripts.OnClick(reagent)
+assert(window.detailTitle:GetText() == "Raw Sagefish")
+window.back.scripts.OnClick(window.back)
+assert(window.detailTitle:GetText() == "Smoked Sagefish")
+codex:Toggle()
 binding = "TOGGLEWORLDMAP"
 events.scripts.OnEvent(events, "UPDATE_BINDINGS")
 assert(rawget(events, "action") == nil, "a custom keybinding is respected")
@@ -166,10 +179,10 @@ assert(events.action == "MINIQOL_WORLDCODEX")
 
 local explorer = { loaded = true, Search = function(_, _, kind)
     if kind == "quest" then return {} end
-    return { { key = "item:17", name = "Murloc Fin", itemID = 17, rank = 0 } }
+    return { { key = "item:17", name = "Explore Fixture Token", itemID = 17, rank = 0 } }
 end }
 ns.Explorer = explorer
-assert(codex:Search("murloc fin", "item", 20)[1].itemID == 17, "World Search results are reused")
+assert(codex:Search("explore fixture token", "item", 20)[1].itemID == 17, "World Search results are reused")
 library = nil
 C_QuestLog.GetNumQuestLogEntries = function() return 1 end
 C_QuestLog.GetInfo = function() return { questID = 19, title = "Armed for Battle" } end

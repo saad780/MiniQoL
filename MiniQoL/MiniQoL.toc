@@ -123,7 +123,10 @@ Explorer\LevelingData.lua
 Explorer\LevelingPage.lua
 WorldCodex\Search.lua
 WorldCodex\Fuzzy.lua
+WorldCodex\Catalog.lua
 WorldCodex\Quests.lua
+WorldCodex\Library.lua
+WorldCodex\Character.lua
 WorldCodex\Window.lua
 Vendor\LibAHTab\LibStub.lua
 Vendor\LibAHTab\LibAHTab.lua

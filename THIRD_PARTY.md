@@ -36,6 +36,16 @@ World Codex adapts the fuzzy scorer from Terminal 1.13.0 by pjeli. The MIT
 license and copyright notice are in `WorldCodex/LICENSE-Terminal.txt` in the
 source and packaged addon.
 
+## ForeverDB
+
+World Codex imports fact tables from the GPL-3.0
+[ForeverDB release export](https://github.com/foreverfraddons/forever-db/releases/latest).
+The bundled subset covers recipes and teaching sources, client-listed items,
+spells, talents, and maps. `tools/refresh_codex.py` records the client build,
+asset date, and SHA-256 in the generated `WorldCodex/Catalog.lua`. The full
+upstream data and pfQuest notices are in `WorldCodex/LICENSE-ForeverDB.txt`
+and `WorldCodex/LICENSE-ForeverDB-pfQuest.txt`.
+
 ## Peddler
 
 - Original author: Cartas @ Bloodfang-Classic, with upstream contributors.

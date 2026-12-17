@@ -6,8 +6,8 @@ local lower = strlower or string.lower
 
 function Codex.Read(fn, ...)
     if type(fn) ~= "function" then return end
-    local ok, a, b, c, d, e, f, g = pcall(fn, ...)
-    if ok then return a, b, c, d, e, f, g end
+    local ok, a, b, c, d, e, f, g, h, i, j, k = pcall(fn, ...)
+    if ok then return a, b, c, d, e, f, g, h, i, j, k end
 end
 
 function Codex.Text(value)
@@ -18,9 +18,11 @@ function Codex.Number(value)
     if type(value) == "number" and (not issecretvalue or not issecretvalue(value)) then return value end
 end
 
-local function Normalize(value)
+function Codex.Normalize(value)
     return lower(value):gsub("'", ""):gsub("’", ""):gsub("%s+", " "):match("^%s*(.-)%s*$")
 end
+
+local Normalize = Codex.Normalize
 
 local function Legacy()
     if Questie and Questie.API and Questie.API.isReady then return QuestieLoader and QuestieLoader._modules end
@@ -34,14 +36,17 @@ function Codex.Providers()
     if q and q.GetAllIds and q.Get then
         return { key = library, source = "QuestieDB", library = library, modules = modules,
             quest = q.Get, npc = n and n.Get, object = o and o.Get, item = i and i.Get,
-            questIDs = q.GetAllIds, itemIDs = i and i.GetAllIds }
+            questIDs = q.GetAllIds, itemIDs = i and i.GetAllIds,
+            npcIDs = n and n.GetAllIds, objectIDs = o and o.GetAllIds }
     end
     if fallback and fallback.QueryQuestSingle then
         return { key = fallback, source = "Questie", modules = modules,
             quest = fallback.QueryQuestSingle, npc = fallback.QueryNPCSingle,
             object = fallback.QueryObjectSingle, item = fallback.QueryItemSingle,
             questIDs = function() return Codex.Keys(fallback.QuestPointers) end,
-            itemIDs = function() return Codex.Keys(fallback.ItemPointers) end }
+            itemIDs = function() return Codex.Keys(fallback.ItemPointers) end,
+            npcIDs = function() return Codex.Keys(fallback.NPCPointers) end,
+            objectIDs = function() return Codex.Keys(fallback.ObjectPointers) end }
     end
 end
 
@@ -93,16 +98,17 @@ local function SortResults(a, b)
     return a.key < b.key
 end
 
-local function MatchQuest(name, query)
+function Codex.Match(name, query, context)
     if name == query then return 120 end
     local at = name:find(query, 1, true)
     if at then return (at == 1 and 90 or 76) - math.min(#name - #query, 80) / 100 end
     local all, count = true, 0
+    local searchable = context and (name .. " " .. context) or name
     for word in query:gmatch("%S+") do
         count = count + 1
-        if not name:find(word, 1, true) then all = false; break end
+        if not searchable:find(word, 1, true) then all = false; break end
     end
-    if all and count > 1 then return 65 - #name / 1000 end
+    if all and (count > 1 or context) then return 65 - #name / 1000 end
 end
 
 local function QuestMatches(query, id, visit)
@@ -120,7 +126,7 @@ local function QuestMatches(query, id, visit)
         local entries = questIndex.entries or {}
         local matched, strong = {}, 0
         for _, entry in ipairs(entries) do
-            local score = MatchQuest(entry.match, query)
+            local score = Codex.Match(entry.match, query)
             if score then
                 matched[entry.id], strong = true, strong + 1
                 visit(QuestResult(entry.id, entry.name, score))
@@ -140,41 +146,73 @@ local function QuestMatches(query, id, visit)
     for i = 1, count do
         local info = Codex.Read(q.GetInfo, i)
         local questID, name = info and Codex.Number(info.questID), info and Codex.Text(info.title)
-        local score = questID and questID > 0 and name and MatchQuest(Normalize(name), query)
+        local score = questID and questID > 0 and name and Codex.Match(Normalize(name), query)
         if score then visit(QuestResult(questID, name, score + 0.25)) end
     end
     return provider ~= nil and questIndex.loading, provider ~= nil
 end
 
+local prefixes = {
+    quest = "quests", quests = "quests", npc = "npc", mob = "npc", creature = "npc",
+    item = "item", object = "object", obj = "object", place = "place", zone = "place",
+    recipe = "recipe", recipes = "recipe", spell = "spell", talent = "talent",
+    achievement = "achievement", legacy = "achievement", key = "binding", bind = "binding", binding = "binding",
+    inventory = "inventory", bags = "inventory", bank = "inventory",
+}
+
+function Codex.QueryParts(text, scope)
+    local linkKind, linkID = text:match("|H([%a]+):(%d+)")
+    if linkKind == "trade" or linkKind == "enchant" then linkKind = "recipe" end
+    if linkKind and prefixes[linkKind] then return linkID, prefixes[linkKind], tonumber(linkID), true end
+    local prefix, value = text:match("^%s*(%a+):%s*(.-)%s*$")
+    if prefix and prefixes[lower(prefix)] then
+        return value, prefixes[lower(prefix)], tonumber(value:match("^%d+$")), true
+    end
+    local questID = text:match("^%s*#(%d+)%s*$")
+    if questID then return questID, "quests", tonumber(questID), true end
+    return text, scope, tonumber(text:match("^%s*(%d+)%s*$")), false
+end
+
 function Codex:Search(text, scope, limit)
-    local query = Normalize(text)
-    local questID = tonumber(text:match("|Hquest:(%d+)") or query:match("^quest:%s*(%d+)$") or query:match("^#(%d+)$"))
-    if questID then scope = "quests" end
-    questID = questID or tonumber(query:match("^#?(%d+)$"))
-    if #query < 2 and not questID then return {}, false end
+    local input, category, id, explicit = self.QueryParts(text, scope)
+    local query = Normalize(input)
+    if #query < 2 and not id then return {}, false end
 
     local rows, byKey, loading, questData = {}, {}, false, false
     local function add(row)
         local previous = byKey[row.key]
-        if not previous or row.score > previous.score then byKey[row.key] = row end
+        if not previous or row.score > previous.score then
+            if previous then row.hint = row.hint or previous.hint or previous end
+            byKey[row.key] = row
+        elseif not previous.hint then previous.hint = row.hint or row end
     end
-    if scope == "all" or scope == "quests" then loading, questData = QuestMatches(query, questID, add) end
+    if category == "all" or category == "quests" then loading, questData = QuestMatches(query, id, add) end
     local origin = ns.Explorer
     local world = origin and origin.loaded and origin.Search
-    if world then
-        local kind = scope == "quests" and "quest" or scope
-        local results = origin:Search(scope == "quests" and questID and tostring(questID) or text, kind, limit)
+    local function Explore(kind)
+        local search = kind == "item" and id and ("item:" .. id) or input
+        local results = origin:Search(search, kind, limit)
         for _, row in ipairs(results) do
             local worldQuest = tonumber(row.key:match("^quest:(%d+)$"))
-            if not questID or scope ~= "quests" or worldQuest == questID then
+            if not id or category ~= "quests" or worldQuest == id then
                 row.questID = worldQuest
                 row.score = 100 - row.rank * 16
-                local match = byKey[row.key]
-                if match then match.hint = row end
+                if row.itemID then row.key = "item:" .. row.itemID; row.score = row.score + 2 end
+                row.npcID = row.npcID or tonumber(row.key:match("^npc:(%d+):"))
+                if row.npcID then row.key = "npc:" .. row.npcID; row.score = row.score + 2 end
                 add(row)
             end
         end
     end
+    if world and (category == "all" or category == "quests" or category == "item" or category == "npc" or category == "place") then
+        Explore(category == "quests" and "quest" or category)
+        if category == "npc" then Explore("creature") end
+    end
+    if self.CatalogMatches then
+        local building = self:CatalogMatches(query, category, id, explicit, add)
+        loading = loading or building
+    end
+    if self.CharacterMatches then self:CharacterMatches(query, category, id, add) end
     for _, row in pairs(byKey) do rows[#rows + 1] = row end
     table.sort(rows, SortResults)
     local total = #rows

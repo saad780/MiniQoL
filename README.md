@@ -55,14 +55,25 @@ which quest uses it, when to carry it, and when your character bank can hold it
 for later. It suggests discarding dedicated quest items only after verified
 turn-ins. Toggle it under **Settings → Item tooltips**.
 
-Press backtick or type `/mqol codex` to open **World Codex**. Search by quest
-name, quest ID, or link. A quest result shows starters, turn-ins, objectives,
-item sources, requirements, follow-up quests, and rewards. Choose **Map** next
-to a location to set a waypoint. QuestieDB supplies the world quest catalog.
-WoW supplies progress and exact rewards when available, and the Codex labels
-recorded or estimated rewards from QuestieDB. The Items, NPCs and Places tabs
-reuse Explore’s World Search. Switch **World Codex** off in the Mini QoL
-overview and reload to restore your regular backtick action.
+Press backtick or type `/mqol codex` to open **World Codex**. Search by name,
+ID, or link. Try `recipe:smoked sagefish`, `npc:Kobold Vermin`, or
+`inventory:linen cloth`. The Character tab also accepts `spell:`, `talent:`,
+`achievement:`, and `key:`. **Open** follows a related entry and **Map** opens a
+zone or sets a waypoint when coordinates are recorded.
+
+QuestieDB supplies quest objectives and the NPC, object, and item indexes.
+Explore contributes Mini QoL's item sources, gathering spots, and travel data.
+The bundled ForeverDB reference adds recipes, trainers, subzones, and spell and
+talent records. Open a profession in WoW to let the Codex read learned status
+for that character. Inventory results use Mini QoL's own saved bag and bank
+snapshots, so bank counts reflect the last visit. Switch **World Codex** off in
+the overview and reload to restore your regular backtick action.
+
+To refresh the bundled reference during development, run
+`python tools/refresh_codex.py` from the repository. It verifies the published
+ForeverDB export checksum, converts the relevant records into `WorldCodex/Catalog.lua`,
+and updates the source and packaged addon. Players receive the generated catalog
+with Mini QoL and use it offline.
 
 Open **Explore → World search** or type `/mqol find arrows`. Search by item
 name, link, ID, category, equipment slot, required level, quality, source or

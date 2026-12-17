@@ -451,7 +451,8 @@ def build(addons, account, destination, refresh=False, outrider_data=None):
                 "Explorer\\SourceDetails.lua", "Explorer\\Page.lua"]
     entries += ["Explorer\\PrepData.lua", "Explorer\\PrepRoute.lua", "Explorer\\PrepPage.lua"]
     entries += ["Explorer\\Leveling.lua", "Explorer\\LevelingDungeons.lua", "Explorer\\LevelingData.lua", "Explorer\\LevelingPage.lua"]
-    entries += ["WorldCodex\\Search.lua", "WorldCodex\\Fuzzy.lua", "WorldCodex\\Quests.lua", "WorldCodex\\Window.lua"]
+    entries += ["WorldCodex\\Search.lua", "WorldCodex\\Fuzzy.lua", "WorldCodex\\Catalog.lua", "WorldCodex\\Quests.lua",
+                "WorldCodex\\Library.lua", "WorldCodex\\Character.lua", "WorldCodex\\Window.lua"]
     if outrider_data is not None:
         entries += import_explorer_data(outrider_data, output)
         credits.append("\n## Local World Search and Nearby Upgrades data\n\n"

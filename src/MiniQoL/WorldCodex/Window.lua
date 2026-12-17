@@ -4,7 +4,8 @@ local Read, Text = Codex.Read, Codex.Text
 local KEY, ACTION = "`", "MINIQOL_WORLDCODEX"
 BINDING_NAME_MINIQOL_WORLDCODEX = "Toggle World Codex"
 local ROW_HEIGHT, LIMIT = 43, 40
-local scopes = { { "all", "All" }, { "quests", "Quests" }, { "item", "Items" }, { "npc", "NPCs" }, { "place", "Places" } }
+local scopes = { { "all", "All" }, { "quests", "Quests" }, { "item", "Items" }, { "npc", "NPCs" },
+    { "place", "Places" }, { "object", "Objects" }, { "recipe", "Recipes" }, { "character", "Character" } }
 local frame, owner, captured
 local scope, results, cursor, selected = "all", {}, 1, nil
 local pending, generation, programmatic = false, 0, false
@@ -26,15 +27,23 @@ end
 local function ItemTip(button)
     local link = button.data.link
     local item = link and (link.link or (link.itemID and ("item:" .. link.itemID)))
-    if not item then return end
+    local spell = link and link.spellID and ("spell:" .. link.spellID)
+    if not item and not spell then return end
     GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
-    GameTooltip:SetHyperlink(item)
+    Read(GameTooltip.SetHyperlink, GameTooltip, item or spell)
     GameTooltip:Show()
 end
 
-local function OpenRelated(id)
+local function OpenRelated(query)
     history[#history + 1] = { query = frame.edit:GetText(), scope = scope, key = selected and selected.key }
-    Codex:Query("quest:" .. id, "quests", true)
+    Codex:Query(query, scope, true)
+end
+
+local function OpenMap(mapID)
+    if Read(InCombatLockdown) then ns:Print("Open the world map after combat."); return end
+    if OpenWorldMap then Read(OpenWorldMap, mapID); return end
+    if not (WorldMapFrame and WorldMapFrame:IsShown()) then Read(ToggleWorldMap) end
+    Read(WorldMapFrame and WorldMapFrame.SetMapID, WorldMapFrame, mapID)
 end
 
 local function Back()
@@ -94,7 +103,10 @@ local function DetailLine(index)
     line.map:SetPoint("TOPRIGHT", -2, -1)
     line.link = T:Button(line, "Item", 48, 21, function()
         local link = line.data.link
-        if link.questID then OpenRelated(link.questID); return end
+        local query = link.query or (link.questID and ("quest:" .. link.questID))
+        if link.mapID then OpenMap(link.mapID); return end
+        if query and (not link.itemID or not Read(IsShiftKeyDown)) then OpenRelated(query); return end
+        if not link.itemID then return end
         local _, cached = Read(C_Item and C_Item.GetItemInfo or GetItemInfo, link.itemID)
         local hyperlink = link.link or Text(cached)
         if hyperlink and HandleModifiedItemClick then HandleModifiedItemClick(hyperlink) end
@@ -111,27 +123,40 @@ local function RenderDetails(keepScroll)
     local meta, lines, source = "", {}, nil
     if selected then
         if selected.questID then meta, lines, source = Codex:QuestDetails(selected)
-        else meta, lines, source = WorldDetails(selected) end
+        else
+            if Codex.CharacterDetails then meta, lines, source = Codex:CharacterDetails(selected) end
+            if not lines and Codex.LibraryDetails then meta, lines, source = Codex:LibraryDetails(selected) end
+            if not lines then meta, lines, source = WorldDetails(selected) end
+        end
     end
     frame.detailTitle:SetText(selected and selected.name or "Select a result")
     frame.meta:SetText(meta)
     frame.source:SetText(source or "")
     frame.back:SetShown(#history > 0)
-    frame.world:SetShown(selected ~= nil and not selected.questID and ns.Explorer and ns.Explorer.OpenSearch ~= nil)
+    local world = selected and not selected.questID and (not selected.type or selected.type == "item" or selected.type == "npc")
+    frame.world:SetShown(world and ns.Explorer and ns.Explorer.OpenSearch ~= nil or false)
     local y = 0
     for i, data in ipairs(lines) do
         local line = DetailLine(i)
         line.data, line.link.data = data, data
-        local hasMap, hasLink = Codex.Located(data.point), data.link and (data.link.itemID or data.link.questID or data.link.link)
+        local link = data.link
+        local hasMap = Codex.Located(data.point)
+        local hasLink = link and (link.query or link.questID or link.itemID or link.link or link.mapID or link.spellID)
         local place = not data.heading and Codex.Place(data.point)
         local text = data.text
         if place and place ~= text then text = text .. "\n" .. place end
-        line.body:SetWidth(frame.detailChild:GetWidth() - ((hasMap or hasLink) and 65 or 15))
+        local reserve = hasMap and hasLink and 118 or ((hasMap or hasLink) and 65 or 15)
+        line.body:SetWidth(frame.detailChild:GetWidth() - reserve)
         line.body:SetText(text)
         line.body:SetTextColor(T.Color(data.heading and T.GOLD or T.TEXT))
         line.map:SetShown(hasMap and true or false)
         line.link:SetShown(hasLink and true or false)
-        if hasLink then line.link:SetText(data.link.questID and "Open" or "Item") end
+        if hasLink then
+            line.link:ClearAllPoints()
+            line.link:SetPoint("TOPRIGHT", hasMap and -54 or -2, -1)
+            local verb = (link.query or link.questID) and "Open" or (link.spellID and "Spell" or "Item")
+            line.link:SetText(link.mapID and "Map" or verb)
+        end
         local height = math.max((hasMap or hasLink) and 25 or 19, line.body:GetStringHeight() + (data.heading and 11 or 8))
         line:ClearAllPoints()
         line:SetPoint("TOPLEFT", 0, -y)
@@ -177,8 +202,9 @@ local function RefreshResults(reset, activate)
     local old = not reset and results[cursor] and results[cursor].key
     local query = frame.edit:GetText()
     frame.lastQuery = query
-    local total, questData, world
-    results, pending, total, questData, world = Codex:Search(query, scope, LIMIT)
+    local _, currentScope = Codex.QueryParts(query, scope)
+    local total, questData
+    results, pending, total, questData = Codex:Search(query, scope, LIMIT)
     if reset then cursor, selected = 1, nil; frame.results:SetVerticalScroll(0) end
     local toOpen
     for i, row in ipairs(results) do
@@ -188,9 +214,8 @@ local function RefreshResults(reset, activate)
     cursor = math.max(1, math.min(cursor, #results))
     local status = ""
     if #query >= 2 or query:match("^#?%d+$") then
-        if scope ~= "quests" and not world and scope ~= "all" then status = "Enable Explore for World Search results"
-        elseif pending then status = ("%d results · indexing quests…"):format(total)
-        elseif scope == "quests" and not questData then status = ("%d results · current log and local catalog"):format(total)
+        if pending then status = ("%d results · indexing catalog…"):format(total)
+        elseif currentScope == "quests" and not questData then status = ("%d results · current log and local catalog"):format(total)
         elseif total >= LIMIT then status = ("Showing the first %d matches"):format(LIMIT)
         else status = total == 0 and "No matches" or ("%d %s"):format(total, total == 1 and "result" or "results") end
     end
@@ -203,14 +228,17 @@ local function RefreshResults(reset, activate)
 end
 
 local function UpdateScopes()
-    for key, button in pairs(frame.tabs) do button:SetPrimary(key == scope) end
+    local _, category = Codex.QueryParts(frame.edit:GetText(), scope)
+    for key, button in pairs(frame.tabs) do
+        button:SetPrimary(key == category or (key == "character" and frame.tabs[category] == nil))
+    end
 end
 
 local function ScheduleSearch()
     generation = generation + 1
     local current = generation
     C_Timer.After(0.15, function()
-        if current == generation and frame:IsShown() then RefreshResults(true) end
+        if current == generation and frame:IsShown() then UpdateScopes(); RefreshResults(true) end
     end)
 end
 
@@ -248,7 +276,7 @@ local function BuildWindow()
     edit:SetHeight(29)
     edit:SetAutoFocus(false)
     edit:SetMaxLetters(160)
-    local hint = T:Text(edit, "Search by name or quest ID", "GameFontDisable", nil, T.MUTED)
+    local hint = T:Text(edit, "Search by name, ID, or link", "GameFontDisable", nil, T.MUTED)
     hint:SetPoint("LEFT", 8, 0)
     edit:SetScript("OnTextChanged", function(self)
         hint:SetShown(self:GetText() == "")
@@ -258,6 +286,7 @@ local function BuildWindow()
     edit:SetScript("OnEnterPressed", function()
         if frame.lastQuery ~= edit:GetText() then
             generation = generation + 1
+            UpdateScopes()
             RefreshResults(true)
         end
         Pick(cursor)
@@ -276,11 +305,16 @@ local function BuildWindow()
     end)
 
     frame.tabs = {}
+    local tabWidth = math.min(70, math.floor((width - 102) / #scopes) - 5)
     for i, def in ipairs(scopes) do
-        local button = T:Button(frame, def[2], 58, 23, function() Codex:Query(edit:GetText(), def[1]) end)
-        button:SetPoint("TOPLEFT", 14 + (i - 1) * 64, -86)
+        local button = T:Button(frame, def[2], tabWidth, 23, function()
+            local input = Codex.QueryParts(edit:GetText(), scope)
+            Codex:Query(input, def[1])
+        end)
+        button:SetPoint("TOPLEFT", 14 + (i - 1) * (tabWidth + 5), -86)
         frame.tabs[def[1]] = button
     end
+    T:Tip(frame.tabs.character, "Character search", "Spells, talents, achievements, keybindings, and your recorded bags and banks.")
     frame.back = T:Button(frame, "Back", 58, 22, Back)
     frame.back:SetPoint("TOPRIGHT", -14, -86)
 
@@ -337,10 +371,9 @@ end
 
 function Codex:IndexChanged(kind, id)
     if not (frame and frame:IsShown()) then return end
-    if kind == "quests" and scope ~= "quests" and scope ~= "all" then return end
-    if kind == "quests" then
+    if kind == "quests" or kind == "catalog" then
         if pending and frame.lastQuery == frame.edit:GetText() then RefreshResults(false) end
-    elseif selected and selected.questID and (not id or id == selected.questID) then
+    elseif selected and (not id or id == selected.questID or id == selected.itemID) then
         RenderDetails(true)
     end
 end
@@ -352,7 +385,8 @@ function Codex:Open(query)
     frame:Show()
     if query and query ~= "" then
         history = {}
-        self:Query(query, "all", query:match("^quest:%s*%d+$") ~= nil or query:match("^#%d+$") ~= nil)
+        local _, _, id, explicit = Codex.QueryParts(query, "all")
+        self:Query(query, "all", id ~= nil and explicit)
     else
         RefreshResults(frame.lastQuery ~= frame.edit:GetText())
         UpdateScopes()
@@ -381,12 +415,23 @@ function Codex:Start()
     if self.running then return end
     self.running = true
     owner = CreateFrame("Frame")
-    for _, event in ipairs({ "UPDATE_BINDINGS", "PLAYER_REGEN_ENABLED", "QUEST_DATA_LOAD_RESULT", "QUEST_LOG_UPDATE" }) do
+    for _, event in ipairs({ "UPDATE_BINDINGS", "PLAYER_REGEN_ENABLED", "QUEST_DATA_LOAD_RESULT", "QUEST_LOG_UPDATE",
+        "TRADE_SKILL_LIST_UPDATE", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE", "ACTIVE_PLAYER_SPECIALIZATION_CHANGED",
+        "ACHIEVEMENT_EARNED", "ITEM_DATA_LOAD_RESULT",
+        "BAG_UPDATE_DELAYED", "BANKFRAME_CLOSED" }) do
         owner:RegisterEvent(event)
     end
     owner:SetScript("OnEvent", function(_, event, id, success)
         if event == "QUEST_DATA_LOAD_RESULT" then self:RewardLoaded(id, success)
         elseif event == "QUEST_LOG_UPDATE" then self:IndexChanged("details")
+        elseif event == "TRADE_SKILL_LIST_UPDATE" then self:SaveRecipeKnowledge()
+        elseif event == "ITEM_DATA_LOAD_RESULT" then
+            if success and selected and selected.itemID == id then self:IndexChanged("details", id) end
+        elseif event == "UPDATE_BINDINGS" then self:InvalidateCharacter("binding"); Bind()
+        elseif event == "SPELLS_CHANGED" then self:InvalidateCharacter("spell")
+        elseif event == "PLAYER_TALENT_UPDATE" or event == "ACTIVE_PLAYER_SPECIALIZATION_CHANGED" then self:InvalidateCharacter("talent")
+        elseif event == "ACHIEVEMENT_EARNED" then self:InvalidateCharacter("achievement")
+        elseif event == "BAG_UPDATE_DELAYED" or event == "BANKFRAME_CLOSED" then self:InvalidateCharacter("inventory")
         else Bind() end
     end)
     Bind()

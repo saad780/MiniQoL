@@ -17,7 +17,7 @@ local function ZoneTable(data)
     return empty
 end
 
-local function AreaMap(provider, area)
+function Codex.AreaMap(provider, area)
     local zones = provider.modules and provider.modules.ZoneDB
     local mapID = Number(Read(zones and zones.GetUiMapIdByAreaId, zones, area))
     if mapID then return mapID > 0 and mapID or nil end
@@ -46,9 +46,10 @@ function Codex.Place(point)
     return place
 end
 
-local function ItemName(provider, id)
+function Codex.ItemName(provider, id)
+    local recorded = Codex.Catalog and (Codex.Catalog("recipeItems")[id] or Codex.Catalog("extraItems")[id])
     return Text(Read(C_Item and C_Item.GetItemNameByID, id)) or Text(Read(GetItemInfo, id))
-        or Text(Read(provider.item, id, "name")) or ("Item #" .. id)
+        or Text(Read(provider and provider.item, id, "name")) or recorded or ("Item #" .. id)
 end
 
 local function FactionName(id)
@@ -56,7 +57,7 @@ local function FactionName(id)
     return info and Text(info.name) or Text(Read(GetFactionInfoByID, id)) or ("Faction #" .. id)
 end
 
-local function SpawnPlaces(provider, spawns, label, player)
+function Codex.SpawnPlaces(provider, spawns, label, player)
     local placed, byMap = {}, {}
     local explorer = ns.Explorer
     local function distance(point)
@@ -64,7 +65,7 @@ local function SpawnPlaces(provider, spawns, label, player)
         return point.mapID == (player and player.mapID) and 0 or 2, math.huge
     end
     for area, coords in pairs(type(spawns) == "table" and spawns or empty) do
-        local mapID = AreaMap(provider, area)
+        local mapID = Codex.AreaMap(provider, area)
         local zone = Codex.MapName(mapID) or Text(Read(C_Map and C_Map.GetAreaInfo, area))
         local key = mapID or -area
         local place = byMap[key]
@@ -87,6 +88,8 @@ local function SpawnPlaces(provider, spawns, label, player)
     end)
     return placed
 end
+
+local AreaMap, ItemName, SpawnPlaces = Codex.AreaMap, Codex.ItemName, Codex.SpawnPlaces
 
 local function HasLiveRewards(id)
     return Read(HaveQuestRewardData, id) == true
@@ -211,10 +214,10 @@ function Codex:QuestDetails(row)
     local function entity(kind, entityID, prefix)
         local get = provider[kind]
         local name = Text(Read(get, entityID, "name")) or ((kind == "npc" and "NPC" or "Object") .. " #" .. entityID)
-        withSpawns((prefix or "") .. name, Read(get, entityID, "spawns"))
+        withSpawns((prefix or "") .. name, Read(get, entityID, "spawns"), { query = kind .. ":" .. entityID })
     end
     local function item(itemID, prefix, includeSources)
-        put((prefix or "") .. ItemName(provider, itemID), nil, { itemID = itemID })
+        put((prefix or "") .. ItemName(provider, itemID), nil, { itemID = itemID, query = "item:" .. itemID })
         if not includeSources then return end
         local kinds = { { "npcDrops", "npc", "Drops from " }, { "objectDrops", "object", "Loot from " },
             { "vendors", "npc", "Sold by " }, { "itemDrops", "item", "Contained in " } }
@@ -223,7 +226,7 @@ function Codex:QuestDetails(row)
             for i = 1, math.min(#ids, 5) do
                 local sourceID = Number(ids[i])
                 if sourceID and sourceID > 0 then
-                    if source[2] == "item" then put(source[3] .. ItemName(provider, sourceID), nil, { itemID = sourceID })
+                    if source[2] == "item" then put(source[3] .. ItemName(provider, sourceID), nil, { itemID = sourceID, query = "item:" .. sourceID })
                     else entity(source[2], sourceID, source[3]) end
                 end
             end
