@@ -96,15 +96,48 @@ def check_auction_sync(root):
         assert ns.Auctions.SellPace(ns.Auctions, lua.table(id="2589")) == "~20 sold · 23h observed · fast"
         assert ns.AuctionSnapshot[name]["items"][2589][7] == stamp // 1000 - 7200
 
-    # No waiting or real processes. Start, hourly update, exit, relaunch, PID change.
-    ticks = [(None, 0), (42, 3), (42, 3602), (42, 3603), (None, 7300), (42, 7305), (51, 7310)]
-    with patch.object(sync, "game_process", side_effect=[pid for pid, _ in ticks]), \
-            patch.object(sync.time, "monotonic", side_effect=[t for _, t in ticks]), \
-            patch.object(sync.time, "sleep", side_effect=[None] * (len(ticks) - 1) + [StopIteration]), \
-            patch.object(sync, "refresh") as refresh:
-        try:
-            sync.monitor(None, None, None, "us")
-        except StopIteration:
-            pass
-        assert refresh.call_count == 4
-    print("Auction Sync market validation, history, cache recovery, Lua import and scheduling passed")
+        # Drive the tray worker without creating a window or making real requests.
+        watcher = sync.Watcher(target / "Wow.exe", target, cache, "us")
+        assert watcher.status.updated == output.stat().st_mtime
+        changes = []
+        watcher.notify = lambda: changes.append(watcher.status.kind)
+        ticks = [(None, 0), (42, 3), (42, 3602), (42, 3603), (None, 7300), (42, 7305), (51, 7310)]
+        with patch.object(sync, "game_process") as game, patch.object(sync.time, "monotonic") as clock, \
+                patch.object(sync, "refresh", return_value=True) as refresh:
+            for pid, now in ticks:
+                game.return_value, clock.return_value = pid, now
+                watcher.poll()
+                assert watcher.status.kind == ("active" if pid else "idle")
+                assert bool(watcher.status.next_check) == bool(pid)
+            assert refresh.call_count == 4 and changes.count("syncing") == 4
+            assert watcher.status.checked and watcher.status.updated == output.stat().st_mtime
+
+            # A failure leaves the good snapshot intact. Retry the index after five minutes.
+            clock.return_value = 7311
+            with patch.object(sync.logging, "exception"):
+                refresh.side_effect = OSError("offline")
+                watcher.poll(manual=True)
+            assert watcher.status.kind == "error" and watcher.next_due == 7611
+            refresh.side_effect = None
+            clock.return_value = 7611
+            watcher.poll()
+            assert watcher.status.kind == "active"
+            game.return_value = None
+            watcher.poll()
+            assert watcher.status.kind == "idle"
+            refresh.reset_mock()
+
+            def manual_refresh(*args):
+                assert watcher.status.kind == "syncing" and args[-1]()
+                watcher.refresh_now()
+                assert not watcher.wake.is_set(), "ignore repeat clicks during a refresh"
+                watcher.stop()
+                assert not args[-1](), "exit cancels subsequent market downloads"
+                return True
+
+            refresh.side_effect = manual_refresh
+            watcher.refresh_now()
+            watcher.run()
+            refresh.assert_called_once()
+            assert watcher.stopping.is_set() and watcher.status.next_check is None
+    print("Auction Sync market validation, history, cache recovery, Lua import, scheduling and tray controls passed")

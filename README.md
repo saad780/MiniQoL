@@ -402,6 +402,15 @@ The installer reads the region from the game configuration. Use `--region us`
 or `--region eu` to override it. The download covers Alliance and Horde markets
 in that region. Neutral Blackwater markets are excluded.
 
+Look for the gold MiniQoL **Q** in the Windows system tray or its hidden icons
+menu. Hover to see the sync state and last file update. The dot is gray while
+waiting for WoW, green while monitoring the game, blue during a refresh and
+red if a check failed. Click the icon for the next scheduled check, **Refresh
+now**, **View log** and **Exit**. A manual refresh works even with WoW closed.
+Exit stops the companion until you start it again or sign back in to Windows.
+When updating, exit the running companion first. Keep `tools/AuctionTray.py`
+beside `tools/SyncAuctions.py` when running the installer.
+
 Open `/mqol auctions` to see the selected market, the number of items and the
 snapshot age. MiniQoL uses the game's ruleset even on realms without a name.
 WoW reads the file at login or with `/reload` anywhere. If the download finishes

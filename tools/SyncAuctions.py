@@ -2,6 +2,7 @@
 import argparse
 import ctypes
 from ctypes import wintypes
+from dataclasses import dataclass
 from functools import lru_cache
 import gzip
 import hashlib
@@ -14,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.request import Request, urlopen
 
@@ -284,23 +286,111 @@ def client_region(game):
     return portal[1].lower()
 
 
-def monitor(executable, target, cache_file, region):
-    logging.info("Watching WoW Forever (%s)", region.upper())
-    previous_pid, next_check = None, 0
-    while True:
+@dataclass(frozen=True)
+class SyncStatus:
+    kind: str
+    message: str
+    updated: float | None
+    checked: float | None = None
+    next_check: float | None = None
+
+
+class Watcher:
+    """Run both scheduled and manual checks on one worker, away from the tray."""
+
+    def __init__(self, executable, target, cache_file, region):
+        self.executable = executable
+        self.target = target
+        self.cache_file = cache_file
+        self.region = region
+        self.previous_pid = None
+        self.next_due = 0
+        self.next_check = None
+        self.checked = None
+        self.problem = None
+        self.wake = threading.Event()
+        self.stopping = threading.Event()
+        self.notify = lambda: None
+        self.status = SyncStatus("idle", "Starting", self.last_update())
+
+    def last_update(self):
         try:
-            pid = game_process(executable)
-            now = time.monotonic()
-            if pid and (pid != previous_pid or now >= next_check):
-                next_check, previous_pid = now + HOUR, pid
-                refresh(target, cache_file, region, lambda: game_process(executable) == pid)
-            previous_pid = pid
+            file = (self.target / "Auctions" / "MarketSnapshot.lua").stat()
+            return file.st_mtime if file.st_size >= 128 else None
+        except OSError:
+            return None
+
+    def set_status(self, kind, message):
+        status = SyncStatus(kind, message, self.last_update(), self.checked, self.next_check)
+        if status != self.status:
+            self.status = status
+            self.notify()
+
+    def refresh_now(self):
+        if self.status.kind != "syncing":
+            self.wake.set()
+
+    def stop(self):
+        self.stopping.set()
+        self.wake.set()
+
+    def schedule(self, pid, delay):
+        self.next_due = time.monotonic() + delay if pid else 0
+        self.next_check = time.time() + delay if pid else None
+
+    def poll(self, manual=False):
+        pid = None
+        try:
+            pid = game_process(self.executable)
+            if manual or (pid and (pid != self.previous_pid or time.monotonic() >= self.next_due)):
+                self.next_check = None
+                self.set_status("syncing", "Refreshing auction data...")
+                ok = refresh(self.target, self.cache_file, self.region,
+                             lambda: not self.stopping.is_set() and (manual or game_process(self.executable) == pid))
+                self.checked = time.time()
+                self.problem = None if ok else "Incomplete sync - see log"
+                self.schedule(pid, HOUR)
+            elif not pid:
+                self.next_check = None
         except SYNC_ERRORS:
-            # Retry an unavailable index or a locked file. A failed house
-            # stays cached until the next hourly poll.
-            next_check = time.monotonic() + 300
             logging.exception("Auction sync failed")
-        time.sleep(POLL)
+            self.problem = "Sync failed - see log"
+            self.schedule(pid, 300)
+        self.previous_pid = pid
+        if self.problem:
+            self.set_status("error", self.problem)
+        elif pid:
+            self.set_status("active", "WoW Forever running")
+        else:
+            self.set_status("idle", "Waiting for WoW Forever")
+
+    def run(self):
+        logging.info("Watching WoW Forever (%s)", self.region.upper())
+        manual = False
+        while not self.stopping.is_set():
+            self.poll(manual)
+            manual = self.wake.wait(POLL)
+            if manual:
+                self.wake.clear()
+
+
+def monitor(executable, target, cache_file, region):
+    watcher = Watcher(executable, target, cache_file, region)
+    try:
+        from AuctionTray import Tray
+        tray = Tray(watcher)
+    except (ImportError, OSError):
+        logging.exception("Tray unavailable, continuing in the background")
+        watcher.run()
+        return
+
+    worker = threading.Thread(target=watcher.run, name="AuctionSync", daemon=True)
+    worker.start()
+    try:
+        tray.run()
+    finally:
+        watcher.stop()
+        worker.join(timeout=2)
 
 
 def install(game, region, state):
@@ -313,6 +403,7 @@ def install(game, region, state):
     script = state / "SyncAuctions.py"
     source = Path(__file__).resolve()
     if source != script:
+        atomic_write(state / "AuctionTray.py", source.with_name("AuctionTray.py").read_text(encoding="ascii"))
         atomic_write(script, source.read_text(encoding="ascii"))
     command = [str(pythonw), str(script), "--game", str(game), "--region", region]
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
